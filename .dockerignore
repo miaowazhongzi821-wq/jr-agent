@@ -36,6 +36,7 @@
 !integrations/dot-mcp/ops-ledger.mjs
 !integrations/dot-mcp/ops-release.mjs
 !integrations/dot-mcp/ops-scheduler.mjs
+!integrations/dot-mcp/workspace-settings.mjs
 
 # Keep these out even if added under an otherwise allowed path.
 **/.env*

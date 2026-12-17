@@ -120,7 +120,7 @@ export function findBin(name) {
 const openaiKey = (user) => user.ai?.openai?.apiKey || process.env.JOT_OPENAI_API_KEY || '';
 
 function resolveProvider(user) {
-  const want = process.env.JOT_AI || user.ai?.provider || 'auto';
+  const want = process.env.JOT_AI || user.ai?.provider || (process.env.JOT_WORKSPACE_MODE === 'gfs' ? 'none' : 'auto');
   if (PROVIDERS.includes(want)) return want;
   if (findBin('codex')) return 'codex';
   if (findBin('claude')) return 'claude';

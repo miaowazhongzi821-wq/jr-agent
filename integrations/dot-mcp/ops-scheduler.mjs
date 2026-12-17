@@ -1,3 +1,4 @@
+import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -6,7 +7,7 @@ import { readGfsPortfolioSite, readAudioOpsFunnel } from './gfs-portfolio.mjs';
 const TZ = 'Asia/Shanghai';
 const formatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: TZ, weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', hourCycle: 'h23',
+  hour: '2-digit', minute:'2-digit', hourCycle: 'h23',
 });
 const definitions = [
   ['data', '每日 GFS 流量读取', 'daily'],
@@ -21,16 +22,23 @@ const identity = (s) => typeof s?.engineId === 'string' && typeof s?.siteId === 
 
 export function getOpsJobs(options = {}) {
   const now = options.now ?? new Date();
-  const env = options.env ?? (options === process.env ? options : process.env);
+  const env = options.env ?? effectiveWorkspaceEnv(options === process.env ? options : undefined);
   const p = Object.fromEntries(formatter.formatToParts(now).map(x => [x.type, x.value]));
   const localDate = `${p.year}-${p.month}-${p.day}`;
-  return definitions.map(([kind, title, cadence, summary]) => {
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(env.JR_WEB_OPS_TIME || '') ? env.JR_WEB_OPS_TIME : '18:00';
+  const week = {Mon:'一',Tue:'二',Wed:'三',Thu:'四',Fri:'五',Sat:'六',Sun:'日'};
+  const validDay = (v,fallback) => Object.hasOwn(week,v) ? v : fallback;
+  const dayNumber = Number(env.JR_WEB_OPS_KEYWORD_DAY);
+  const keywordDay = Number.isInteger(dayNumber) && dayNumber >= 1 && dayNumber <= 28 ? dayNumber : 1;
+  return definitions.map(([kind, title, baselineCadence, summary]) => {
     const enabled = isEnabled(env) && (kind !== 'keyword' || env.JOT_OPS_KEYWORD_WATCH === '1');
-    const dayMatches = cadence === 'daily' || cadence === `weekly:${p.weekday}` ||
-      (cadence === 'monthly:first' && p.day === '01');
-    const due = enabled && dayMatches && Number(p.hour) >= 18;
-    const schedule = ({ daily:'每天', 'weekly:Mon':'每周一', 'weekly:Thu':'每周四', 'monthly:first':'每月 1 日' })[cadence] + ' 18:00（北京时间）';
-    return { kind, label: title, title, cadence, schedule, summary, timeZone: TZ, localTime: '18:00', localDate,
+    const weekly = kind==='competitor' ? validDay(env.JR_WEB_OPS_COMPETITOR_DAY,'Mon') :
+      kind==='backlink' ? validDay(env.JR_WEB_OPS_BACKLINK_DAY,'Thu') : null;
+    const cadence = weekly ? 'weekly:'+weekly : kind==='keyword' ? (keywordDay===1?'monthly:first':'monthly:'+keywordDay) : baselineCadence;
+    const dayMatches = cadence === 'daily' || weekly === p.weekday || (kind==='keyword' && Number(p.day) === keywordDay);
+    const due = enabled && dayMatches && (p.hour+':'+p.minute) >= time;
+    const schedule = (weekly?'每周'+week[weekly]:kind==='keyword'?'每月 '+keywordDay+' 日':'每天') + ' '+time+'（北京时间）';
+    return { kind, label: title, title, cadence, schedule, summary, timeZone: TZ, localTime:time, localDate,
       enabled, due, state: !enabled ? 'disabled' : 'scheduled' };
   });
 }
@@ -62,7 +70,7 @@ async function traffic(site, env, readSite, readAudio, now) {
 }
 
 export async function runOpsTick({
-  now = new Date(), env = process.env, readSite = readGfsPortfolioSite, readAudio = readAudioOpsFunnel, record,
+  now = new Date(), env = effectiveWorkspaceEnv(), readSite = readGfsPortfolioSite, readAudio = readAudioOpsFunnel, record,
   sites, readState, clock = () => now,
 } = {}) {
   const due = getOpsJobs({ now, env }).filter(job => job.due);
@@ -111,25 +119,25 @@ export async function runOpsTick({
   return stats;
 }
 
-async function main() {
+// Read the same private saved state on every tick; UI changes require no restart.
+export function startOpsLoop({log = console.log} = {}) {
   const stop = new AbortController();
-  process.once('SIGTERM', () => stop.abort());
-  process.once('SIGINT', () => stop.abort());
-  if (!isEnabled(process.env)) {
-    if (!process.argv.includes('--service')) return;
-    console.log('Ops scheduler disabled.');
-    while (!stop.signal.aborted) await sleep(60_000, undefined, {signal:stop.signal}).catch(()=>{});
-    return;
-  }
-  while (!stop.signal.aborted) {
-    try {
-      const stats = await runOpsTick({ clock: () => new Date() });
-      if (stats.recorded || stats.failed) console.log('Ops scheduler tick', JSON.stringify(stats));
-    } catch {
-      console.error('Ops scheduler tick failed');
+  const run = async () => {
+    while (!stop.signal.aborted) {
+      try {
+        const stats = await runOpsTick({clock: () => new Date()});
+        if (stats.recorded || stats.failed) log('Operations tick ' + JSON.stringify(stats));
+      } catch { log('Operations scheduler tick failed'); }
+      await sleep(60_000, undefined, {signal:stop.signal,
+        ref:process.argv.includes('--service')}).catch(()=>{});
     }
-    await sleep(60_000, undefined, { signal: stop.signal }).catch(() => {});
-  }
+  };
+  const completed = run();
+  return {stop:()=>stop.abort(),completed};
 }
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const runner = startOpsLoop();
+  process.once('SIGTERM', runner.stop);
+  process.once('SIGINT', runner.stop);
+  await runner.completed;
+}

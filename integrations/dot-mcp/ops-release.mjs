@@ -1,7 +1,8 @@
+import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { readGfsPortfolioSite } from './gfs-portfolio.mjs';
 import { opsSites, readOpsDashboard, recordOpsEntry } from './ops-ledger.mjs';
 
-export async function recordVerifiedOpsRelease(data, {env=process.env, readSite=readGfsPortfolioSite}={}) {
+export async function recordVerifiedOpsRelease(data, {env=effectiveWorkspaceEnv(), readSite=readGfsPortfolioSite}={}) {
   const target = opsSites(env).find(x => x.engineId === data?.engineId && x.siteId === data?.siteId);
   if (!target) return {status:'error',reason:'site_not_allowed'};
   if (!Number.isSafeInteger(data.releaseVersion) || data.releaseVersion < 1 || data.releaseVersion > 99999) {

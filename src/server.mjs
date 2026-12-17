@@ -10,7 +10,7 @@ import { addQuestion, answer, chatMode, listChats, normalizeFiles, normalizeRefs
 import { addDays, config, dirs, ensureDirs, isDate, localDate, PORT, PROVIDERS, publicConfig, ROOT, updateUserConfig } from './config.mjs';
 import { testAi } from './ai.mjs';
 import { modules } from './modules.mjs';
-import { connectStatus, forgetConnect, onConnectChange, removeRegistrySite, saveConnect, saveRegistrySite, startConnectSync, startSync, syncEnabled, testConnect } from './connect.mjs';
+import { connectStatus, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, saveConnect, saveRegistrySite, startConnectSync, startSync, syncEnabled, testConnect } from './connect.mjs';
 import { removeMailbox, saveMailbox, testMailboxConnect } from './connect-mail.mjs';
 import { forgetDb, forgetDbCa, saveDb, saveDbCa, sqlText, testDb, testGa4 } from './connect-db.mjs';
 import { autostartOff, autostartOn, autostartStatus } from './autostart.mjs';
@@ -55,6 +55,17 @@ ensureDirs();
 const PUBLIC = path.join(ROOT, 'public');
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+// An authenticated TLS proxy can reuse the backend's loopback Host. Its exact
+// externally visible Origin is bootstrapped by the operator, never inferred
+// from user-supplied X-Forwarded headers.
+try {
+  const v = process.env.JOT_ADMIN_ORIGIN;
+  const origin = v && new URL(v);
+  if (origin?.protocol === 'https:' && origin.origin === v) {
+    ALLOWED_ORIGINS.add(origin.origin);
+    ALLOWED_HOSTS.add(origin.host);
+  }
+} catch { /* Invalid optional origin never expands the network boundary. */ }
 const MAX_BODY = 60 * 1024 * 1024;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -1150,23 +1161,46 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (pathname === '/api/workspace/settings') {
+    const origin = req.headers.origin;
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (DEMO || (origin && !ALLOWED_ORIGINS.has(origin)) ||
+        (fetchSite && !['same-origin','none'].includes(fetchSite))) {
+      return send(res, 403, {status:'error',reason:'settings_origin_denied'});
+    }
+    if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, {status:'error'}, {Allow:'GET, POST'});
+    if (req.method === 'POST' && (!origin || !ALLOWED_ORIGINS.has(origin) ||
+        (fetchSite && fetchSite !== 'same-origin') || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''))) {
+      return send(res, 403, {status:'error',reason:'settings_origin_denied'});
+    }
+    try {
+      const {readWorkspaceSettings,saveWorkspaceSettings} = await import('../integrations/dot-mcp/workspace-settings.mjs');
+      const result = req.method === 'POST'
+        ? saveWorkspaceSettings(await readJson(req, 64*1024)) : readWorkspaceSettings();
+      return send(res, result.status === 'error' ? (req.method === 'POST' ? 400 : 503) : 200,
+        {...result, ...(result.ops ? {ops:{...result.ops,searchSyncAvailable:searchSyncAvailable()}} : {})});
+    } catch (e) {
+      return send(res, [400,413].includes(e?.status) ? e.status : 503, {status:'error',reason:'workspace_settings_unavailable'});
+    }
+  }
+
   if (pathname === '/api/ops/dashboard') {
     if (req.method !== 'GET') return send(res, 405, {status:'error'}, {Allow:'GET'});
     if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||
-        (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return send(res, 403, {status:'error'});
+        (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin))) return send(res, 403, {status:'error'});
     try {
       const {readOpsDashboard} = await import('../integrations/dot-mcp/ops-ledger.mjs');
       const {getOpsJobs} = await import('../integrations/dot-mcp/ops-scheduler.mjs');
       const engineId = url.searchParams.get('engineId') ?? undefined;
       const siteId = url.searchParams.get('siteId') ?? undefined;
-      return send(res, 200, {...await readOpsDashboard({engineId,siteId,limit:50}),jobs:getOpsJobs({env:process.env})});
+      return send(res, 200, {...await readOpsDashboard({engineId,siteId,limit:50}),jobs:getOpsJobs()});
     } catch { return send(res, 503, {status:'error',reason:'operations_unavailable'}); }
   }
 
   if (pathname === '/api/gfs/portfolio' || pathname === '/api/gfs/portfolio/site') {
     if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
     if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||
-        (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+        (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin))) {
       return send(res, 403, { status: 'error' });
     }
     const detail = pathname.endsWith('/site');
@@ -1279,3 +1313,7 @@ if (!process.env.JOT_DATA) startAuditTimer({ onDone: () => broadcast('audit') })
 // 接数据：同步开始、结束时通知页面；正式用时 GSC 大约每小时、Bing 每 6 小时在后台拉一次（测试、示例里不拉）
 onConnectChange(() => broadcast('connect'));
 startConnectSync();
+if (GFS_WORKSPACE && process.env.JOT_OPS_HOST_PROCESS === '1') {
+  import('../integrations/dot-mcp/ops-scheduler.mjs').then(({startOpsLoop}) => startOpsLoop())
+    .catch(() => log('Operations scheduler unavailable'));
+}

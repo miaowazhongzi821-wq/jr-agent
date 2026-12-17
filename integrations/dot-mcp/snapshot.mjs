@@ -1,3 +1,4 @@
+import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { readGsc } from './gsc-read.mjs';
 import { readBing } from './bing-read.mjs';
 import { readGfs } from './gfs-read.mjs';
@@ -51,7 +52,7 @@ const settled = (r,{analytics=false}={}) => {
 
 export const IRMAA = Object.freeze({
   site:'irmaacalc.xyz',
-  property:process.env.DOT_GSC_PROPERTY==='https://irmaacalc.xyz/'?'https://irmaacalc.xyz/':'sc-domain:irmaacalc.xyz',
+  get property() { return effectiveWorkspaceEnv().DOT_GSC_PROPERTY==='https://irmaacalc.xyz/'?'https://irmaacalc.xyz/':'sc-domain:irmaacalc.xyz'; },
   keywordRules:[
     {page:'https://irmaacalc.xyz/',core:['2027 irmaa brackets','irmaa brackets 2027'],longtail:['2027 medicare irmaa brackets','2027 irmaa income limits']},
     {page:'https://irmaacalc.xyz/irmaa-calculator',core:['irmaa calculator','2027 irmaa calculator'],longtail:['medicare surcharge calculator 2027','part b and d irmaa calculator']},

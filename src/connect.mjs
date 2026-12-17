@@ -1,3 +1,4 @@
+import { effectiveWorkspaceEnv } from '../integrations/dot-mcp/workspace-settings.mjs';
 // “接数据”页：站点档案、Plausible 访客、Google 搜索（GSC）、Bing 搜索，一样一张卡片。
 //
 // - 密钥存在 data/connect/（只有自己能读，0600），页面上只看得到“已填，末尾 xxxx”，存进去就不再给出来；
@@ -156,6 +157,8 @@ function configured(src) {
 }
 
 /** 最近一次是成功还是出错：试一下和同步，看后发生的那个 */
+export const searchSyncAvailable = () => configured('gsc') || configured('bing');
+
 function latest(st) {
   const items = [st?.test, st?.sync?.finishedAt ? st.sync : null].filter(Boolean);
   items.sort((a, b) => String(b.finishedAt || b.at).localeCompare(String(a.finishedAt || a.at)));
@@ -188,7 +191,7 @@ function card(src, state, archive) {
   }
   if (src === 'bing') out.key_tail = s.from === 'own' ? tail(bingKey()) : null;
   if (SYNCED.includes(src)) {
-    out.sync = { ...(st.sync || {}), running: Boolean(running[src]), every: src === 'gsc' ? '每小时' : '每 6 小时', auto: syncEnabled() };
+    out.sync = { ...(st.sync || {}), running: Boolean(running[src]), every: src === 'gsc' ? '每小时' : '每 6 小时', auto: syncEnabled(src) };
     out.archive = archive || null;
     out.can_sync = s.from !== 'legacy' && Boolean(out.configured) && !DEMO();
   }
@@ -395,7 +398,12 @@ export async function testConnect(src) {
 let notify = () => {};
 
 /** 后台自动同步开不开：JOT_CONNECT_SYNC=1 强制开、=0 关；默认正式用时开，测试和示例不开 */
-export function syncEnabled() {
+export function syncEnabled(src) {
+  if (DEMO()) return false;
+  if (src === 'gsc' || src === 'bing') {
+    const setting = effectiveWorkspaceEnv().JR_WEB_SEARCH_SYNC;
+    if (setting === '1' || setting === '0') return setting === '1';
+  }
   if (process.env.JOT_CONNECT_SYNC === '1') return true;
   if (process.env.JOT_CONNECT_SYNC === '0') return false;
   return !DEMO() && !process.env.NODE_TEST_CONTEXT && !process.env.JOT_DATA;
@@ -475,11 +483,11 @@ let timers = [];
 /** jr-agent 开着时定时同步。onChange：同步开始、结束时通知页面 */
 export function startConnectSync({ onChange } = {}) {
   if (onChange) notify = onChange;
-  if (!syncEnabled()) return false;
+  if (timers.length || DEMO() || (!syncEnabled() && process.env.JOT_OPS_HOST_PROCESS !== '1')) return false;
   const tick = async () => {
     const state = readState();
     for (const src of SYNCED) {
-      if (running[src] || (await syncBlocker(src))) continue;
+      if (!syncEnabled(src) || running[src] || (await syncBlocker(src))) continue;
       const last = state[src]?.sync?.startedAt;
       if (last && Date.now() - Date.parse(last) < EVERY[src]) continue;
       startSync(src).catch(() => {});

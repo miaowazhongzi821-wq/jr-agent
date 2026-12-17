@@ -1,3 +1,5 @@
+import { publicGfsFetch } from './gfs-portfolio.mjs';
+import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 // Read-only IRMAA adapter for a separately authorized GFS Streamable HTTP MCP.
 const SITE = 'irmaacalc.xyz';
 const METHODS = new Set(['get_site', 'list_versions', 'pvuv_report']);
@@ -91,7 +93,7 @@ function funnelInfo(report, startDate, endDate) {
   };
 }
 
-export async function connectReadOnlyGfs({ url, token, fetch = globalThis.fetch }) {
+export async function connectReadOnlyGfs({ url, token, fetch = publicGfsFetch }) {
   const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
     import('@modelcontextprotocol/sdk/client/index.js'),
     import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
@@ -101,9 +103,9 @@ export async function connectReadOnlyGfs({ url, token, fetch = globalThis.fetch 
     requestInit: { headers: { Authorization: 'Bearer ' + token }, redirect: 'error' },
     fetch: (input, init = {}) => {
       const target = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
-      if (target.origin !== url.origin) throw new SourceError('cross_origin_denied');
+      if (target.href !== url.href) throw new SourceError('cross_origin_denied');
       const timeout = AbortSignal.timeout(REQUEST_TIMEOUT);
-      return fetch(input, { ...init, redirect: 'error', signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+      return fetch(target, { ...init, redirect: 'error', signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
     },
   });
   try { await client.connect(transport); }
@@ -127,7 +129,7 @@ export async function readGfs({ site, startDate, endDate } = {}, deps = {}) {
   let call = deps.callTool;
   let close;
   if (typeof call !== 'function') {
-    const env = deps.env ?? process.env;
+    const env = deps.env ?? effectiveWorkspaceEnv();
     const endpoint = env.DOT_GFS_MCP_URL;
     const token = env.DOT_GFS_READ_TOKEN;
     if (!endpoint || !token) return {
@@ -136,13 +138,13 @@ export async function readGfs({ site, startDate, endDate } = {}, deps = {}) {
     };
     let url;
     try { url = new URL(endpoint); } catch { /* handled below */ }
-    if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+    if (!url || url.href !== endpoint || url.protocol !== 'https:' || url.port || url.hostname.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) || url.username || url.password || url.search || url.hash ||
         !/^[A-Za-z0-9_.~+\/=-]{12,2048}$/.test(token)) {
       return { gfs: error('invalid_gfs_mcp_configuration'),
         pvuv: error(validPeriod ? 'invalid_gfs_mcp_configuration' : 'invalid_pvuv_date_range') };
     }
     try {
-      const session = await (deps.connect ?? connectReadOnlyGfs)({ url, token, fetch: deps.fetch ?? globalThis.fetch });
+      const session = await (deps.connect ?? connectReadOnlyGfs)({ url, token, fetch: deps.fetch ?? publicGfsFetch });
       call = session.callTool.bind(session);
       close = session.close?.bind(session);
     } catch (err) {

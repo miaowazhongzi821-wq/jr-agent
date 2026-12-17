@@ -4,6 +4,7 @@ import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
+import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -40,7 +41,7 @@ function publicIPv4(ip) {
     (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
     (a === 203 && b === 0 && c === 113));
 }
-async function publicFetch(url, init) {
+export async function publicGfsFetch(url, init) {
   // Resolve once and pin the checked address; preserve the configured hostname for TLS.
   const signal = init.signal;
   signal.throwIfAborted();
@@ -171,10 +172,10 @@ async function configured(env, deps, operation) {
         typeof token !== 'string' || !/^[A-Za-z0-9_.~+\/=-]{12,2048}$/.test(token)) {
       return err('invalid_gfs_mcp_configuration');
     }
-    return await session(url, token, deps.fetch ?? publicFetch, operation);
+    return await session(url, token, deps.fetch ?? publicGfsFetch, operation);
   } catch { return err('gfs_portfolio_read_failed'); }
 }
-export async function readGfsPortfolio({ env = process.env } = {}, deps = {}) {
+export async function readGfsPortfolio({ env = effectiveWorkspaceEnv() } = {}, deps = {}) {
   const result = await configured(env, deps, readInventory);
   return { engines: [], sites: [], ...result };
 }
@@ -193,7 +194,7 @@ function overview(data, period) {
   if (pv === null && uv === null && uvClean === null && sessions === null) return err('pvuv_metrics_unavailable');
   return { status: 'ready', period, pv, uv, uvClean, sessions, historyQualityNotice: Boolean(data?.data_note) };
 }
-export async function readGfsPortfolioSite({ id, engineId, env = process.env, period = '7d' } = {}, deps = {}) {
+export async function readGfsPortfolioSite({ id, engineId, env = effectiveWorkspaceEnv(), period = '7d' } = {}, deps = {}) {
   if (typeof id !== 'string' || !siteKey.test(id) || typeof engineId !== 'string' || !engineKey.test(engineId)) {
     return err('invalid_site_identity');
   }
@@ -229,7 +230,7 @@ export function audioOpsWindow(now = new Date()) {
 const validCounts = v => Array.isArray(v) && v.length === 4 &&
   v.every((n,i) => count(n) !== null && (!i || n <= v[i-1]));
 
-export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=process.env}={},deps={}) {
+export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=effectiveWorkspaceEnv()}={},deps={}) {
   if (typeof siteId !== 'string' || !siteKey.test(siteId) ||
       typeof engineId !== 'string' || !engineKey.test(engineId) ||
       !(now instanceof Date) || !Number.isFinite(now.getTime())) return err('invalid_site_identity');

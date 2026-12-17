@@ -1,3 +1,4 @@
+import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { isAbsolute, join } from 'node:path';
 import { lstatSync, mkdirSync, openSync, closeSync, constants } from 'node:fs';
@@ -31,7 +32,7 @@ function parseSites(env) {
   });
 }
 
-export function opsSites(env = process.env) {
+export function opsSites(env = effectiveWorkspaceEnv()) {
   try { return parseSites(env) ?? []; } catch { return []; }
 }
 
@@ -96,7 +97,7 @@ function toEntry(row, site) {
   return { engineId: site.engineId, siteId: site.siteId, ...encode(JSON.parse(row.payload), site), createdAt };
 }
 
-export function readOpsDashboard({ env = process.env, engineId, siteId, limit = 30 } = {}) {
+export function readOpsDashboard({ env = effectiveWorkspaceEnv(), engineId, siteId, limit = 30 } = {}) {
   const state = setup(env);
   const empty = { sites: [], entries: [] };
   if (state.status !== 'ready') return { ...empty, ...state };
@@ -118,7 +119,7 @@ export function readOpsDashboard({ env = process.env, engineId, siteId, limit = 
   } catch { return { ...empty, ...issue('error', 'ops_storage_unavailable') }; }
 }
 
-export function recordOpsEntry(input = {}, { env = process.env } = {}) {
+export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv() } = {}) {
   const state = setup(env);
   if (state.status !== 'ready') return state;
   if (!input || !validPair(input.engineId, input.siteId)) return issue('error', 'invalid_ops_entry');

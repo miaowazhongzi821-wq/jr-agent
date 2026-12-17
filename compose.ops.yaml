@@ -4,6 +4,7 @@ services:
   ui:
     environment:
       DOT_OPS_SITES_JSON: "${DOT_OPS_SITES_JSON:?Set an explicit site allowlist}"
+      JOT_OPS_HOST_PROCESS: "0"
       JOT_OPS_SCHEDULE: "${JOT_OPS_SCHEDULE:-0}"
       JOT_OPS_KEYWORD_WATCH: "${JOT_OPS_KEYWORD_WATCH:-0}"
   mcp:

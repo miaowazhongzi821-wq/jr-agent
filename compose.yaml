@@ -25,7 +25,8 @@ services:
       JOT_DATA: /var/lib/jr-agent
       JOT_PORT: "18766"
       JOT_WORKSPACE_MODE: "${JOT_WORKSPACE_MODE:-gfs}"
-      JOT_AI: none
+      JOT_OPS_HOST_PROCESS: "1"
+      JOT_ADMIN_ORIGIN: "${JOT_ADMIN_ORIGIN:-}"
       JOT_CONNECT_SYNC: "0"
     healthcheck:
       test:
@@ -55,8 +56,7 @@ services:
       DOT_MCP_PORT: "18876"
       JOT_AI: none
       JOT_CONNECT_SYNC: "0"
-    secrets:
-      - dot_mcp_token
+    secrets: ["dot_mcp_token"]
     healthcheck:
       test:
         - CMD
@@ -76,4 +76,4 @@ volumes:
 
 secrets:
   dot_mcp_token:
-    file: ${DOT_MCP_TOKEN_FILE:-./.unconfigured-dot-token}
+    file: ${DOT_MCP_TOKEN_FILE:-./docker/empty-mcp-token}
