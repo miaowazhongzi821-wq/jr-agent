@@ -90,7 +90,7 @@ const SG = [
       { n: '开关', en: 'Switch · Toggle', d: '一拨就生效的二选一。要点“保存”才生效的，用复选框（checkbox）。', at: ['流量首页的“隐藏人数”', '#/traffic'],
         demo: '<span class="sg-sw"><span class="on"></span><span></span></span>' },
       { n: '面包屑', en: 'Breadcrumb', d: '告诉你在第几层，点前面的能退回上一层。',
-        demo: '<span class="sg-crumb">无限♾️Agent<s>/</s>站点<s>/</s><b>GSC</b></span>' },
+        demo: '<span class="sg-crumb">inf-agent<s>/</s>站点<s>/</s><b>GSC</b></span>' },
       { n: '步骤条', en: 'Stepper · Progress steps', d: '多步流程走到哪一步了，比如“建站 → 接支付 → 上线”。',
         demo: '<span class="sg-step"><span class="done">✓</span><i class="done"></i><span class="now">2</span><i></i><span>3</span></span>' },
       { n: '分页', en: 'Pagination', d: '一页放不下就翻页。一直往下滚自动加载的叫无限滚动（infinite scroll）。', at: ['GSC 单站页下面的表', '#/traffic?src=gsc'],
@@ -118,7 +118,7 @@ const SG_MORE = [
 ];
 
 function sgItem(it) {
-  const at = it.at ? `<a class="sg-where" href="${it.at[1]}">无限♾️Agent 里有：${esc(it.at[0])}<span aria-hidden="true"> →</span></a>` : '';
+  const at = it.at ? `<a class="sg-where" href="${it.at[1]}">inf-agent 里有：${esc(it.at[0])}<span aria-hidden="true"> →</span></a>` : '';
   return `<article class="sg-it">
     <div class="sg-demo" aria-hidden="true">${it.demo}</div>
     <h3 class="sg-nm">${esc(it.n)}</h3>
@@ -136,7 +136,7 @@ function renderStyles() {
   const say = SG_SAY.map(([a, zh, en, tail = '']) => `<li>${esc(a)}<b>${esc(zh)}</b><code>${esc(en)}</code>${esc(tail)}</li>`).join('');
   const more = SG_MORE.map(([name, url, d]) => `<li><a class="link" href="${url}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>：${esc(d)}</li>`).join('');
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>样式</h1></div>
-    <p class="lede">界面上常见的 <b>${n}</b> 种样式都叫什么。<b>组件名</b>说“这是什么”（胶囊、指标卡、轻提示），<b>视觉风格</b>说“怎么画”（渐变、毛玻璃、投影），两者随便组合。跟 agent 提改版要求时用这里的名字，比描述长相准。标了“无限♾️Agent 里有”的点一下，能跳过去看真的。</p></div>
+    <p class="lede">界面上常见的 <b>${n}</b> 种样式都叫什么。<b>组件名</b>说“这是什么”（胶囊、指标卡、轻提示），<b>视觉风格</b>说“怎么画”（渐变、毛玻璃、投影），两者随便组合。跟 agent 提改版要求时用这里的名字，比描述长相准。标了“inf-agent 里有”的点一下，能跳过去看真的。</p></div>
     <div class="sg">${secs}
       <section class="sg-sec sg-notes">
         <div><h2>跟 agent 这么说</h2><ul class="sg-say">${say}</ul></div>

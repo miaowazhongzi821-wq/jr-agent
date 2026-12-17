@@ -5,7 +5,7 @@
 
 const CN = { data: null, edit: null, results: {}, busy: new Set(), poll: null };
 
-const CN_NUM = { sites: 1, plausible: 2, gsc: 3, bing: 4, ga4: 5, db: 6 };
+const CN_NUM = { gfs: 1, gsc: 2, bing: 3, sites: 4, plausible: 5, ga4: 6, db: 7 };
 const CN_TPL = [['', '不填'], ['shipany', 'ShipAny'], ['mksaas', 'MkSaaS'], ['other', '其他']];
 const cnZone = () => {
   try {
@@ -48,7 +48,7 @@ function cnSteps(summary, steps, open, note = '') {
 function cnLegacy(c, what) {
   if (CN.data?.demo) return `<p class="st-hint">示例里的${esc(what)}是编好的，这一页只能看。</p>`;
   if (c.from === 'env') return `<p class="st-hint">${esc(what)}用的是环境变量指定的 <code>${esc(c.file || '')}</code>，这里不用填。</p>`;
-  return `<p class="st-hint">${esc(what)}用的是这台电脑原来就有的 <code>${esc(c.file || '')}</code>，无限♾️Agent 只读它，这里不用填。</p>`;
+  return `<p class="st-hint">${esc(what)}用的是这台电脑原来就有的 <code>${esc(c.file || '')}</code>，inf-agent 只读它，这里不用填。</p>`;
 }
 
 // ---------- 1. 站点 ----------
@@ -164,6 +164,7 @@ function cnButtons(src, c, demo, saveLabel) {
 const CN_GSC_STATE = { ok: '能读', unverified: '资源在 Search Console 里还没验证', none: '读不到' };
 
 function cnSearchTestHead(r) {
+  if (r.stage === 'unmatched') return '<span>凭证可读，未匹配运营站点</span> · 核对站点名单和服务方的域名或验证状态。';
   if (!r.ok) return '<span class="cn-bad">没通</span>';
   if (r.archive) return '<span class="st-ok">归档可读</span>';
   const matched = (r.sites || []).filter((s) => s.state === 'ok').length;
@@ -213,34 +214,57 @@ function cnSync(src, c, node) {
     else line = `${when} · 未返回站点统计，先查看搜索报表或再试一次。`;
   } else line = `还没同步过。${src === 'gsc' ? '第一次要往回补 16 个月，几分钟' : '第一次把 Bing 给的几个月都拉下来，一两分钟'}。`;
   const missing = s.missing?.length ? `<br>${src === 'gsc' ? 'GSC 读不到、没拉的' : 'Bing 里没有或没验证、没拉的'}：${s.missing.map(esc).join('、')}` : '';
-  const auto = s.auto ? `无限♾️Agent 开着时${esc(s.every)}自动拉一次。` : '';
+  const auto = s.auto ? `inf-agent 开着时${esc(s.every)}自动拉一次。` : '';
   const btn = c.can_sync ? `<button type="button" class="btn small" data-cn-sync="${src}"${s.running ? ' disabled' : ''}>现在同步</button>` : '';
   return `<div class="st-row cn-sync" id="cnSync-${src}">${btn}<span class="st-hint">${line}${missing}${line && auto ? '<br>' : ''}${auto}</span></div>`;
 }
 
+function cnSearchHeader(key, title, c) {
+  const label = {
+    demo: '示例归档', archive_ready: '归档有数据', archive_unavailable: '归档暂无数据',
+    not_configured: '未配置', configured: '已配置，未验证',
+    waiting_archive: '站点已匹配，待入库', unmatched: '没有匹配的运营站点',
+    authorization_failed: '授权被拒或凭证无效', check_failed: '上次检查未通过',
+  }[c.stage] || '状态待核对';
+  const tone = ['archive_ready', 'demo'].includes(c.stage) ? ' on' : ['authorization_failed','check_failed'].includes(c.stage) ? ' err' : '';
+  return `<div class="cn-head"><span class="cn-num">${CN_NUM[key]}</span><h2>${esc(title)}</h2><span class="cn-chip${tone}">${esc(label)}</span></div>`;
+}
+
+function cnSearchCoverage(src, c) {
+  const a = c.archive;
+  if (!a?.latest_data_date) return '<p class="st-hint cn-source-note">还未看到已入库的日期；未入库不等于零流量。</p>';
+  const rows = (a.coverage || []).map(r => `<li><a href="#/${src}/${encodeURIComponent(r.site)}">${esc(r.site)}</a><time datetime="${esc(r.latest_data_date)}">${esc(r.latest_data_date)}</time></li>`).join('');
+  const live = !c.configured && c.from === 'own'
+    ? '这是已有的历史归档，当前没有配置自动取数凭证。'
+    : '这是归档中实际存有记录的最后一天，不等于最新可用日期。';
+  return `<div class="cn-coverage"><b>归档最新有数据：<time datetime="${esc(a.latest_data_date)}">${esc(a.latest_data_date)}</time></b>
+    <p class="st-hint">${live}${src === 'gsc' ? ' Google 最近的日期可能尚未定稿。' : ' Bing 的搜索词按周更新。'}</p>
+    ${rows ? `<details><summary>看各站最新日期（最多 30 个）</summary><ul>${rows}</ul></details>` : ''}</div>`;
+}
+
 function cnGscCard(c, demo, node) {
-  const open = c.status !== 'on';
-  const steps = cnSteps('怎么拿密钥（第一次大概 10 分钟）', [
+  const steps = cnSteps('没有服务账号？查看拿密钥的步骤', [
     `打开 ${cnLink('https://console.cloud.google.com/', 'Google Cloud Console')}，新建一个项目（名字随便起）`,
     `<b>API 和服务</b> → <b>库</b>，搜 “Google Search Console API”，点<b>启用</b>（${cnLink('https://console.cloud.google.com/apis/library/searchconsole.googleapis.com', '直接打开')}）`,
     `<b>IAM 和管理</b> → <b>服务账号</b> → <b>创建服务账号</b>（${cnLink('https://console.cloud.google.com/iam-admin/serviceaccounts', '直接打开')}）：起个名字，角色不用选，直接完成`,
     '点开刚建的服务账号 → <b>密钥</b> → <b>添加密钥</b> → <b>创建新密钥</b> → 选 <b>JSON</b>，会下载一个 .json 文件',
     '在下面点“选 JSON 文件”，选刚下载的那个',
     `打开 ${cnLink('https://search.google.com/search-console', 'Search Console')} → <b>设置</b> → <b>用户和权限</b> → <b>添加用户</b>，粘贴服务账号的邮箱（上传后下面会显示），权限选 <b>受限</b>。每个网站都要加一次`,
-  ], open, '第 4 步要是提示“不允许创建服务账号密钥”：2024 年 5 月以后建的 Google Cloud 组织默认关着这项，要组织管理员在“组织政策”里放开 iam.disableServiceAccountKeyCreation，或者用个人 Google 账号建项目。');
+  ], false, '如果 Google Cloud 阻止创建密钥，请让项目管理员提供符合组织政策的凭证，不要调整组织安全策略来接入工作台。');
   let body;
   if (c.readonly) body = cnLegacy(c, 'GSC 归档');
   else {
     const who = c.client_email
       ? `<div class="cn-who">服务账号 <code>${esc(c.client_email)}</code><button type="button" class="btn small" data-cn-copy="${esc(c.client_email)}">复制邮箱</button>${c.project_id ? `<small>项目 ${esc(c.project_id)}</small>` : ''}</div>`
       : '';
-    body = `${steps}${who}${c.broken ? `<p class="st-hint"><b>存的密钥读不出来：${esc(c.broken)}</b></p>` : ''}
+    body = `${who}${c.broken ? `<p class="st-hint"><b>存的密钥读不出来：${esc(c.broken)}</b></p>` : ''}
       <div class="st-row"><label class="btn small${c.configured ? '' : ' primary'} cn-file${demo ? ' disabled' : ''}">${c.configured ? '换一个 JSON 文件' : '选 JSON 文件'}<input type="file" accept=".json,application/json" data-cn-file="gsc"${demo ? ' disabled' : ''}></label>
-      <span class="st-hint">只存在这台电脑上，私钥不会再显示。</span></div>`;
+      <span class="st-hint">私钥仅存工作台服务器，不会再显示。</span></div>${steps}`;
   }
   return `<section class="st-card cn-card" id="cn-gsc">
-    ${cnHead('gsc', 'Google 搜索（GSC）', c.status, { readonly: c.readonly })}
-    <p class="st-sub">接上以后“搜索”页能看每个站在 Google 的点击、展示、排名和搜索词。按天存在这台电脑上：Google 只留 16 个月，存下来就一直在。只读权限。</p>
+    ${cnSearchHeader('gsc', 'Google 搜索（GSC）', c)}
+    <p class="st-sub">读取 Google 点击、展示、排名和搜索词。inf-agent 不会借用 Dot 的 Google 登录，也不用从 Search Console 导出 CSV。${c.configured ? ' 已有凭证可直接点「试一下」，不用重复上传。' : ' 这里接 Google 服务账号 JSON，不是数据导出。'}</p>
+    ${cnSearchCoverage('gsc', c)}
     ${body}
     ${cnButtons('gsc', c, demo, '')}
     ${cnSync('gsc', c, node)}
@@ -267,23 +291,23 @@ function cnBingResult(r) {
 }
 
 function cnBingCard(c, demo, node) {
-  const open = c.status !== 'on';
-  const steps = cnSteps('怎么拿 API Key', [
+  const steps = cnSteps('没有 API Key？查看 Bing 的设置路径', [
     `打开 ${cnLink('https://www.bing.com/webmasters', 'Bing Webmaster Tools')} 登录`,
     '确认网站都已经添加并验证（可以从 Google Search Console 一键导入）',
     '右上角的齿轮（<b>设置</b>）→ <b>API 访问</b>（API Access）',
-    '点 <b>API Key</b> → <b>生成</b>（Generate API Key），复制',
+    '点 <b>API Key</b>，优先复制现有密钥；没有密钥时再生成',
     '粘贴到下面。一个账号只有一把 Key，重新生成以后旧的就不能用了',
-  ], open);
+  ], false);
   let body;
   if (c.readonly) body = cnLegacy(c, 'Bing 归档');
   else {
     const ph = c.key_tail ? `已填，末尾 ${c.key_tail}（不改就留空）` : '粘贴 API Key';
-    body = `${steps}<label class="st-f">API Key<input id="cnBingKey" type="password" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"${demo ? ' disabled' : ''}></label>`;
+    body = `<label class="st-f">API Key<input id="cnBingKey" type="password" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"${demo ? ' disabled' : ''}></label>${steps}`;
   }
   return `<section class="st-card cn-card" id="cn-bing">
-    ${cnHead('bing', 'Bing 搜索', c.status, { readonly: c.readonly })}
-    <p class="st-sub">接上以后能看每个站在 Bing 的点击、展示，关键词和网页按周。存在这台电脑上，Bing 只给最近几个月。</p>
+    ${cnSearchHeader('bing', 'Bing 搜索', c)}
+    <p class="st-sub">读取 Bing 点击、展示和周度搜索词。Bing 独立授权，与 Google 或 PVUV 不共用凭证。${c.configured ? ' 已有密钥可直接点「试一下」。' : ''}</p>
+    ${cnSearchCoverage('bing', c)}
     ${body}
     ${cnButtons('bing', c, demo, '存好，试一下')}
     ${cnSync('bing', c, node)}
@@ -302,16 +326,40 @@ function cnLaterCard() {
   </section>`;
 }
 
+function cnGfsCard(g = {}) {
+  const status = g.status || 'not_configured';
+  const labels = {
+    demo: '示例，不查生产', not_configured: '未配置', unselected: '已配置，待选站点',
+    loading: '正在核对站点', ready: '已核对站点', partial: '部分站点待核对', unavailable: '暂未读到已选站点',
+  };
+  const ready = status === 'ready' || (status === 'partial' && g.usable > 0);
+  const body = ready ? `已核对 ${g.usable} 个可用站点${g.unavailable > 0 ? `，${g.unavailable} 个待核对` : ''}。打开选定站点查看它的 PVUV 访客统计。`
+    : status === 'demo' ? '示例不会连接真实 GFS 引擎。'
+      : status === 'unselected' ? '前往工作区，选择要同步的站点。'
+        : status === 'loading' ? '正在核对选中的站点，请稍后刷新。'
+          : status === 'unavailable' ? '此次未读到可用站点，并不代表站点或访问量为零。'
+            : '前往工作区连接 GFS。选中的可用站点会自动加入，无需再手动加站。';
+  return `<section class="st-card cn-card cn-gfs" id="cn-gfs">
+    <div class="cn-head"><span class="cn-num">1</span><h2>GFS 与 PVUV</h2><span class="cn-chip${ready ? ' on' : ''}">${esc(labels[status] || '状态待核对')}</span></div>
+    <p class="st-sub">${esc(body)}</p>
+    <div class="st-row cn-gfs-actions">${ready ? '<a class="btn small primary" href="#/traffic?src=gfs">打开 GFS PVUV</a>' : ''}
+    ${status !== 'demo' ? `<a class="btn small${ready ? '' : ' primary'}" href="#/settings?section=workspace">${ready ? '管理 GFS 站点' : '前往 GFS 工作区'}</a>` : ''}</div>
+    <p class="st-hint">站点匹配不是流量验证。PVUV 统计网站访客，与 Google、Bing 搜索数据分开。</p>
+  </section>`;
+}
+
 // ---------- 整页 ----------
 
 async function renderConnect(q) {
-  state.route = { name: 'connect' };
+  const visit = { name: 'connect' };
+  state.route = visit;
   setTab('settings');
   const d = await api('/api/connect');
+  if (state.route !== visit) return;
   CN.data = d;
   cnPaint();
   const to = q?.get?.('to');
-  const id = { registry: 'sites', sites: 'sites', plausible: 'plausible', gsc: 'gsc', bing: 'bing', mail: 'mail', ga4: 'ga4', db: 'db' }[to];
+  const id = { gfs: 'gfs', registry: 'sites', sites: 'sites', plausible: 'plausible', gsc: 'gsc', bing: 'bing', mail: 'mail', ga4: 'ga4', db: 'db' }[to];
   if (id) document.getElementById(`cn-${id}`)?.scrollIntoView({ block: 'start' });
 }
 
@@ -323,12 +371,13 @@ function cnPaint() {
     .map((id) => [id, document.getElementById(id)]).filter(([, el]) => el && el.dataset.touched).map(([id, el]) => [id, el.value]));
   view.innerHTML = `<div class="st cn">
     <div class="page-head"><div class="ph-title"><h1>接数据</h1></div>
-      <p class="lede">把网站的数据接进来，一项一项来：照着步骤拿到密钥，填好点“试一下”，马上告诉你读到了什么。密钥只存在这台电脑的 <code>data/connect/</code> 里，只有你能读，存进去就不再显示。</p></div>
+      <p class="lede">先用 GFS 和 PVUV 看站点与访客，再按需接 Google、Bing 搜索。不需要先把所有来源都填完。</p></div>
     ${d.demo ? '<div class="warn-box">这是示例：站点和数据都是编的，这一页只能看，不能存密钥和站点。</div>' : ''}
-    ${cnSitesCard(d.sites, d.demo)}
-    ${cnPlausibleCard(d.plausible, d.demo)}
+    ${cnGfsCard(d.gfs)}
     ${cnGscCard(d.gsc, d.demo, d.node)}
     ${cnBingCard(d.bing, d.demo, d.node)}
+    ${cnSitesCard(d.sites, d.demo)}
+    ${cnPlausibleCard(d.plausible, d.demo)}
     ${cnGa4Card(d.ga4, d.demo)}
     ${cnDbCard(d.db, d.demo)}
     ${d.mail ? cmCard(d.mail, d) : ''}
@@ -348,14 +397,15 @@ function cnPaint() {
 function cnPollIfRunning() {
   clearTimeout(CN.poll);
   const d = CN.data;
-  if (!d || !(d.gsc.sync?.running || d.bing.sync?.running || d.mail?.sync?.running)) return;
+  if (!d || !(d.gfs?.status === 'loading' || d.gsc.sync?.running || d.bing.sync?.running || d.mail?.sync?.running)) return;
+  const visit = state.route;
   CN.poll = setTimeout(async () => {
-    if (state.route?.name !== 'connect') return;
+    if (state.route !== visit || visit.name !== 'connect') return;
     try {
-      CN.data = await api('/api/connect');
-      cnPaint();
+      const fresh = await api('/api/connect');
+      if (state.route === visit) { CN.data = fresh; cnPaint(); }
     } catch {}
-  }, 8000);
+  }, d.gfs?.status === 'loading' ? 2200 : 8000);
 }
 
 /** 服务端说同步开始了、结束了 */

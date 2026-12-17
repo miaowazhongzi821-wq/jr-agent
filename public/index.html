@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="x-dns-prefetch-control" content="off">
 <meta name="referrer" content="no-referrer">
-<title>无限♾️Agent</title>
+<title>inf-agent</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f1d1b'/%3E%3Cpath d='M12 6v20M20 6v20M6 12h20M6 20h20' stroke='%23f0ede7' stroke-width='1.6' stroke-linecap='round'/%3E%3Crect x='14' y='14' width='4' height='4' rx='1' fill='%23f2b661'/%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#1f1d1b">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="application-name" content="无限♾️Agent">
-<meta name="apple-mobile-web-app-title" content="无限♾️Agent">
+<meta name="application-name" content="inf-agent">
+<meta name="apple-mobile-web-app-title" content="inf-agent">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="board.css">
@@ -40,6 +40,7 @@
 <link rel="stylesheet" href="connect.css">
 <link rel="stylesheet" href="connect-mail.css">
 <link rel="stylesheet" href="guide.css">
+<link rel="stylesheet" href="inf-home.css">
 <!-- 展示模式要在页面画出来之前就盯着，放在 head 里 -->
 <script src="privacy.js"></script>
 </head>
@@ -47,9 +48,9 @@
 <div class="home-bg" aria-hidden="true"></div>
 <aside class="sn" id="sideNav" aria-label="导航">
   <div class="sn-top">
-    <a class="brand" href="#/" title="回到无限♾️Agent首页" aria-label="无限♾️Agent 首页">
+    <a class="brand" href="#/" title="回到inf-agent首页" aria-label="inf-agent 首页">
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>
-      <span class="sn-l">无限♾️Agent</span>
+      <span class="sn-l">inf-agent</span>
     </a>
     <button class="icon-btn" id="sideToggle" title="收起侧栏" aria-label="收起侧栏">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg>
@@ -62,35 +63,19 @@
     <p class="sn-l">这里的站、任务、记录都是编的，随便点、随便改，不会碰你自己的数据。关掉就没了，下次打开重新生成。</p>
     <div class="sn-demo-act sn-l"><a class="btn small" id="demoBack" href="/">回到我的</a><button type="button" class="btn small" data-demo-stop>关掉示例</button></div>
   </div>
-  <nav class="sn-nav" id="tabs">
-    <a class="sn-item" data-tab="home" href="#/" title="新建">
+  <nav class="sn-nav" id="tabs" aria-label="工作区页面">
+    <div class="inf-main-nav">
+    <a class="sn-item" data-tab="home" href="#/" title="首页">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-      <span class="sn-l">新建</span>
-    </a>
-    <label class="sn-item sn-search" title="搜索手记和图片里的字（⌘K）">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-      <input id="search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索手记和图片里的字">
-      <kbd>⌘K</kbd>
-    </label>
-    <a class="sn-item" data-tab="chat" href="#/chat" title="问 Agent：让 AI 读你的记录来回答">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7.2L4.5 13.3V11a2 2 0 0 1-2-2z"/><path d="M5.5 6.7h5"/></svg>
-      <span class="sn-l">对话</span><span class="count" id="chatBusy"></span>
-    </a>
-    <a class="sn-item" data-tab="day" href="#/day" title="今天">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>
-      <span class="sn-l">今天</span>
-    </a>
-    <a class="sn-item" data-tab="overview" href="#/overview" title="总览：所有站一张总表，注册、付费、访客、搜索、外链、客服、待办一眼看完，点一个站看它的总表">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.2h11M6.3 6.2v7.3M2.5 9.9h11"/></svg>
-      <span class="sn-l">总览</span>
-    </a>
-    <a class="sn-item" data-tab="audit" href="#/audit" title="审查：每个站照一张清单逐项核对（能不能打开、法务页和邮箱、收录、统计、标题有没有乱改），没过的一键建任务">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11H4z"/><path d="m6 6.2 1 1 2-2.2M6 10.2h4"/></svg>
-      <span class="sn-l">审查</span>
+      <span class="sn-l">首页</span>
     </a>
     <a class="sn-item" data-tab="projects" href="#/projects" title="项目：每个项目最近在做什么、下一步、多久没动">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5V9M6.3 13.5V4.5M9.7 13.5V7M13 13.5V2.5"/></svg>
       <span class="sn-l">项目</span>
+    </a>
+    <a class="sn-item" data-tab="todos" href="#/todos" title="待办">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m5.5 8 1.8 1.8 3.2-3.6"/></svg>
+      <span class="sn-l">待办</span><span class="count" id="todoCount"></span>
     </a>
     <a class="sn-item" data-tab="traffic" href="#/traffic" title="流量：每个站点的访客（GFS、Plausible、GA4）和搜索（Google 的 GSC、Bing）">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5h2.8l2-4.5 3.4 8.5 2-4h2.8"/></svg>
@@ -118,6 +103,27 @@
         <span class="sn-l">Bing 搜索</span>
       </a>
     </div>
+    <a class="sn-item" data-tab="settings" href="#/settings" title="设置：称呼、项目、代码文件夹、用哪家 AI、侧栏显示哪些页、添加到桌面">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>
+      <span class="sn-l">设置</span><span class="count" id="setupDot"></span><span id="systemUpdateBadge" class="sn-update" hidden>新版</span>
+    </a>
+    </div>
+    <details class="inf-nav-more">
+      <summary class="sn-item"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h1m3.5 0h1M12 8h1"/></svg><span class="sn-l">更多</span></summary>
+      <div class="inf-nav-extra">
+    <label class="sn-item sn-search" title="搜索手记和图片里的字（⌘K）">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+      <input id="search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索手记和图片里的字">
+      <kbd>⌘K</kbd>
+    </label>
+    <a class="sn-item" data-tab="overview" href="#/overview" title="总览：所有站一张总表，注册、付费、访客、搜索、外链、客服、待办一眼看完，点一个站看它的总表">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.2h11M6.3 6.2v7.3M2.5 9.9h11"/></svg>
+      <span class="sn-l">总览</span>
+    </a>
+    <a class="sn-item" data-tab="audit" href="#/audit" title="审查：每个站照一张清单逐项核对（能不能打开、法务页和邮箱、收录、统计、标题有没有乱改），没过的一键建任务">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11H4z"/><path d="m6 6.2 1 1 2-2.2M6 10.2h4"/></svg>
+      <span class="sn-l">审查</span>
+    </a>
     <a class="sn-item" data-tab="data" href="#/data" title="数据：每个站点的注册、使用量、付费和成功率">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 11.5 6 7.5l2.6 2.4 4.9-5.9"/><path d="M10.5 4h3v3"/></svg>
       <span class="sn-l">数据</span>
@@ -152,13 +158,17 @@
         <span class="sn-l">免费外链</span>
       </a>
     </div>
+    <a class="sn-item" data-tab="chat" href="#/chat" title="问 Agent：让 AI 读你的记录来回答">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7.2L4.5 13.3V11a2 2 0 0 1-2-2z"/><path d="M5.5 6.7h5"/></svg>
+      <span class="sn-l">对话</span><span class="count" id="chatBusy"></span>
+    </a>
+    <a class="sn-item" data-tab="day" href="#/day" title="今天">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>
+      <span class="sn-l">今天</span>
+    </a>
     <a class="sn-item" data-tab="month" href="#/month" title="日历">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>
       <span class="sn-l">日历</span>
-    </a>
-    <a class="sn-item" data-tab="todos" href="#/todos" title="待办">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m5.5 8 1.8 1.8 3.2-3.6"/></svg>
-      <span class="sn-l">待办</span><span class="count" id="todoCount"></span>
     </a>
     <a class="sn-item" data-tab="lessons" href="#/lessons" title="经验：做站学到的坑和打法，agent 接活时会带上">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a4 4 0 0 0-2.4 7.2c.5.4.9 1 .9 1.7v.1h3v-.1c0-.7.4-1.3.9-1.7A4 4 0 0 0 8 2.5z"/><path d="M6.5 13.5h3"/></svg>
@@ -180,9 +190,10 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5V5h-2.5"/></svg>
       <span class="sn-l">复盘</span>
     </a>
-    <a class="sn-item" data-tab="settings" href="#/settings" title="设置：称呼、项目、代码文件夹、用哪家 AI、侧栏显示哪些页、添加到桌面">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>
-      <span class="sn-l">设置</span><span class="count" id="setupDot"></span><span id="systemUpdateBadge" class="sn-update" hidden>新版</span>
+      </div>
+    </details>
+    <a class="sn-item inf-nav-manage" href="#/settings?section=sidebar" title="管理侧栏">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3M10 6.5v3M6 10.5v3"/></svg><span class="sn-l">管理侧栏</span>
     </a>
   </nav>
   <div class="sn-recent" id="sideRecent"></div>

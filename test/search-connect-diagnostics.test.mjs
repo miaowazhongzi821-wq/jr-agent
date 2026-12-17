@@ -8,7 +8,7 @@ const read = (name, next) => src.slice(src.indexOf(`function ${name}(`), src.ind
 const context = { esc: String, cnAgo: () => '刚刚', CN: { data: {} }, CN_GSC_STATE: { ok: '能读' } };
 vm.runInNewContext(
   read('cnSearchTestHead', 'cnGscResult') + read('cnGscResult', 'cnSync') +
-  read('cnSync', 'cnGscCard') + read('cnBingResult', 'cnBingCard'),
+  read('cnSync', 'cnGscCard') + read('cnBingResult', 'cnBingCard') + read('cnGfsCard', 'renderConnect').replace(/async\s*$/, ''),
   context,
 );
 
@@ -33,4 +33,17 @@ test('sync skips and missing/unknown target counts never imply zero search traff
     assert.match(render({ sites: 2 }), /处理了 2 个站.*核对实际归档日期/);
     assert.match(render({ ok: false, error: '失败' }), /出错了/);
   }
+});
+
+
+test('search archive evidence is a stored date; GFS links only after verifiable sites', () => {
+  assert.match(context.cnSearchCoverage('gsc', {archive:{available:true}}), /未入库不等于零流量/);
+  assert.match(context.cnSearchCoverage('bing', {configured:false,from:'own',archive:{
+    latest_data_date:'2026-12-10',coverage:[{site:'alpha.example',latest_data_date:'2026-12-10'}],
+  }}), /历史归档.*#\/bing\/alpha.example/s);
+  assert.doesNotMatch(context.cnGfsCard({status:'unselected',selected:0}), /#\/traffic\?src=gfs/);
+  const html = context.cnGfsCard({status:'partial',usable:2,unavailable:1});
+  assert.match(html, /已核对 2 个可用站点，1 个待核对/);
+  assert.match(html, /#\/traffic\?src=gfs/);
+  assert.match(html, /站点匹配不是流量验证/);
 });

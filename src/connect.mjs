@@ -1,4 +1,4 @@
-import { effectiveWorkspaceEnv } from '../integrations/dot-mcp/workspace-settings.mjs';
+import { effectiveWorkspaceEnv, readWorkspaceSettings } from '../integrations/dot-mcp/workspace-settings.mjs';
 // “接数据”页：站点档案、Plausible 访客、Google 搜索（GSC）、Bing 搜索，一样一张卡片。
 //
 // - 密钥存在 data/connect/（只有自己能读，0600），页面上只看得到“已填，末尾 xxxx”，存进去就不再给出来；
@@ -19,12 +19,12 @@ import { bingOverview } from './bing.mjs';
 import { gscOverview, loadSqlite } from './gsc.mjs';
 import { redact } from './redact.mjs';
 import { fillSiteFields, registryInfo, registrySites, removeSite, saveSite } from './registry.mjs';
-import { gfsRegistryConflicts, gfsRegistryStatus, refreshGfsRegistry } from './gfs-site-registry.mjs';
+import { currentGfsRegistry, gfsRegistryConflicts, gfsRegistryStatus, refreshGfsRegistry } from './gfs-site-registry.mjs';
 import { resetKnownSecrets } from './secrets.mjs';
 import { clearTrafficCache, listTrafficSites, trafficStats } from './traffic.mjs';
 import { checkHost, DEFAULT_HOST } from '../connectors/plausible-stats.mjs';
-import { check as gscCheck, parseKey as parseGscKey, readKey as readGscKey } from '../connectors/gsc-archive.mjs';
-import { check as bingCheck, KEY_RE as BING_KEY_RE, readKey as readBingKey } from '../connectors/bing-archive.mjs';
+import { check as gscCheck, GscSyncError, parseKey as parseGscKey, readKey as readGscKey } from '../connectors/gsc-archive.mjs';
+import { check as bingCheck, BingSyncError, KEY_RE as BING_KEY_RE, readKey as readBingKey } from '../connectors/bing-archive.mjs';
 
 export const SOURCES = ['plausible', 'gsc', 'bing'];
 const SYNCED = ['gsc', 'bing', 'mail']; // mail：客服邮件，卡片和存、删、试在 connect-mail.mjs
@@ -170,6 +170,30 @@ function latest(st) {
 
 const running = { gsc: null, bing: null, mail: null };
 
+// Authorization, site matching, and archive availability are separate facts.
+export function providerConnectStage({ demo, from, configured, broken, archive, test }) {
+  if (demo) return 'demo';
+  if (from === 'own' && (broken || test?.stage === 'authorization_failed')) return 'authorization_failed';
+  if (from === 'own' && test?.ok === false && test.stage !== 'unmatched') return 'check_failed';
+  if (archive?.latest_data_date) return 'archive_ready';
+  if (from !== 'own') return 'archive_unavailable';
+  if (!configured) return 'not_configured';
+  if (test?.stage === 'unmatched') return 'unmatched';
+  if (test?.stage === 'waiting_archive' || test?.ok === true) return 'waiting_archive';
+  return 'configured';
+}
+
+function gfsConnectStatus() {
+  if (DEMO()) return { status: 'demo', selected: 0, usable: 0, unavailable: 0 };
+  const cfg = readWorkspaceSettings();
+  const selected = Array.isArray(cfg?.ops?.sites) ? cfg.ops.sites.length : 0;
+  const rows = currentGfsRegistry();
+  const usable = rows ? Array.from(rows.values()).reduce((n, list) => n + list.length, 0) : 0;
+  let status = gfsRegistryStatus();
+  if (status === 'ready' && usable < selected) status = usable ? 'partial' : 'unavailable';
+  return { status, selected, usable, unavailable: Math.max(0, selected - usable) };
+}
+
 function card(src, state, archive) {
   const s = sourceOf(src);
   const st = state[src] || {};
@@ -196,6 +220,7 @@ function card(src, state, archive) {
   if (SYNCED.includes(src)) {
     out.sync = { ...(st.sync || {}), running: Boolean(running[src]), every: src === 'gsc' ? '每小时' : '每 6 小时', auto: syncEnabled(src) };
     out.archive = archive || null;
+    out.stage = providerConnectStage({ ...out, demo: DEMO() });
     out.can_sync = s.from !== 'legacy' && Boolean(out.configured) && !DEMO();
   }
   return out;
@@ -203,9 +228,14 @@ function card(src, state, archive) {
 
 async function archiveInfo(src) {
   try {
-    const o = src === 'gsc' ? await gscOverview({ range: '7d' }) : await bingOverview({ range: '7d' });
+    const o = src === 'gsc' ? await gscOverview({ range: '7d', coverage: true }) : await bingOverview({ range: '7d', coverage: true });
     if (!o.available) return { available: false, reason: o.reason || null };
-    return { available: true, updated_at: o.updated_at || null, sites: o.sites.length, missing: o.missing.map((m) => m.site).slice(0, 50) };
+    const dated = o.sites.filter(s => typeof s.latest_data_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.latest_data_date))
+      .map(s => ({ site: s.site, latest_data_date: s.latest_data_date }))
+      .sort((a, b) => b.latest_data_date.localeCompare(a.latest_data_date) || a.site.localeCompare(b.site));
+    return { available: true, updated_at: o.updated_at || null, sites: o.sites.length,
+      latest_data_date: dated[0]?.latest_data_date || null, coverage: dated.slice(0, 30),
+      missing: o.missing.map((m) => m.site).slice(0, 50) };
   } catch (e) {
     return { available: false, reason: clean(e.message, 200) };
   }
@@ -214,12 +244,13 @@ async function archiveInfo(src) {
 /** 整页的状态 */
 export async function connectStatus() {
   const state = readState();
-  const [gscA, bingA] = await Promise.all([archiveInfo('gsc'), archiveInfo('bing'),
-    refreshGfsRegistry({ maxWait: registrySites().some((s) => !s.gfsOnly) ? 1800 : Infinity })]);
+  await refreshGfsRegistry({ maxWait: 1800 });
+  const [gscA, bingA] = await Promise.all([archiveInfo('gsc'), archiveInfo('bing')]);
   return {
     demo: DEMO(),
     node: { version: process.versions.node, sqlite: Boolean(await loadSqlite()) },
     sites: sitesCard(),
+    gfs: gfsConnectStatus(),
     plausible: card('plausible', state),
     gsc: card('gsc', state, gscA),
     bing: card('bing', state, bingA),
@@ -355,6 +386,7 @@ async function testGsc() {
   return {
     ok,
     error: ok ? null : r.sites.length ? `档案里的站都读不到：在 Search Console 里把 ${r.client_email} 加成受限用户` : r.properties.length ? null : `这个服务账号还读不到任何资源：在 Search Console 里把 ${r.client_email} 加成受限用户`,
+    stage: r.sites.some((x) => x.state === 'ok') ? 'waiting_archive' : 'unmatched',
     client_email: r.client_email,
     properties: r.properties.slice(0, 100),
     sites: r.sites,
@@ -371,6 +403,7 @@ async function testBing() {
   return {
     ok,
     error: ok ? null : r.bing.length ? '档案里的站在 Bing 里都没有或没验证' : 'Bing 里还没有站：先在 Bing Webmaster Tools 里添加并验证（可以从 GSC 导入）',
+    stage: r.sites.some((x) => x.state === 'ok') ? 'waiting_archive' : 'unmatched',
     bing: r.bing.slice(0, 100),
     sites: r.sites,
   };
@@ -392,11 +425,14 @@ export async function testConnect(src) {
     result = src === 'plausible' ? await testPlausible() : src === 'gsc' ? await testGsc() : await testBing();
   } catch (e) {
     if (e.status && e.status < 500 && e.status !== 404 && e.status !== 502) throw e;
-    result = { ok: false, error: clean(e.message) };
+    const authRejected = (e instanceof BingSyncError || e instanceof GscSyncError) &&
+      /^(?:Bing 不认这个 API Key|(?:拿不到 token：)?(?:密钥被拒了|Google 不认这把密钥|没有权限（403）))/.test(e.message);
+    result = { ok: false, error: clean(e.message), ...(authRejected ? { stage: 'authorization_failed' } : {}) };
   }
   const at = new Date().toISOString();
   // 只记成败和一句话，读到的明细不落盘
-  if (!DEMO()) remember(src, 'test', { at, ok: Boolean(result.ok), error: result.error ? clean(result.error) : null });
+  if (!DEMO()) remember(src, 'test', { at, ok: Boolean(result.ok), error: result.error ? clean(result.error) : null,
+    ...(['waiting_archive', 'unmatched', 'authorization_failed'].includes(result.stage) ? { stage: result.stage } : {}) });
   return { ...result, at };
 }
 

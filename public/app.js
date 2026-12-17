@@ -127,7 +127,10 @@ function setTab(tab) {
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  document.querySelector('#tabs a[data-tab].on')?.scrollIntoView({ block: 'nearest' });
+  const activeLink = document.querySelector('#tabs a[data-tab].on');
+  const extra = activeLink?.closest('.inf-nav-more');
+  if (extra && !activeLink.hidden) extra.open = true;
+  activeLink?.scrollIntoView({ block: 'nearest' });
   // 流量下面的三个子项：单站页看是哪种站页，总览看当前选的来源
   const rn = state.route?.name;
   const src = tab !== 'traffic' ? null : rn === 'gsc' || rn === 'bing' || rn === 'ga4' ? rn : state.route?.arg ? 'plausible' : tvSrc();
@@ -419,20 +422,17 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
-// 侧栏只显示接上数据的页（没接的在设置里能看到要接什么，也能改成全显示）；第一次用还没设置完时，设置旁边亮个点
+// Sidebar visibility is a user preference, not proof of a data source connection.
 function applyModules(o) {
   const m = o.modules;
   if (!m) return;
   tvGfsDefault = m.sources?.gfsPVUV?.on === true;
+  const hidden = new Set(m.hiddenTabs || []);
   document.querySelectorAll('#tabs [data-tab]').forEach((a) => {
-    const t = m.tabs[a.dataset.tab];
-    a.hidden = Boolean(t && !t.show && (!m.keepVisible || m.hiddenTabs.includes(a.dataset.tab)));
-    const sub = document.querySelector(`#tabs [data-sub="${a.dataset.tab}"]`);
+    const key = a.dataset.tab;
+    a.hidden = !['home','settings'].includes(key) && hidden.has(key);
+    const sub = document.querySelector(`#tabs [data-sub="${key}"]`);
     if (sub) sub.hidden = a.hidden;
-  });
-  document.querySelectorAll('#tabs [data-src]').forEach((a) => {
-    const t = m.subs[a.dataset.src];
-    a.hidden = Boolean(t && !t.show && !m.keepVisible);
   });
   const dot = $('#setupDot');
   if (dot) dot.textContent = o.setup && (!o.setup.done || o.setup.ai === 'none') ? '·' : '';
@@ -473,6 +473,7 @@ function homeFrame() {
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>
       <span id="homeHi">${esc(greeting())}</span>
     </h1>
+    <div id="infStart"></div>
     <div class="composer hero" id="composer">
       <div class="thumbs" id="attach" hidden></div>
       <textarea id="input" rows="2" placeholder="随手记点什么？文字、链接、截图都行" aria-label="记录内容"></textarea>
@@ -502,6 +503,28 @@ function homeFrame() {
   if (!state.openEntryId) $('#input').focus({ preventScroll: true });
 }
 
+function paintInfStart(o) {
+  const node = $('#infStart');
+  if (!node) return;
+  const sources = o?.modules?.sources || {};
+  const gfs = sources.gfsPVUV;
+  const gfsSelected = gfs?.on === true && gfs.selected > 0;
+  const primary = gfsSelected ? ['#/traffic?src=gfs','打开 GFS 流量']
+    : ['#/settings?section=workspace',gfs?.on ? '选择 GFS 站点' : '配置 GFS 只读连接'];
+  const independent = key => !sources[key] ? '状态未确认'
+    : sources[key].on ? '检测到配置或归档，未在此处核验' : '未检测到配置';
+  const expanded = node.querySelector('details')?.open ?? !o?.setup?.done;
+  node.innerHTML = `<details class="inf-start"${expanded ? ' open' : ''}>
+    <summary>开始使用 inf-agent</summary>
+    <p>先在流量页找到站点数据；也可以直接在下面记第一条。各种来源分别核验。</p>
+    <a class="btn small primary inf-start-cta" href="${primary[0]}">${primary[1]}</a>
+    <div class="inf-start-grid">
+      <section><h2>GFS PVUV</h2><p>${gfsSelected ? '已有站点范围，流量以读取结果为准。' : gfs?.on ? '检测到只读连接，待选择站点。' : gfs ? '未检测到只读连接。' : '连接状态未确认。'}</p></section>
+      <section><h2>Google / Bing 搜索</h2><p>Google：${independent('gsc')}。<br>Bing：${independent('bing')}。</p><a href="#/connect?to=gsc">查看连接设置</a></section>
+      <section><h2>MCP</h2><p>外部工具连接不在此处核验；不影响网页使用。</p><a href="#/settings?section=workspace">查看 MCP 访问设置</a></section>
+    </div></details>`;
+}
+
 async function paintHome() {
   const date = today();
   const [, day, sop] = await Promise.all([refreshSide(), api(`/api/day?date=${date}`), api(`/api/sop?date=${date}`)]);
@@ -511,6 +534,7 @@ async function paintHome() {
   const g = o.organizer;
   const sopDone = sop.daily.filter((x) => x.done_at).length;
   $('#homeHi').textContent = greeting();
+  paintInfStart(o);
   meta.innerHTML = `<div class="home-stats">
       <a href="#/day">今天记了 <b>${day.entries.length}</b> 条</a>
       <a href="#/todos">待办 <b>${todoTotal(o)}</b> 件${o.todos.overdue.length ? `<span class="over">，${o.todos.overdue.length} 件过期</span>` : ''}${o.todos.proposed?.length ? `<span class="over">，${o.todos.proposed.length} 件等你批</span>` : ''}</a>

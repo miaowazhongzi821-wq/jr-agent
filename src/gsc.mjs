@@ -223,7 +223,7 @@ async function withArchive(fn, empty) {
  * settled：只算 GSC 已经补完数的日子（7d 就是补完数的最后 7 天），要和前一段比涨跌时用。
  * 站点按点击、再按展示排。missing 是档案里在运营、但归档里没有的（多半是 GSC 读不到）
  */
-export async function gscOverview({ range = '7d', from, to, settled = false } = {}) {
+export async function gscOverview({ range = '7d', from, to, settled = false, coverage = false } = {}) {
   const r = rangeOf(range);
   return withArchive((a) => {
     const { live, owner } = liveOwners();
@@ -247,6 +247,8 @@ export async function gscOverview({ range = '7d', from, to, settled = false } = 
     for (const x of a.db.prepare(`select site, key, sum(clicks) as clicks from ${hour ? 'hourly' : 'dim_daily'} where dim = 'query' and ${tCol} between ? and ? group by site, key`).all(w.from, w.to)) {
       if (x.clicks > (tops.get(x.site)?.clicks ?? 0)) tops.set(x.site, x);
     }
+    // Don't use window end or padded graph series: coverage is from stored provider rows.
+    const latestBySite = coverage ? new Map(a.db.prepare('select site, max(date) as last from site_daily group by site').all().map(row => [row.site, row.last])) : null;
     const sites = [];
     const missing = [];
     for (const site of live) {
@@ -261,6 +263,7 @@ export async function gscOverview({ range = '7d', from, to, settled = false } = 
       sites.push({
         site,
         project: owner[site] || null,
+        ...(latestBySite ? { latest_data_date: latestBySite.get(site) || null } : {}),
         now: total,
         prev: sum(fill(w.prev_keys, prev.get(site) || [])),
         series,
