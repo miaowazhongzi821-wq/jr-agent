@@ -49,7 +49,7 @@ import { setSop, sopDays, sopHistory, sopView } from './sop.mjs';
 import { addSticky, listStickies, orderStickies, removeSticky, restoreSticky, updateSticky } from './stickies.mjs';
 import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, saveImage, sniffExt, trashEntry, TYPES, updateEntry } from './store.mjs';
 import { startDemo } from './demo.mjs';
-import { readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
+import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
 import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, setTask } from './tasks.mjs';
 
 ensureDirs();
@@ -1176,7 +1176,10 @@ const server = http.createServer(async (req, res) => {
     const site = req.headers['sec-fetch-site'];
     const denied = () => send(res, 403, {error:'升级只能由本页面的管理员发起。'});
     if (DEMO || origin && !ALLOWED_ORIGINS.has(origin) || ![undefined, 'same-origin', 'none'].includes(site)) return denied();
-    if (req.method === 'GET') return send(res, 200, await readSystemUpdate());
+    if (req.method === 'GET') {
+      const [status, runningVersion] = await Promise.all([readSystemUpdate(), readRunningVersion()]);
+      return send(res, 200, {...status,runningVersion});
+    }
     if (req.method !== 'POST') return send(res, 405, {error:'不支持此请求。'}, {Allow:'GET, POST'});
     // The protected HTTPS reverse proxy provides operator authentication.
     // An origin check is not login; the route stays inert without opt-in mounts.

@@ -31,6 +31,21 @@ async function childDir(dir,name) {
   if (!st.isDirectory() || st.isSymbolicLink()) throw Error();
   return path;
 }
+// Read from the image serving this HTTP response, not the host updater status or latest Release.
+export async function readRunningVersion(file = new URL('../.image-version', import.meta.url)) {
+  try {
+    const handle = await open(file, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK);
+    try {
+      const st = await handle.stat();
+      if (!st.isFile() || st.size < 1 || st.size > 85) return null;
+      const buffer = Buffer.alloc(86);
+      const {bytesRead} = await handle.read(buffer, 0, buffer.length, 0);
+      if (bytesRead > 85) return null;
+      const version = buffer.subarray(0, bytesRead).toString('utf8').trim();
+      return version === 'local' || releaseVersionOk(version) ? version : null;
+    } finally { await handle.close(); }
+  } catch { return null; }
+}
 async function statusFrom(dir, now = Date.now()) {
   const handle = await open(join(await childDir(dir,'status'),'status.json'), C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK);
   try {
@@ -47,8 +62,9 @@ async function statusFrom(dir, now = Date.now()) {
     const data = JSON.parse(buffer.subarray(0, offset).toString('utf8'));
     if (!data || !states.has(data.state)) throw Error();
     const stamp = typeof data.updatedAt === 'string' && /^\d{4}-\d\d-\d\dT/.test(data.updatedAt) ? Date.parse(data.updatedAt) : NaN;
-    if (!Number.isFinite(stamp) || stamp > now + 60_000 || now - stamp > STALE_MS)
-      return {...unavailable(),state:'stale',message:'升级状态已过期，请稍后刷新。'};
+    const statusReportedAt = Number.isFinite(stamp) && stamp <= now + 60_000 ? new Date(stamp).toISOString() : null;
+    if (!statusReportedAt || now - stamp > STALE_MS)
+      return {...unavailable(),statusReportedAt,statusStale:true,state:'stale',message:'升级状态已过期，请稍后刷新。'};
     const current = versionOk(data.current) ? data.current : versionOk(data.current?.version) ? data.current.version : null;
     const currentDigest = digestOk(data.current?.digest) ? data.current.digest : null;
     const messages = {
@@ -63,7 +79,7 @@ async function statusFrom(dir, now = Date.now()) {
       version:raw.version,digest:raw.digest,url:publicUrl(raw.url,raw.version),summary:cleanSummary(raw.summary),
     } : null;
     return {
-      enabled:true,current,latest,state:data.state,...(message ? {message} : {}),
+      enabled:true,current,latest,statusReportedAt,state:data.state,...(message ? {message} : {}),
       canUpgrade:data.allowUpgrade === true && !!current && !!latest && current !== latest.version &&
         currentDigest !== latest.digest && !active.has(data.state),
     };

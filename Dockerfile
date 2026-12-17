@@ -27,7 +27,8 @@ COPY --from=mcp-deps /opt/jr-agent/integrations/dot-mcp/node_modules/ ./integrat
 # Keep application code immutable to the runtime user, even if a source file
 # had restrictive permissions in the checkout. A marker lets Docker seed a
 # fresh named volume from this directory with the image's ownership and mode.
-RUN chmod -R a=rX /opt/jr-agent \
+RUN printf '%s\n' "$JR_AGENT_VERSION" > /opt/jr-agent/.image-version \
+    && chmod -R a=rX /opt/jr-agent \
     && install -d -o node -g node -m 0700 "$JOT_DATA" \
     && install -o node -g node -m 0600 /dev/null "$JOT_DATA/.jr-agent-volume"
 

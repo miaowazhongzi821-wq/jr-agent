@@ -4,7 +4,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const src = readFileSync(new URL('../public/settings.js', import.meta.url), 'utf8');
-const fixture = { enabled:true, current:'v1.0.0', latest:{version:'v1.1.0',digest:'sha256:fixture',summary:'<plain text>'}, state:'idle', canUpgrade:true };
+const fixture = { enabled:true, current:'v1.0.0', latest:{version:'v1.1.0',digest:'sha256:fixture',summary:'<plain text>'}, state:'idle', canUpgrade:true, runningVersion:'v1.0.0',statusReportedAt:'2026-12-17T16:01:02Z' };
 
 test('system settings gate update requests and verify the requested version after restart', async () => {
   assert.match(src, /section === 'system'\) stMountSystemUpdate/);
@@ -32,7 +32,12 @@ test('system settings gate update requests and verify the requested version afte
   queue.push(fixture);
   stMountSystemUpdate(card);
   await new Promise(setImmediate);
-  const [, , summary, status, actions] = card.children;
+  const [,versions, summary, status, actions] = card.children;
+  const [,running,,host,,published,,pending,,checked]=versions.children;
+  assert.equal(running.textContent,'v1.0.0');
+  assert.equal(host.textContent,'v1.0.0');
+  assert.equal(published.textContent,'v1.1.0');
+  assert.equal(checked.textContent,'2026-12-17 16:01:02 UTC');
   const [refresh, upgrade] = actions.children;
   assert.equal(summary.textContent,'<plain text>');
   assert.equal(upgrade.hidden,false);
@@ -43,6 +48,11 @@ test('system settings gate update requests and verify the requested version afte
   await upgrade.listeners.click();
   assert.equal(writes[0],'{"version":"v1.1.0","digest":"sha256:fixture"}');
   assert.doesNotMatch(status.textContent,/已验证/);
+  assert.equal(pending.textContent,'已排队，尚未确认开始');
+  queue.push({...fixture,state:'updating',canUpgrade:false});
+  await timers.shift()();
+  assert.match(pending.textContent,/主机处理中/);
+  assert.equal(running.textContent,'v1.0.0');
   queue.push(Error());
   await timers.shift()();
   assert.match(status.textContent,/重启/);
@@ -51,7 +61,15 @@ test('system settings gate update requests and verify the requested version afte
   assert.doesNotMatch(status.textContent,/已验证/);
   queue.push({...fixture,state:'success',current:'v1.1.0',canUpgrade:false});
   await timers.shift()();
+  assert.match(status.textContent,/不能确认/);
+  assert.equal(pending.textContent,'主机结果与运行版本不一致');
+  queue.push({...fixture,state:'success',current:'v1.1.0',runningVersion:'v1.1.0',canUpgrade:false});
+  await timers.shift()();
   assert.match(status.textContent,/已验证/);
+  queue.push({...fixture,state:'queued',statusStale:true,canUpgrade:false});
+  await refresh.listeners.click();
+  assert.match(checked.textContent,/已过期/);
+  assert.match(pending.textContent,/尚未确认开始/);
   queue.push({...fixture,enabled:false,state:'disabled'});
   await refresh.listeners.click();
   assert.equal(upgrade.hidden,true);

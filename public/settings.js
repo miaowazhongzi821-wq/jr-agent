@@ -74,16 +74,17 @@ function stMountSystemUpdate(card) {
   };
   const title = create('h2','系统更新'); title.id = 'stSystemUpdateHeading';
   const versions = create('dl','','st-update-versions');
-  const current = create('dd'), latest = create('dd');
+  const running = create('dd'), current = create('dd'), latest = create('dd'), request = create('dd'), checked = create('dd');
   const lines = create('p','','st-sub st-update-summary');
   const status = create('p','正在检查版本…','st-sub'); status.setAttribute('role','status');
   const actions = create('div','','st-row');
-  const refresh = create('button','检查更新','btn small');
+  const refresh = create('button','刷新状态','btn small');
   const upgrade = create('button','申请更新','btn small primary');
   refresh.type = upgrade.type = 'button'; upgrade.hidden = true;
-  versions.append(create('dt','当前版本'),current,create('dt','最新版本'),latest);
+  versions.append(create('dt','当前运行'),running,create('dt','主机记录版本'),current,
+    create('dt','最新稳定发布'),latest,create('dt','更新请求'),request,create('dt','主机状态上报'),checked);
   actions.append(refresh,upgrade); card.append(title,versions,lines,status,actions,
-    create('p','这里显示服务器最近一次检查的结果。新版本发布后可能稍晚出现。','st-sub'));
+    create('p','「当前运行」来自本页所连接的镜像；主机上报时间不是健康验证时间。刷新只读取主机记录，不会发起更新。','st-sub'));
 
   const endpoint = '/api/system-update';
   const text = (s, n = 1000) => typeof s === 'string' ? s.slice(0,n) : '';
@@ -111,8 +112,12 @@ function stMountSystemUpdate(card) {
   function paint(d) {
     const change = d.latest;
     snapshot = d;
-    current.textContent = text(d.current,120) || '未确认';
-    latest.textContent = text(change?.version,120) || '未确认';
+    const image = /^v(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/.test(d.runningVersion || '') ? d.runningVersion : '';
+    running.textContent = image || (d.runningVersion === 'local' ? '本地构建（无正式版本号）' : '未确认（没有镜像版本标记）');
+    current.textContent = d.current === 'local' ? '本地构建' : text(d.current,120) || '未确认';
+    latest.textContent = text(change?.version,120) || '尚未读到稳定发布';
+    const stamp = Date.parse(d.statusReportedAt || '');
+    checked.textContent = Number.isFinite(stamp) ? new Date(stamp).toISOString().replace('T',' ').slice(0,19)+' UTC'+(d.statusStale === true || d.state === 'stale' ? '（已过期）' : '') : '无有效记录';
     lines.textContent = text(change?.summary); lines.hidden = !lines.textContent;
     const q = typeof d.requestState === 'string' ? d.requestState : d.requestState?.state;
     const phase = [q,d.state];
@@ -120,14 +125,27 @@ function stMountSystemUpdate(card) {
       pending = true;
       if (!pollUntil) pollUntil = Date.now() + 300_000;
     }
+    const isQueued = phase.some(x => ['queued','pending','requested','accepted','submitted'].includes(x));
+    const isActive = phase.some(x => inflight.has(x)) && !isQueued;
+    const failed = phase.some(x => failure.has(x));
+    const hasVerification = !isQueued && !isActive && !failed && phase.some(x => verified.has(x));
+    const runtimeMismatch = Boolean(hasVerification && image && d.current && image !== d.current);
+    request.textContent = d.enabled !== true ? '未启用' : isQueued ? '已排队，尚未确认开始' :
+      isActive ? '主机处理中，尚未确认完成' : phase.includes('rolled_back') ? '已回滚' : failed ? '失败或受阻' :
+      runtimeMismatch ? '主机结果与运行版本不一致' : hasVerification ? '主机已验证' :
+      pending ? '等待核验' : '未报告排队或执行';
     let message = '';
     if (d.enabled !== true) {
       pending = false; remember(''); message = states.disabled;
     } else if (phase.some(x => failure.has(x))) {
       pending = false; remember(''); message = states[phase.find(x => failure.has(x))] || '更新未完成，请检查主机更新日志。';
-    } else if (!phase.some(x => inflight.has(x)) && target && d.current === target && phase.some(x => verified.has(x))) {
+    } else if (hasVerification && target && d.current === target && !runtimeMismatch && image === target) {
       pending = false; remember(''); message = '已验证更新完成。';
-    } else if (pending) message = '更新请求待处理或正在核验；服务可能短暂断开。';
+    } else if (runtimeMismatch) message = '主机记录与当前页面的运行版本不同，不能确认切换已完成。';
+    else if (isQueued) message = '已收到更新请求，等待主机处理；不是升级完成。';
+    else if (isActive) message = '主机正在处理更新，服务可能短暂断开。';
+    else if (pending) message = '更新请求待处理或正在核验；服务可能短暂断开。';
+    else if (d.canUpgrade === true) message = '主机发现新版本，可以申请更新。仅发布版本不会切换当前运行。';
     if (!pending) pollUntil = 0;
     status.textContent = [message || states[d.state] || '请核对版本和更新状态。', text(d.message,320)].filter(Boolean).filter((v,i,a) => a.indexOf(v) === i).join(' ');
     upgrade.hidden = !(d.enabled === true && d.canUpgrade === true && text(change?.version) && text(change?.digest));
@@ -164,17 +182,23 @@ function stMountSystemUpdate(card) {
     busy = true; pending = true; remember(version);
     pollUntil = Date.now() + 300_000;
     refresh.disabled = true; upgrade.disabled = true;
+    request.textContent = '请求发送中';
     status.textContent = '正在提交更新请求…';
     try {
       const response = await api(endpoint, {method:'POST',body:{version,digest}});
       if (response?.state !== 'queued') throw Error();
+      request.textContent = '已排队，尚未确认开始';
       status.textContent = '已提交更新请求，等待主机处理并核验。';
     } catch (error) {
       if (error.status >= 400 && error.status < 500) {
         pending = false; remember(''); pollUntil = 0;
+        request.textContent = '请求未提交';
         status.textContent = '未能提交更新请求。请重新检查版本后再试。';
         snapshot = null; upgrade.hidden = true;
-      } else status.textContent = '未确认请求是否送达；将重新检查状态，避免重复提交。';
+      } else {
+        request.textContent = '送达未确认';
+        status.textContent = '未确认请求是否送达；将重新检查状态，避免重复提交。';
+      }
     } finally { busy = false; refresh.disabled = false; plan(); }
   });
   load();
