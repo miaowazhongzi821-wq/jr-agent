@@ -5189,6 +5189,24 @@ if (EMBED) {
     globalThis.guideAuto?.(); // 示例里第一次打开：一步一步带着看（guide.js）
   });
   loadChats();
+  let updateBadgeBusy = false;
+  async function refreshUpdateBadge() {
+    const badge = $('#systemUpdateBadge');
+    if (!badge || document.hidden || updateBadgeBusy) return;
+    updateBadgeBusy = true;
+    try { badge.hidden = !(await api('/api/system-update')).canUpgrade; }
+    catch { badge.hidden = true; }
+    finally {
+      updateBadgeBusy = false;
+      const link = badge.closest('a');
+      link.href = badge.hidden ? '#/settings' : '#/settings?section=system';
+      if (badge.hidden) link.removeAttribute('aria-label');
+      else link.setAttribute('aria-label','设置：有新版本');
+    }
+  }
+  refreshUpdateBadge();
+  setInterval(refreshUpdateBadge,90_000);
+  document.addEventListener('visibilitychange',refreshUpdateBadge);
   // 能“添加到桌面 / 主屏幕”：注册一个只管“服务没开时显示怎么启动”的 service worker（public/sw.js）
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }

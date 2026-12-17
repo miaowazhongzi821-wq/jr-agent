@@ -12,6 +12,8 @@
 !docs/supabase-*.sql
 !src/
 !src/*.mjs
+!scripts/
+!scripts/jr-update-host.mjs
 !public/
 !public/*.css
 !public/*.html

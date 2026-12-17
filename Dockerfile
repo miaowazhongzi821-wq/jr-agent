@@ -8,6 +8,10 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /opt/jr-agent
+ARG JR_AGENT_VERSION=local
+LABEL org.opencontainers.image.source="https://github.com/miaowazhongzi821-wq/jr-agent" \
+      org.opencontainers.image.version="${JR_AGENT_VERSION}" \
+      io.jr-agent.data-format="1"
 ENV NODE_ENV=production \
     JOT_DATA=/var/lib/jr-agent
 

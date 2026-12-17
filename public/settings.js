@@ -15,6 +15,7 @@ function stSelect(section) {
   });
   const mount = $('[data-st-frame]');
   if (section === 'workspace' && mount && !mount.firstChild) mountWorkspaceFrame(mount, '/workspace-settings.html', 'GFS 与自动化设置');
+  if (section === 'system') stMountSystemUpdate($('[data-st-system-update]'));
   const save = $('[data-st-save-bar]');
   if (save) save.hidden = !['general', 'ai', 'sidebar', 'welcome'].includes(section);
   const status = $('#stSaved');
@@ -65,6 +66,118 @@ function stInstallHint() {
   if (/Chrome|Chromium/.test(ua)) return 'Chrome 地址栏右边的安装图标，或者菜单“投放、保存和分享” → “将网页作为应用安装”。';
   if (/Firefox/.test(ua)) return 'Firefox 还不支持装成应用，换 Chrome、Edge 或 Safari 打开 http://localhost:8766 再装。';
   return '用 Chrome、Edge 或 Safari 打开，找“安装应用”或“添加到主屏幕”。';
+}
+
+function stMountSystemUpdate(card) {
+  if (!card || card.firstChild) return;
+  const create = (tag, text = '', classes = '') => {
+    const n = document.createElement(tag); n.textContent = text; n.className = classes; return n;
+  };
+  const title = create('h2','系统更新'); title.id = 'stSystemUpdateHeading';
+  const versions = create('dl','','st-update-versions');
+  const current = create('dd'), latest = create('dd');
+  const lines = create('p','','st-sub st-update-summary');
+  const status = create('p','正在检查版本…','st-sub'); status.setAttribute('role','status');
+  const actions = create('div','','st-row');
+  const refresh = create('button','检查更新','btn small');
+  const upgrade = create('button','申请更新','btn small primary');
+  refresh.type = upgrade.type = 'button'; upgrade.hidden = true;
+  versions.append(create('dt','当前版本'),current,create('dt','最新版本'),latest);
+  actions.append(refresh,upgrade); card.append(title,versions,lines,status,actions);
+
+  const endpoint = '/api/system-update';
+  const text = (s, n = 1000) => typeof s === 'string' ? s.slice(0,n) : '';
+  let snapshot, target = '', pending = false, busy = false, pollUntil = 0, timer = 0;
+  const remember = version => {
+    target = version;
+    try {
+      if (version) sessionStorage.setItem('jr-update-target',version);
+      else sessionStorage.removeItem('jr-update-target');
+    } catch {}
+  };
+  try {
+    target = text(sessionStorage.getItem('jr-update-target'),120);
+    if (target) { pending = true; pollUntil = Date.now() + 300_000; }
+  } catch {}
+  const inflight = new Set(['queued','pending','requested','accepted','running','updating','upgrading','restarting','verifying','in_progress','submitted','installing']);
+  const failure = new Set(['error','failed','blocked','rolled_back','rollback','rejected','invalid','cancelled','canceled']);
+  const verified = new Set(['verified','succeeded','success','done','completed','applied']);
+  const states = { ready:'发现可用更新。', available:'发现可用更新。', update_available:'发现可用更新。',
+    idle:'已检查版本。', checking:'正在检查更新。', current:'当前已是最新版本。', up_to_date:'当前已是最新版本。', latest:'当前已是最新版本。',
+    disabled:'尚未启用网页更新。请由 VPS 管理员完成一次性主机配置。', not_configured:'尚未启用网页更新。请由 VPS 管理员完成一次性主机配置。',
+    error:'暂时无法读取更新状态。', unavailable:'暂时无法读取更新状态。', failed:'更新未通过验证，请检查主机更新日志。',
+    rolled_back:'更新未通过验证，主机已回滚。', rejected:'更新请求未被接受。', blocked:'更新不可用，请检查主机设置。',
+  };
+  function paint(d) {
+    const change = d.latest;
+    snapshot = d;
+    current.textContent = text(d.current,120) || '未确认';
+    latest.textContent = text(change?.version,120) || '未确认';
+    lines.textContent = text(change?.summary); lines.hidden = !lines.textContent;
+    const q = typeof d.requestState === 'string' ? d.requestState : d.requestState?.state;
+    const phase = [q,d.state];
+    if (phase.some(x => inflight.has(x))) {
+      pending = true;
+      if (!pollUntil) pollUntil = Date.now() + 300_000;
+    }
+    let message = '';
+    if (d.enabled !== true) {
+      pending = false; remember(''); message = states.disabled;
+    } else if (phase.some(x => failure.has(x))) {
+      pending = false; remember(''); message = states[phase.find(x => failure.has(x))] || '更新未完成，请检查主机更新日志。';
+    } else if (!phase.some(x => inflight.has(x)) && target && d.current === target && phase.some(x => verified.has(x))) {
+      pending = false; remember(''); message = '已验证更新完成。';
+    } else if (pending) message = '更新请求待处理或正在核验；服务可能短暂断开。';
+    if (!pending) pollUntil = 0;
+    status.textContent = [message || states[d.state] || '请核对版本和更新状态。', text(d.message,320)].filter(Boolean).filter((v,i,a) => a.indexOf(v) === i).join(' ');
+    upgrade.hidden = !(d.enabled === true && d.canUpgrade === true && text(change?.version) && text(change?.digest));
+    upgrade.disabled = busy || pending;
+  }
+  function plan() {
+    clearTimeout(timer);
+    if (!pending || !card.isConnected) return;
+    if (Date.now() >= pollUntil) {
+      status.textContent = '暂未确认更新结果。请稍后检查版本，或请管理员查看主机日志。';
+      return;
+    }
+    timer = setTimeout(load, 5000);
+  }
+  async function load() {
+    if (!card.isConnected || busy) return;
+    clearTimeout(timer);
+    busy = true; refresh.disabled = true; upgrade.disabled = true;
+    try {
+      const d = await api(endpoint);
+      if (typeof d.enabled !== 'boolean') throw Error();
+      paint(d);
+    } catch {
+      upgrade.hidden = true;
+      status.textContent = pending ? '暂时连不上服务，正在等待重启后重新核验。' : '暂时无法读取更新状态，请重试。';
+    } finally { busy = false; refresh.disabled = false; upgrade.disabled = pending; plan(); }
+  }
+  refresh.addEventListener('click', load);
+  upgrade.addEventListener('click', async () => {
+    if (busy || pending || snapshot?.enabled !== true || snapshot.canUpgrade !== true) return;
+    const { version, digest } = snapshot.latest || {};
+    if (typeof version !== 'string' || !version || typeof digest !== 'string' || !digest) return;
+    if (!window.confirm('确认以管理员身份申请升级到 ' + text(version,120) + '？更新会重启服务，请先保存正在编辑的内容。')) return;
+    busy = true; pending = true; remember(version);
+    pollUntil = Date.now() + 300_000;
+    refresh.disabled = true; upgrade.disabled = true;
+    status.textContent = '正在提交更新请求…';
+    try {
+      const response = await api(endpoint, {method:'POST',body:{version,digest}});
+      if (response?.state !== 'queued') throw Error();
+      status.textContent = '已提交更新请求，等待主机处理并核验。';
+    } catch (error) {
+      if (error.status >= 400 && error.status < 500) {
+        pending = false; remember(''); pollUntil = 0;
+        status.textContent = '未能提交更新请求。请重新检查版本后再试。';
+        snapshot = null; upgrade.hidden = true;
+      } else status.textContent = '未确认请求是否送达；将重新检查状态，避免重复提交。';
+    } finally { busy = false; refresh.disabled = false; plan(); }
+  });
+  load();
 }
 
 function stAiCard(d) {
@@ -155,7 +268,7 @@ async function renderSettings(q, { reload = false } = {}) {
       <p class="st-sub">${esc(stInstallHint())}</p>
       <div class="st-row">${installBtn}</div>
       ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 jr-agent</label>` : ''}
-    </section>${stDemoCard()}`)}
+    </section>${welcome ? '' : '<section class="st-card st-system-update" data-st-system-update aria-labelledby="stSystemUpdateHeading"></section>'}${stDemoCard()}`)}
     <div class="st-save" data-st-save-bar><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存此模块'}</button><span class="st-test" id="stSaved" role="status"></span></div>
   </div>`;
   stSelect(section);

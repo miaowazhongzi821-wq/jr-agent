@@ -51,6 +51,7 @@ jot open        # 开服务并打开窗口
 ## Docker 与 GFS 工作台
 
 Docker 版默认打开原版首页，保留左侧菜单，无需指定本地代码目录。从「总览 → GFS 引擎」查看授权站点、线上版本和 PVUV 访问数据；从「待办 → 站点运营」查看执行和发布记录。部署、只读凭据与验收见 [GFS 工作台说明](docs/GFS-WORKSPACE.md)。站点、GFS、MCP 和调度在 [网页设置](docs/WEB-SETTINGS.md) 管理；运行记录查看 [运维台账](docs/OPS-WORKFLOW.md)。
+网页一键更新为可选功能，首次配置、发布和回退见 [系统更新说明](docs/SYSTEM-UPDATE.md)。
 
 ## 放到桌面
 

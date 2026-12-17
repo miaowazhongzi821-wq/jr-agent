@@ -62,3 +62,10 @@
 .module-private-note { margin: 12px 0; }
 .st .st-ais { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .st-card summary { cursor: pointer; margin-bottom: .7rem; }
+.st-update-versions { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: .35rem .8rem; font-size: 13px; margin: 0 0 .75rem; }
+.st-update-versions dt { color: var(--ink-2); }
+.st-update-versions dd { margin: 0; overflow-wrap: anywhere; }
+.st-update-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.sn-update { margin-left: auto; padding: 1px 6px; font-size: 11px; line-height: 1.5; color: var(--now); border: 1px solid currentColor; border-radius: 5px; }
+:root[data-side="rail"] .sn-update { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; padding: 0; background: var(--now); border: 0; border-radius: 50%; font-size: 0; }

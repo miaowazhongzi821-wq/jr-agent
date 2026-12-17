@@ -1,0 +1,19 @@
+# Opt-in UI transport only. The trusted host process owns Docker access.
+# Keep this override in the same Compose project and append the host-generated
+# current-image.compose.json last on subsequent manual recreations.
+services:
+  ui:
+    environment:
+      JOT_SYSTEM_UPDATE_DIR: /run/jot-update
+    volumes:
+      - type: bind
+        source: ${JR_UPDATE_EXCHANGE_DIR:?set the protected update exchange directory}/status
+        target: /run/jot-update/status
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${JR_UPDATE_EXCHANGE_DIR:?set the protected update exchange directory}/requests
+        target: /run/jot-update/requests
+        bind:
+          create_host_path: false
