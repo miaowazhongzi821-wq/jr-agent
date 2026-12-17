@@ -10,6 +10,7 @@ on:
       - 'docker/**'
       - 'scripts/jr-update-host.mjs'
       - 'src/**'
+      - 'integrations/dot-mcp/**'
       - 'public/**'
       - 'test/**'
       - '.github/workflows/jr-agent-release.yml'
@@ -63,6 +64,9 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - name: Install locked GFS MCP dependencies for integration tests
+        run: npm ci --prefix integrations/dot-mcp --omit=dev --ignore-scripts --no-audit --no-fund
+
       - name: Test updater and core guardrails
         shell: bash
         run: |
