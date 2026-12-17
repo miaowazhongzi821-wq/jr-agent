@@ -202,7 +202,12 @@ export function hubSearchEvidence(src, domain, overview) {
     test?.ok === false && test?.stage !== 'unmatched' ? 'check_failed' :
     test?.stage === 'unmatched' || sync?.missing?.some(x => matched(typeof x === 'string' ? x : x?.site)) ? 'unmatched' :
     missing?.waiting ? 'waiting_archive' : dated ? 'archive_only' : 'unverified';
-  return { stage, latest_data_date: typeof dated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dated) ? dated : null };
+  const syncMissing = sync?.missing?.some(x => matched(typeof x === 'string' ? x : x?.site));
+  const checked = stage === 'sync_failed' || (stage === 'unmatched' && test?.stage !== 'unmatched' && syncMissing) ? syncAt :
+    stage === 'check_failed' || (stage === 'authorization_failed' && test?.stage === 'authorization_failed') ||
+    (stage === 'unmatched' && test?.stage === 'unmatched') || (stage === 'waiting_archive' && test?.ok === true) ? test?.at : null;
+  return { stage, latest_data_date: typeof dated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dated) ? dated : null,
+    checked_at: typeof checked === 'string' && Number.isFinite(Date.parse(checked)) ? new Date(checked).toISOString() : null };
 }
 
 function gfsConnectStatus() {

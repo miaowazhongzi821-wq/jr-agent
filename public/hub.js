@@ -125,14 +125,71 @@ function hubPaint() {
   const off = sharedDomain ? [] : HUB_PARTS.filter((p) => !on(p));
   const gfsTab = h.gfs ? '<button type="button" class="gfs-project-private" data-hub-gfs-go>GFS 访客与版本</button>' : '';
   $('.hub-nav', root).innerHTML = gfsTab + parts.map((p) => `<button type="button" data-hub-go="${p.key}">${esc(p.title)}</button>`).join('');
-  $('.hub-body', root).innerHTML = hubTaskHtml(h) + hubStatusHtml(h) + (h.gfs ? `<section class="hub-sec gfs-project-private" data-hub="gfs-native" aria-label="GFS 访客与版本">
+  $('.hub-body', root).innerHTML = hubPrioritiesHtml(h) + hubTaskHtml(h) + hubStatusHtml(h) + (h.gfs ? `<section class="hub-sec gfs-project-private" data-hub="gfs-native" aria-label="GFS 访客与版本">
     <div class="hub-sh"><h2>GFS 访客与版本<small>PVUV · ${esc(h.gfs.engineLabel || 'GFS 引擎')}</small></h2>
       <span class="hub-acts"><label>时间 <select aria-label="GFS 统计时间范围" data-hub-gfs-period><option value="7d">最近 7 天</option><option value="30d">最近 30 天</option></select></label></span></div>
     <div class="kb-list" data-hub-gfs-data></div></section>` : '') + parts.map((p) => hubSecHtml(p, h)).join('')
     + (off.length ? `<p class="pv-none hub-none"><b>没接的</b>${off.map((p) => `<span>${esc(p.title)}：${esc(h.parts[p.key].why || '没接')}</span>`).join('')}</p>` : '')
     + (sharedDomain ? '<p class="pj-note hub-foot">此域名对应多个站点。这里只显示已选 GFS 站点的数据，不把同域数据源归给它。</p>' : '<p class="pj-note hub-foot">各数据源口径独立。点击「打开」进入对应页面查看数据、筛选和明细。</p>');
   hubMountTask(root, h);
-  if (h.gfs) hubMountGfs(root, h.gfs);
+  if (h.gfs) hubMountGfs(root, h.gfs, h);
+}
+
+// These prompts are based on saved outcomes only, never on inferred traffic or rankings.
+function hubPriorityItems(h, gfsRead = null, now = Date.now()) {
+  const items = [];
+  const push = (rank,title,evidence,label,href) => items.push({rank,title,evidence,label,href});
+  const day = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value)) return null;
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? value.slice(0,10) : null;
+  };
+  const moment = value => day(value) && value.includes('T') ? new Date(value).toISOString().slice(0,16).replace('T',' ') : day(value);
+  if (gfsRead) {
+    const checked = moment(gfsRead.at);
+    const detail = [gfsRead.period === '30d' ? '最近 30 天' : '最近 7 天', checked && `页面读取 ${checked} UTC`].filter(Boolean).join(' · ');
+    if (gfsRead.state === 'unavailable') push(2,'重试 GFS 访客读取',detail + '，暂未取得数据，不计为 0。','重新读取');
+    if (gfsRead.state === 'empty') push(6,'检查 GFS 访客统计',detail + '，没有返回可用指标，不计为 0。','查看访客统计');
+  }
+  if (!h.gfsRemoteAmbiguous) for (const [source,title,maxAge] of [['gsc','Google 搜索',7],['bing','Bing 搜索',14]]) {
+    const ev = h.search?.[source];
+    if (!ev || ev.stage === 'demo') continue;
+    const archived = day(ev.latest_data_date), checked = moment(ev.checked_at);
+    const archiveRoute = `#/${source}/${encodeURIComponent(h.domain)}`;
+    const connect = '#/connect?' + new URLSearchParams({to:source});
+    const facts = [checked && `最近检查 ${checked} UTC`, archived && `归档截至 ${archived}`].filter(Boolean).join(' · ');
+    const explain = text => facts ? `${text} · ${facts}` : text;
+    if (ev.stage === 'authorization_failed') push(0,`修复${title}授权`,explain('最近一次授权未通过。'),'检查连接',connect);
+    else if (ev.stage === 'sync_failed' || ev.stage === 'check_failed') push(1,`排查${title}失败`,explain(ev.stage === 'sync_failed'?'最近同步未成功。':'最近连接检查未成功。'),'检查连接',connect);
+    else if (ev.stage === 'unmatched') push(2,`核对${title}站点匹配`,explain('站点尚未匹配，不能归属搜索数据。'),'检查站点匹配',connect);
+    else if (archived && Date.parse(archived+'T00:00:00Z') < Math.floor(now/864e5)*864e5 - maxAge*864e5) {
+      push(3,`复核${title}归档更新`,`归档截至 ${archived}，距今超过 ${maxAge} 天。不是实时搜索排名。`,'打开此站归档',archiveRoute);
+    } else if (ev.stage === 'not_configured') {
+      push(5,`按需连接${title}`,explain('未配置独立同步凭据。'),'打开连接设置',connect);
+    } else if (ev.stage === 'waiting_archive' && !archived) {
+      push(6,`核对${title}首批归档`,explain('还没有可读归档，不代表搜索量为 0。'),'检查同步状态',connect);
+    }
+  }
+  const collection = h.ops?.registered && h.gfs && h.ops.latestCollection;
+  if (collection?.result === 'blocked') {
+    const date = moment(collection.at);
+    const link = '#/todos?' + new URLSearchParams({section:'ops',engineId:h.gfs.engineId,siteId:h.gfs.siteId});
+    push(2,'查看最近受阻的采集',date ? `运营记录：${date} UTC` : '运营记录显示受阻，未返回时间。','打开此站运营记录',link);
+  }
+  return items.sort((a,b) => a.rank-b.rank).slice(0,3);
+}
+function hubPrioritiesPaint(node, h, gfsRead) {
+  const items = hubPriorityItems(h,gfsRead);
+  node.innerHTML = items.length ? `<ul>${items.map(item => `<li><b>${esc(item.title)}</b><span>${esc(item.evidence)} · ${item.href
+    ? `<a href="${esc(item.href)}">${esc(item.label)}</a>`
+    : `<button type="button" class="text-btn" data-hub-priority-action="${item.rank === 2 ? 'retry' : 'pvuv'}">${esc(item.label)}</button>`}</span></li>`).join('')}</ul>`
+    : '<p class="pj-note">现有记录没有足够证据提示优先事项。可在下方查看数据状态或直接记下一件事。</p>';
+}
+function hubPrioritiesHtml(h) {
+  const root = document.createElement('div');
+  hubPrioritiesPaint(root,h);
+  return `<section class="hub-sec hub-status ${h.gfs ? 'gfs-project-private' : ''}" aria-label="优先事项">
+    <div class="hub-sh"><h2>优先事项</h2></div><div data-hub-priorities>${root.innerHTML}</div></section>`;
 }
 
 function hubStatusHtml(h) {
@@ -215,7 +272,7 @@ function hubMountTask(root, h) {
   });
 }
 
-function hubMountGfs(root, gfs) {
+function hubMountGfs(root, gfs, hub) {
   const node = $('[data-hub-gfs-data]', root);
   const period = $('[data-hub-gfs-period]', root);
   const section = node.closest('[data-hub="gfs-native"]');
@@ -228,7 +285,14 @@ function hubMountGfs(root, gfs) {
     const target = section.querySelector('[data-hub-jump="' + b.dataset.hubStatusGo + '"]') || section;
     target.scrollIntoView({ block: 'center' });
   });
+  const priority = $('[data-hub-priorities]',root);
   const allowed = () => root.isConnected && !html.classList.contains('pv-on');
+  priority.addEventListener('click', e => {
+    const action = e.target.closest('[data-hub-priority-action]')?.dataset.hubPriorityAction;
+    if (!allowed()) return;
+    if (action === 'retry') sync(true);
+    if (action === 'pvuv') section.scrollIntoView({block:'center'});
+  });
   function clear() {
     request?.abort();
     request = null;
@@ -241,6 +305,7 @@ function hubMountGfs(root, gfs) {
     clear();
     const next = new AbortController();
     request = next;
+    hubPrioritiesPaint(priority,hub);
     showStatus('正在核对', '正在核对');
     node.innerHTML = '<p class="pj-hidden" role="status">正在读取 GFS 的访问数据和发布版本…</p>';
     const params = new URLSearchParams({ id: gfs.siteId, engineId: gfs.engineId, period: period.value });
@@ -254,6 +319,9 @@ function hubMountGfs(root, gfs) {
       const n = (v) => Number.isSafeInteger(v) && v >= 0 ? tvN(pjNum(v)) : '—';
       const iso = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? esc(v.slice(0, 10)) : '';
       const live = r?.status === 'ready' && Number.isSafeInteger(r.liveVersion) ? r.liveVersion : null;
+      const usable = t?.status === 'ready' && ['pv','uv','uvClean','sessions'].some(k => Number.isSafeInteger(t[k]) && t[k] >= 0);
+      const readState = usable ? 'ready' : t?.status === 'ready' || t?.reason === 'pvuv_metrics_unavailable' ? 'empty' : 'unavailable';
+      hubPrioritiesPaint(priority,hub,{state:readState,period:period.value,at:new Date().toISOString()});
       showStatus(t?.status === 'ready' && Number.isSafeInteger(t.pv) ? '有返回当前窗口数据' : '当前窗口数据未读到',
         live === null ? '未读到上线版本' : `v${live}`);
       const history = Array.isArray(r?.history) ? r.history.filter((x) => Number.isSafeInteger(x.version)) : [];
@@ -265,6 +333,7 @@ function hubMountGfs(root, gfs) {
       <p class="pj-hidden">PVUV 是 GFS 访问数据，不是 Plausible、GA4 或搜索点击。缺失值不按 0 计算。</p>`;
     } catch {
       if (!allowed() || next.signal.aborted) return;
+      hubPrioritiesPaint(priority,hub,{state:'unavailable',period:period.value,at:new Date().toISOString()});
       showStatus('暂时读不到', '暂时读不到');
       node.innerHTML = '<p class="pj-hidden" role="status">GFS 访问与版本暂时读不到，其他已连接的数据源不受影响。 <button class="text-btn" type="button">重试</button></p>';
       $('button', node).addEventListener('click', () => sync(true));
