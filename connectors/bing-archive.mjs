@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { KEYS, OWN } from '../src/connect-files.mjs';
 import { registrySites } from '../src/registry.mjs';
+import { refreshGfsRegistry } from '../src/gfs-site-registry.mjs';
 import { cliOptions, openArchive, takeLock } from './lib.mjs';
 
 // 测试时换成本机的假服务器
@@ -147,13 +148,14 @@ export function pickSites(list) {
   return map;
 }
 
-export const liveSites = () => registrySites().filter((s) => s.status !== 'paused').map((s) => s.domain);
+export const liveSites = () => registrySites().filter((s) => s.status === 'live').map((s) => s.domain);
 
 /**
  * 看 Bing 里有哪些站、和站点档案对不对得上（不写归档）。
  * sites：每个在运营的站 { domain, url, state: ok | unverified | none }
  */
 export async function check({ key = readKey(), tries = 2 } = {}) {
+  await refreshGfsRegistry();
   const client = createClient(key, { tries });
   const list = await client.userSites();
   const picked = pickSites(list);
@@ -249,6 +251,7 @@ export async function archiveSite(db, client, site, url) {
  * 跑一次归档。返回小结 { sites, rows, failed: [{ site, error }], missing, skipped }
  */
 export async function run({ key = readKey(), db: file = dbFile(), site: onlySite, log = () => {}, tries = 6 } = {}) {
+  await refreshGfsRegistry();
   const release = takeLock(file);
   if (!release) return { skipped: true, sites: 0, rows: 0, failed: [], missing: [] };
   let db;

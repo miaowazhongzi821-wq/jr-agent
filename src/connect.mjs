@@ -19,6 +19,7 @@ import { bingOverview } from './bing.mjs';
 import { gscOverview, loadSqlite } from './gsc.mjs';
 import { redact } from './redact.mjs';
 import { fillSiteFields, registryInfo, registrySites, removeSite, saveSite } from './registry.mjs';
+import { gfsRegistryConflicts, gfsRegistryStatus, refreshGfsRegistry } from './gfs-site-registry.mjs';
 import { resetKnownSecrets } from './secrets.mjs';
 import { clearTrafficCache, listTrafficSites, trafficStats } from './traffic.mjs';
 import { checkHost, DEFAULT_HOST } from '../connectors/plausible-stats.mjs';
@@ -135,8 +136,10 @@ function sitesCard() {
     timezone: s.timezone,
     gsc: s.gsc,
     gscAccess: s.gscAccess,
+    ...(s.gfs ? { gfs: s.gfs, gfsOnly: s.gfsOnly === true } : {}),
   }));
-  return { status: sites.length ? 'on' : 'off', from: info.from, file: tilde(info.file), writable: info.writable && !DEMO(), sites };
+  return { status: sites.length ? 'on' : 'off', from: info.from, file: tilde(info.file), writable: info.writable && !DEMO(), sites,
+    gfsConflicts: gfsRegistryConflicts(), gfsStatus: gfsRegistryStatus() };
 }
 
 /** 这个来源用的是哪里的：own（这里填的）、legacy（本机原来的）、env（环境变量指定，示例和测试） */
@@ -211,7 +214,8 @@ async function archiveInfo(src) {
 /** 整页的状态 */
 export async function connectStatus() {
   const state = readState();
-  const [gscA, bingA] = await Promise.all([archiveInfo('gsc'), archiveInfo('bing')]);
+  const [gscA, bingA] = await Promise.all([archiveInfo('gsc'), archiveInfo('bing'),
+    refreshGfsRegistry({ maxWait: registrySites().some((s) => !s.gfsOnly) ? 1800 : Infinity })]);
   return {
     demo: DEMO(),
     node: { version: process.versions.node, sqlite: Boolean(await loadSqlite()) },
@@ -305,6 +309,7 @@ export function removeRegistrySite(domain) {
 const yesterday = (rows) => (rows.length >= 2 ? rows[rows.length - 2] : null);
 
 async function testPlausible() {
+  await refreshGfsRegistry();
   const s = plausibleSource();
   if (!s.file) throw fail('还没填 Plausible 的密钥');
   clearTrafficCache();
@@ -338,6 +343,7 @@ async function testPlausible() {
 
 /** GSC：服务账号能读哪些资源、对上了档案里哪些站；对上的顺手把 gsc、gscAccess 写进 jr-agent 自己的档案 */
 async function testGsc() {
+  await refreshGfsRegistry();
   const s = gscSource();
   if (s.from !== 'own') return archiveTest('gsc');
   const key = readGscKey(KEYS.gsc);
@@ -357,6 +363,7 @@ async function testGsc() {
 }
 
 async function testBing() {
+  await refreshGfsRegistry();
   const s = bingSource();
   if (s.from !== 'own') return archiveTest('bing');
   const r = await bingCheck({ key: readBingKey(KEYS.bing) });

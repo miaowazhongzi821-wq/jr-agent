@@ -39,6 +39,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { KEYS, OWN } from '../src/connect-files.mjs';
 import { registrySites } from '../src/registry.mjs';
+import { refreshGfsRegistry } from '../src/gfs-site-registry.mjs';
 import { cliOptions, openArchive, takeLock } from './lib.mjs';
 
 export const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
@@ -249,13 +250,14 @@ export function pickProperties(list) {
 }
 
 /** 档案里在运营的站 */
-export const liveSites = () => registrySites().filter((s) => s.status !== 'paused').map((s) => s.domain);
+export const liveSites = () => registrySites().filter((s) => s.status === 'live').map((s) => s.domain);
 
 /**
  * 看服务账号能读哪些资源、和站点档案对不对得上（不写归档）。
  * sites：每个在运营的站 { domain, siteUrl, permissionLevel, state: ok | unverified | none }
  */
 export async function check({ key = readKey(), tries = 2 } = {}) {
+  await refreshGfsRegistry();
   const client = createClient(key, { tries });
   const list = await client.properties();
   const picked = pickProperties(list);
@@ -428,6 +430,7 @@ function dailyDue(db, site) {
  * log 是写过程的函数
  */
 export async function run({ key = readKey(), db: file = dbFile(), site: onlySite, from, to, daily: forceDaily = false, log = () => {}, tries = 6 } = {}) {
+  await refreshGfsRegistry();
   for (const d of [from, to]) if (d && !DATE.test(d)) fail(`日期要写成 YYYY-MM-DD：${d}`);
   const release = takeLock(file);
   if (!release) return { skipped: true, sites: 0, daily: 0, rows: 0, failed: [], missing: [] };

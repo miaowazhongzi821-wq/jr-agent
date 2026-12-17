@@ -107,11 +107,15 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   }
   if (seq !== OV.seq || state.route?.name !== 'overview' || state.route.workspacePanel) return;
   OV.sites = list.sites;
+  OV.gfsStatus = list.gfsStatus;
   OV.parts = {};
   if (!OV.sites.length) {
-    $('.ov-lede').textContent = '站点档案里还没有站。';
+    const unavailable = ['partial', 'unavailable', 'loading'].includes(OV.gfsStatus);
+    $('.ov-lede').textContent = unavailable ? 'GFS 站点暂未读齐，不代表没有站点。' : '站点名单暂为空。';
     $('.ov-board').innerHTML = '';
-    $('.ov-wrap').innerHTML = '<div class="empty ov-empty"><b>还没有站点</b>到<a href="#/connect?to=sites">接数据</a>页添上你的网站，写上域名就会出现在这里。</div>';
+    $('.ov-wrap').innerHTML = unavailable
+      ? '<div class="empty ov-empty"><b>暂未读到站点</b>可到<a href="#/connect?to=sites">接数据</a>核对连接，或稍后刷新。</div>'
+      : '<div class="empty ov-empty"><b>还没有可显示的站点</b>可在<a href="#/connect?to=sites">接数据</a>添加本地站点，或在<a href="#/settings?section=workspace">设置</a>中选中已连接的 GFS 站点。</div>';
     return;
   }
   ovPaint();
@@ -348,8 +352,10 @@ function ovSorted(sites, { remember = false } = {}) {
 function ovRow(s) {
   const href = `#/site/${encodeURIComponent(s.domain)}`;
   const q = esc(`${s.domain} ${s.project || ''} ${s.stats || ''} ${s.aliases.join(' ')}`.toLowerCase());
-  const meta = [s.project && s.project !== s.domain && esc(s.project), s.status === 'paused' && '<span class="ov-paused-tag">暂停</span>'].filter(Boolean).join(' · ');
-  return `<tr data-href="${href}" data-q="${q}">
+  const meta = [s.project && s.project !== s.domain && esc(s.project), s.status === 'paused' && '<span class="ov-paused-tag">暂停</span>',
+    s.status === 'unpublished' && '<span class="ov-paused-tag">尚未确认上线</span>',
+    s.gfs && `<span class="gfs-project-private">GFS${s.gfs.liveVersion ? ` · v${esc(s.gfs.liveVersion)}` : ''}</span>`].filter(Boolean).join(' · ');
+  return `<tr data-href="${href}" data-q="${q}"${s.gfsOnly ? ' class="gfs-project-private"' : ''}>
     <th scope="row" class="ov-site"><a href="${href}" title="看 ${esc(s.domain)} 的总表">${tvIcon(s.domain)}<span><b>${esc(s.domain)}</b>${meta ? `<small>${meta}</small>` : ''}</span></a></th>
     ${OV_COLS.map((c) => ovCell(s, c)).join('')}
   </tr>`;
@@ -358,8 +364,9 @@ function ovRow(s) {
 function ovPaint() {
   const wrap = $('.ov-wrap');
   if (!wrap || !OV.sites) return;
-  const live = OV.sites.filter((s) => s.status !== 'paused');
+  const live = OV.sites.filter((s) => s.status === 'live');
   const paused = OV.sites.filter((s) => s.status === 'paused');
+  const unpublished = OV.sites.filter((s) => s.status === 'unpublished');
   const sort = ovSortNow();
   const groups = OV_GROUPS.map(([g, label]) => `<th colspan="${OV_COLS.filter((c) => c.group === g).length}" scope="colgroup">${label}</th>`).join('');
   const heads = OV_COLS.map((c) => {
@@ -376,7 +383,7 @@ function ovPaint() {
   const keepX = $('.ov-wrap')?.scrollLeft || 0;
   wrap.innerHTML = `<table class="ov-table">
     <thead><tr class="ov-g"><th></th>${groups}</tr><tr class="ov-h"><th scope="col">站点<small>点一行看总表</small></th>${heads}</tr></thead>
-    <tbody>${total}${ovSorted(live, { remember: true }).map(ovRow).join('')}${pausedRows}</tbody>
+    <tbody>${total}${ovSorted(live, { remember: true }).map(ovRow).join('')}${unpublished.map(ovRow).join('')}${pausedRows}</tbody>
   </table>`;
   wrap.scrollLeft = keepX;
   tvIconBind(wrap);
@@ -422,6 +429,7 @@ function ovLede(live, paused) {
     lede.innerHTML = [
       `<b>${live.length}</b> 个站在运营${paused.length ? `、${paused.length} 个暂停` : ''}`,
       '最近 7 天',
+      ['partial', 'unavailable', 'loading'].includes(OV.gfsStatus) && 'GFS 暂未读齐',
       over && `<b class="over">${pjNum(over)}</b> 件待办过期`,
       bad && `<b class="over">${pjNum(bad)}</b> 条外链有毛病`,
     ].filter(Boolean).join(' · ');

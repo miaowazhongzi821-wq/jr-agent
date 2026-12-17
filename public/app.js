@@ -2216,7 +2216,7 @@ function pjGfsPaint(panel, snapshot) {
     <p class="pj-hidden">按已保存的选择只读显示当前可读的站点，不会改动本地项目。<a class="link" href="#/settings?section=workspace">管理 GFS 站点范围</a></p>
     ${rows.map((p) => `<div class="pj-lrow" data-gfs-project="${esc(JSON.stringify([p.engineId, p.siteId]))}">
       <div><b>${esc(p.label)}</b><span>${esc([p.domain, p.engineLabel].filter(Boolean).join(' · '))}</span></div>
-      ${p.domain ? `<a class="link" href="https://${esc(p.domain)}/" target="_blank" rel="noopener noreferrer">打开站点</a>` : ''}
+      ${p.domain ? `<a class="link" href="#/site/${encodeURIComponent(p.domain)}?gfsEngine=${encodeURIComponent(p.engineId)}&amp;gfsSite=${encodeURIComponent(p.siteId)}">站点总表</a>` : ''}
     </div>`).join('')}
     ${unavailable || failed ? `<p role="status" class="pj-hidden">${failed ? '暂时无法核对 GFS 项目权限。' : `${unavailable} 个已选站点暂不可读。`}本地项目不受影响。</p>` : ''}`;
 }

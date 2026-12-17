@@ -185,7 +185,10 @@ function releases(data, site) {
   const explicit = data?.live_version ?? history.find(x => x?.live === true || x?.is_live === true)?.version;
   const liveVersion = version(explicit ?? site.liveVersion);
   const entry = liveVersion ? history.find(x => x?.version === liveVersion) : null;
-  return { status: 'ready', liveVersion, releaseCreatedAt: timestamp(entry?.created_at) };
+  const timeline = [...new Map(history.filter((r) => version(r?.version)).map((r) => [r.version, {
+    version: r.version, createdAt: timestamp(r.created_at),
+  }])).values()].sort((a, b) => b.version - a.version).slice(0, 12);
+  return { status: 'ready', liveVersion, releaseCreatedAt: timestamp(entry?.created_at), history: timeline };
 }
 function overview(data, period) {
   if (data?.domain_warning) return err('pvuv_domain_not_registered');

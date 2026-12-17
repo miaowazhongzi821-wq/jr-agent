@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, lstatSync, openSync, closeSync, constants } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { opsSites } from './ops-ledger.mjs';
+import { invalidateGfsRegistry } from '../../src/gfs-site-registry.mjs';
 
 const maps = {
   mcp: { token: 'DOT_MCP_TOKEN' },
@@ -190,6 +191,7 @@ export function saveWorkspaceSettings(input, env = process.env) {
         if (value.length > 64000) invalid();
         db.prepare('INSERT INTO workspace_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(value);
         db.exec('COMMIT');
+        if (input?.gfs || input?.ops?.sites !== undefined) invalidateGfsRegistry();
         return ui(apply(env, next));
       } catch (err) { db.exec('ROLLBACK'); throw err; }
     });

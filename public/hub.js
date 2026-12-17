@@ -1,12 +1,5 @@
-/* 站点总表：#/site/<域名>。从总览点一个站进来，这个站散在各页的东西收成一页：
-   这一周（全景）、订单、数据、访客（Plausible）、GA4、Google 搜索、Bing 搜索、作品。每块是那一页原样嵌进来的（iframe，地址带 ?embed=块名），
-   样子、时间段、筛选、点开看详情都和单独打开时一样。
-   进来先只露每块的第一屏（那一页最上面那张主卡），下面折着，点“展开全部”看全；往下翻到哪块才读哪块，进来不卡。
-   展开了哪几块记在本机浏览器（jot.hubOpen），下次进来还是那样。没接的块不占地方，最后一行写明没接什么、为什么。
-
-   嵌进去的那一页（app.js 的 EMBED 不是空的）：藏掉侧栏、站点切换、标题、隐藏人数开关（总表顶上统一管），不连实时、不读侧栏；
-   量好自己多高、第一屏到哪，发给外面；点了去别的页的链接交给外面开；开了抽屉、大图、详情弹窗时外面把它铺满窗口，关了再放回去。
-   两边只认同源的消息，外面只认自己嵌的那几个 iframe，里面只认外面那一层。 */
+/* 站点总表：GFS 访客和版本原生显示；独立数据源保留同页面路由入口。
+   不嵌套文档，因此在反向代理禁止嵌入时依然可用。文件后半保留旧嵌入路由兼容助手。 */
 'use strict';
 
 // main：那一页的第一屏到哪个元素为止（按顺序找第一个有的）；h：还没量到时先占多高；more：折起来的部分有什么
@@ -20,27 +13,11 @@ const HUB_PARTS = [
   { key: 'bing', title: 'Bing 搜索', sub: '', href: (h) => `#/bing/${encodeURIComponent(h.domain)}`, main: ['.bg-perf'], h: 640, more: '关键词、网页' },
   { key: 'works', title: '作品', sub: '用户最近生成的', href: (h) => `#/works/${encodeURIComponent(h.site)}`, main: ['.wk-day .wk-w', '.wk-day'], h: 760, more: '更早的作品，按类型、模型、日期筛，点开看大图和提示词' },
 ];
-const HUB_KEY = 'jot.hubOpen';
-const HUB_LATE = 9000; // 这么久还没量到第一屏（读不到、没数），就按整页高度给
 const HUB_EXT = '<svg class="hub-ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.5 2.5 3 9"/></svg>';
 
-function hubLoadOpen() {
-  try {
-    const v = JSON.parse(localStorage.getItem(HUB_KEY) || '[]');
-    return new Set(Array.isArray(v) ? v.filter((k) => HUB_PARTS.some((p) => p.key === k)) : []);
-  } catch {
-    return new Set();
-  }
-}
-const HUB = { domain: null, info: null, seq: 0, io: null, frames: new Map(), open: hubLoadOpen(), sites: null };
+const HUB = { domain: null, info: null, seq: 0, sites: null };
 const hubPart = (key) => HUB_PARTS.find((p) => p.key === key);
 const hubSec = (key) => document.querySelector(`.hub-sec[data-hub="${key}"]`);
-
-function hubSaveOpen() {
-  try {
-    localStorage.setItem(HUB_KEY, JSON.stringify([...HUB.open]));
-  } catch {}
-}
 
 // ---------- 外面：总表这一页 ----------
 
@@ -56,7 +33,7 @@ function hubShell(domain) {
         <h1 class="dm-h">总表</h1>
         <span class="dm-sub pv-sub hub-sub"></span>
       </div>
-      <div class="ts-ctrl">${tvHideBtn()}<button class="ts-btn" data-hub-all hidden>全部展开</button></div>
+      <div class="ts-ctrl">${tvHideBtn()}</div>
       <nav class="hub-nav" aria-label="跳到"></nav>
     </header>
     <div class="hub-body"><div class="ts-wait">正在看这个站接了哪几样…</div></div>
@@ -64,9 +41,6 @@ function hubShell(domain) {
 }
 
 function hubStop() {
-  HUB.io?.disconnect();
-  HUB.io = null;
-  HUB.frames.clear();
   document.documentElement.classList.remove('hub-lock');
 }
 
@@ -80,23 +54,66 @@ async function renderHub(domain) {
   view.innerHTML = hubShell(domain);
   tvIconBind();
   scrollTo({ top: 0 });
-  let info;
-  try {
-    info = await api(`/api/site/hub?domain=${encodeURIComponent(domain)}`);
-  } catch (e) {
-    if (seq === HUB.seq) $('.hub-body').innerHTML = `<div class="empty"><b>打不开这个站</b>${esc(e.message)}</div>`;
-    return;
+  const root = $('.hub');
+  const body = $('.hub-body', root);
+  const exactHash = location.hash;
+  const hashQuery = new URLSearchParams(exactHash.split('?')[1] || '');
+  const params = new URLSearchParams({ domain });
+  const scoped = hashQuery.has('gfsEngine') || hashQuery.has('gfsSite');
+  if (scoped) {
+    params.set('engineId', hashQuery.get('gfsEngine') ?? '');
+    params.set('siteId', hashQuery.get('gfsSite') ?? '');
   }
-  if (seq !== HUB.seq || state.route?.name !== 'site' || state.route.arg !== domain || !$('.hub')) return;
-  HUB.info = info;
-  hubPaint();
+  const html = document.documentElement;
+  const current = () => root.isConnected && seq === HUB.seq && location.hash === exactHash &&
+    state.route?.name === 'site' && state.route.arg === domain;
+  let controller, loaded = false;
+  const lifecycle = new MutationObserver(sync);
+  function sync() {
+    if (!current()) { controller?.abort(); lifecycle.disconnect(); return; }
+    if (scoped && html.classList.contains('pv-on')) {
+      controller?.abort();
+      controller = undefined;
+      HUB.info = null;
+      loaded = false;
+      $('.hub-sub',root).replaceChildren();
+      $('.hub-nav',root).replaceChildren();
+      body.innerHTML = '<p class="pj-note">展示模式已开启。关闭后可查看这个 GFS 站点。</p>';
+      return;
+    }
+    if (!controller && !loaded) void load();
+  }
+  async function load() {
+    const next = new AbortController();
+    controller = next;
+    body.innerHTML = '<div class="ts-wait">正在看这个站接了哪几样…</div>';
+    try {
+      const response = await fetch('/api/site/hub?' + params, { credentials:'same-origin', cache:'no-store',
+        signal:next.signal, headers:{Accept:'application/json'} });
+      const info = await response.json();
+      if (!current() || next.signal.aborted) return;
+      if (!response.ok || !info || typeof info !== 'object' ||
+          (scoped && (info.gfs?.engineId !== params.get('engineId') || info.gfs?.siteId !== params.get('siteId')))) throw Error();
+      HUB.info = info;
+      loaded = true;
+      hubPaint();
+    } catch {
+      if (!current() || next.signal.aborted) return;
+      body.innerHTML = '<div class="empty"><b>打不开这个站</b>请核对访问权限或重试。 <button type="button" class="text-btn">重试</button></div>';
+      $('button',body).addEventListener('click', () => { if (current() && !controller) sync(); });
+    } finally { if (controller === next) controller = undefined; }
+  }
+  lifecycle.observe(view, { childList:true });
+  if (scoped) lifecycle.observe(html, { attributes:true, attributeFilter:['class'] });
+  sync();
 }
 
 function hubPaint() {
   const h = HUB.info;
   const root = $('.hub');
   if (!h || !root) return;
-  $('.hub-sub', root).innerHTML = [
+  const sharedDomain = h.gfsRemoteAmbiguous === true;
+  $('.hub-sub', root).innerHTML = sharedDomain ? '' : [
     h.status === 'paused' && '<span class="pv-paused">暂停了</span>',
     h.tag_line?.length && `<span class="pv-tags">${h.tag_line.map((x) => `<i>${esc(x)}</i>`).join('')}</span>`,
     h.project && `项目 <a href="#/projects/${encodeURIComponent(h.project)}" title="这个项目的待办、记录、提交">${esc(h.project)}</a>`,
@@ -104,124 +121,81 @@ function hubPaint() {
     `<a href="#/audit" title="这个站该有的样子，逐项核对">审查清单</a>`,
   ].filter(Boolean).join(' · ');
   const on = (p) => p.key === 'pano' || h.parts?.[p.key]?.on !== false;
-  const parts = HUB_PARTS.filter(on);
-  const off = HUB_PARTS.filter((p) => !on(p));
-  $('.hub-nav', root).innerHTML = parts.map((p) => `<button type="button" data-hub-go="${p.key}">${esc(p.title)}</button>`).join('');
-  $('.hub-body', root).innerHTML = parts.map((p) => hubSecHtml(p, h)).join('')
+  const parts = sharedDomain ? [] : HUB_PARTS.filter(on);
+  const off = sharedDomain ? [] : HUB_PARTS.filter((p) => !on(p));
+  const gfsTab = h.gfs ? '<button type="button" class="gfs-project-private" data-hub-gfs-go>GFS 访客与版本</button>' : '';
+  $('.hub-nav', root).innerHTML = gfsTab + parts.map((p) => `<button type="button" data-hub-go="${p.key}">${esc(p.title)}</button>`).join('');
+  $('.hub-body', root).innerHTML = (h.gfs ? `<section class="hub-sec gfs-project-private" data-hub="gfs-native" aria-label="GFS 访客与版本">
+    <div class="hub-sh"><h2>GFS 访客与版本<small>PVUV · ${esc(h.gfs.engineLabel || 'GFS 引擎')}</small></h2>
+      <span class="hub-acts"><label>时间 <select aria-label="GFS 统计时间范围" data-hub-gfs-period><option value="7d">最近 7 天</option><option value="30d">最近 30 天</option></select></label></span></div>
+    <div class="kb-list" data-hub-gfs-data></div></section>` : '') + parts.map((p) => hubSecHtml(p, h)).join('')
     + (off.length ? `<p class="pv-none hub-none"><b>没接的</b>${off.map((p) => `<span>${esc(p.title)}：${esc(h.parts[p.key].why || '没接')}</span>`).join('')}</p>` : '')
-    + '<p class="pj-note hub-foot">每块是那一页原样嵌进来的：时间段、筛选、点开看详情都和单独打开时一样，各块各管各的，口径看各块底下的说明。往下翻到哪块才读哪块；展开了哪几块记在这台电脑上，下次进来还是那样。</p>';
-  $('[data-hub-all]', root).hidden = false;
-  hubAllLabel();
-  HUB.io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && hubLoad(e.target.closest('.hub-sec').dataset.hub)), { rootMargin: '400px 0px' });
-  root.querySelectorAll('.hub-box').forEach((b) => HUB.io.observe(b));
+    + (sharedDomain ? '<p class="pj-note hub-foot">此域名对应多个站点。这里只显示已选 GFS 站点的数据，不把同域数据源归给它。</p>' : '<p class="pj-note hub-foot">各数据源口径独立。点击「打开」进入对应页面查看数据、筛选和明细。</p>');
+  if (h.gfs) hubMountGfs(root, h.gfs);
+}
+
+function hubMountGfs(root, gfs) {
+  const node = $('[data-hub-gfs-data]', root);
+  const period = $('[data-hub-gfs-period]', root);
+  const section = node.closest('[data-hub="gfs-native"]');
+  const html = document.documentElement;
+  let request;
+  const allowed = () => root.isConnected && !html.classList.contains('pv-on');
+  function clear() {
+    request?.abort();
+    request = null;
+    node.replaceChildren();
+  }
+  async function sync(force = false) {
+    if (!root.isConnected) { clear(); lifecycle.disconnect(); return; }
+    if (!allowed()) { clear(); return; }
+    if (!force && request) return;
+    clear();
+    const next = new AbortController();
+    request = next;
+    node.innerHTML = '<p class="pj-hidden" role="status">正在读取 GFS 的访问数据和发布版本…</p>';
+    const params = new URLSearchParams({ id: gfs.siteId, engineId: gfs.engineId, period: period.value });
+    try {
+      const response = await fetch('/api/gfs/portfolio/site?' + params, { signal: next.signal, cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      const data = await response.json();
+      if (!allowed() || next.signal.aborted) return;
+      if (!response.ok || data.status === 'error' || data.site?.id !== gfs.siteId ||
+          data.site?.engineId !== gfs.engineId) throw Error();
+      const t = data.pvuv, r = data.release;
+      const n = (v) => Number.isSafeInteger(v) && v >= 0 ? tvN(pjNum(v)) : '—';
+      const iso = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? esc(v.slice(0, 10)) : '';
+      const live = r?.status === 'ready' && Number.isSafeInteger(r.liveVersion) ? r.liveVersion : null;
+      const history = Array.isArray(r?.history) ? r.history.filter((x) => Number.isSafeInteger(x.version)) : [];
+      node.innerHTML = `<div class="pj-lrow">
+        <div><b>PVUV 访问统计</b><span>${t?.status === 'ready' ? `浏览 ${n(t.pv)} · 访客 ${n(t.uv)} · 干净访客 ${n(t.uvClean)} · 会话 ${n(t.sessions)}` : '这个窗口的 PVUV 数据未读到。'}${t?.historyQualityNotice ? ' · 历史统计可能不完整。' : ''}</span></div>
+        <div><b>已发布版本</b><span>${live === null ? '未读到发布版本' : `v${esc(live)}${iso(r.releaseCreatedAt) ? ` · ${iso(r.releaseCreatedAt)} UTC` : ''}`}</span></div>
+      </div>
+      ${history.length ? `<details><summary class="pj-hidden">最近 ${history.length} 条版本记录</summary>${history.map((v) => `<div class="pj-lrow"><div><b>v${esc(v.version)}${v.version === live ? ' · 线上版本' : ''}</b><span>${iso(v.createdAt) ? `${iso(v.createdAt)} UTC` : '未返回时间'}</span></div></div>`).join('')}</details>` : ''}
+      <p class="pj-hidden">PVUV 是 GFS 访问数据，不是 Plausible、GA4 或搜索点击。缺失值不按 0 计算。</p>`;
+    } catch {
+      if (!allowed() || next.signal.aborted) return;
+      node.innerHTML = '<p class="pj-hidden" role="status">GFS 访问与版本暂时读不到，其他已连接的数据源不受影响。 <button class="text-btn" type="button">重试</button></p>';
+      $('button', node).addEventListener('click', () => sync(true));
+    }
+  }
+  const lifecycle = new MutationObserver(() => sync());
+  lifecycle.observe(html, { attributes: true, attributeFilter: ['class'] });
+  lifecycle.observe(view, { childList: true });
+  period.addEventListener('change', () => sync(true));
+  $('[data-hub-gfs-go]', root)?.addEventListener('click', () => section.scrollIntoView({ block: 'start' }));
+  sync();
 }
 
 function hubSecHtml(p, h) {
-  const open = HUB.open.has(p.key);
   const sub = typeof p.sub === 'function' ? p.sub(h) : p.sub;
-  return `<section class="hub-sec${open ? ' open' : ''}" data-hub="${p.key}" aria-label="${esc(p.title)}">
+  const unconfirmed = p.key !== 'pano' && h.parts?.[p.key]?.on !== true;
+  return `<section class="hub-sec" data-hub="${p.key}" aria-label="${esc(p.title)}">
     <div class="hub-sh">
       <h2>${esc(p.title)}${sub ? `<small>${esc(sub)}</small>` : ''}</h2>
-      <span class="hub-acts"><button type="button" class="text-btn" data-hub-toggle>${open ? '收起' : '展开全部'}</button><a class="text-btn" href="${p.href(h)}" title="离开总表，单独打开这一页">单独打开${HUB_EXT}</a></span>
+      <span class="hub-acts"><a class="text-btn" href="${p.href(h)}" aria-label="打开${esc(p.title)}">打开${HUB_EXT}</a></span>
     </div>
-    <div class="hub-box" style="height:${p.h}px"><div class="hub-wait">翻到这里才读…</div></div>
-    <button type="button" class="hub-fold" data-hub-toggle hidden></button>
+    <p class="pj-note hub-source-note">${unconfirmed ? '连接状态未确认。' : ''}${esc(p.more)}</p>
   </section>`;
-}
-
-function hubLoad(key) {
-  const h = HUB.info;
-  const sec = hubSec(key);
-  const p = hubPart(key);
-  if (!h || !sec || !p || HUB.frames.has(key)) return;
-  const box = $('.hub-box', sec);
-  $('.hub-wait', box).textContent = '正在读取…';
-  const fr = document.createElement('iframe');
-  fr.className = 'hub-if';
-  fr.title = p.title;
-  fr.setAttribute('scrolling', 'no');
-  fr.style.height = `${p.h}px`;
-  fr.src = `${location.pathname}?embed=${key}${p.href(h)}`;
-  box.append(fr);
-  // 框只裁不滚；里面有什么把它带着滚了（聚焦、露出某个元素），拨回去
-  box.addEventListener('scroll', () => {
-    box.scrollTop = 0;
-  });
-  const f = { key, sec, box, fr, full: 0, main: 0, t0: Date.now() };
-  HUB.frames.set(key, f);
-  HUB.io?.unobserve(box);
-  f.late = setTimeout(() => hubFit(key), HUB_LATE);
-}
-
-/** 按量到的高度摆：收着露第一屏，展开露全部；iframe 本身总是整页高，里面不滚 */
-function hubFit(key) {
-  const f = HUB.frames.get(key);
-  const p = hubPart(key);
-  if (!f || !p || !f.sec.isConnected || f.fr.classList.contains('hub-full')) return;
-  const open = HUB.open.has(key);
-  const late = Date.now() - f.t0 >= HUB_LATE;
-  if (!f.full) return;
-  const main = f.main ? Math.min(f.main, f.full) : late ? Math.min(f.full, p.h) : p.h;
-  const more = f.full - main > 48;
-  const h = open ? f.full : more ? main : f.full;
-  if (!f.main && !late && !open) {
-    f.box.style.height = `${p.h}px`;
-  } else f.box.style.height = `${h}px`;
-  f.fr.style.height = `${Math.max(f.full, p.h)}px`;
-  f.sec.classList.toggle('clip', !open && more);
-  const fold = $('.hub-fold', f.sec);
-  fold.hidden = !(more || (open && f.full - main > 48));
-  fold.innerHTML = open ? `<span>收起</span>${chev(-1)}` : `<span>展开全部</span><small>下面还有：${esc(p.more)}</small>${chev(1)}`;
-}
-
-/** 里面要跳到某一节：在收着的那截下面就先展开，再把外面滚过去 */
-function hubReveal(f, y) {
-  if (y > f.box.offsetHeight - 40 && !HUB.open.has(f.key)) hubToggle(f.key, true);
-  const at = f.fr.getBoundingClientRect().top + y;
-  if (at > 128 && at < innerHeight * 0.7) return; // 已经在眼前
-  scrollTo({ top: Math.max(0, at + scrollY - 128), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-}
-
-function hubToggle(key, open = !HUB.open.has(key)) {
-  const sec = hubSec(key);
-  if (!sec) return;
-  if (open) HUB.open.add(key);
-  else HUB.open.delete(key);
-  hubSaveOpen();
-  sec.classList.toggle('open', open);
-  $('.hub-acts [data-hub-toggle]', sec).textContent = open ? '收起' : '展开全部';
-  if (!HUB.frames.has(key)) hubLoad(key);
-  hubFit(key);
-  hubAllLabel();
-  // 在下面点的“收起”：收完把这块的头挪回眼前，不然一下跳到很远的地方
-  if (!open && sec.getBoundingClientRect().top < 0) sec.scrollIntoView({ block: 'start' });
-}
-
-function hubAllLabel() {
-  const b = $('[data-hub-all]');
-  if (!b) return;
-  const keys = [...document.querySelectorAll('.hub-sec')].map((s) => s.dataset.hub);
-  const all = keys.length && keys.every((k) => HUB.open.has(k));
-  b.textContent = all ? '全部收起' : '全部展开';
-  b.dataset.all = all ? '1' : '';
-}
-
-/** 开了抽屉、大图、详情弹窗：把那个 iframe 铺满窗口，关了再放回去（等收回的动画走完） */
-function hubOverlay(f, on) {
-  clearTimeout(f.ovT);
-  if (on) {
-    const y = Math.max(0, -f.box.getBoundingClientRect().top);
-    f.fr.classList.add('hub-full');
-    document.documentElement.classList.add('hub-lock');
-    f.fr.contentWindow?.postMessage({ jrHub: 'scroll', y }, location.origin);
-    return;
-  }
-  f.ovT = setTimeout(() => {
-    f.fr.classList.remove('hub-full');
-    document.documentElement.classList.remove('hub-lock');
-    f.fr.contentWindow?.postMessage({ jrHub: 'scroll', y: 0 }, location.origin);
-    hubFit(f.key);
-  }, 340);
 }
 
 async function hubSitesMenu(menu) {
@@ -257,19 +231,10 @@ document.addEventListener('click', (ev) => {
     menu.hidden = true;
     return;
   }
-  const tg = ev.target.closest('[data-hub-toggle]');
-  if (tg) return hubToggle(tg.closest('.hub-sec').dataset.hub);
-  const all = ev.target.closest('[data-hub-all]');
-  if (all) {
-    const open = !all.dataset.all;
-    document.querySelectorAll('.hub-sec').forEach((s) => hubToggle(s.dataset.hub, open));
-    return;
-  }
   const go = ev.target.closest('[data-hub-go]');
   if (go) {
     const sec = hubSec(go.dataset.hubGo);
     if (!sec) return;
-    hubLoad(sec.dataset.hub);
     sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
 });
@@ -281,24 +246,6 @@ document.addEventListener('keydown', (ev) => {
     menu.hidden = true;
     $('[data-hub-sites]')?.focus();
   }
-});
-
-// 嵌着的那几页发来的：量好的高度、要去别的页、提示、开关弹窗
-addEventListener('message', (ev) => {
-  const d = ev.data;
-  if (EMBED || ev.origin !== location.origin || !d || typeof d !== 'object' || !d.jrEmbed) return;
-  const f = [...HUB.frames.values()].find((x) => x.fr.contentWindow === ev.source);
-  if (!f) return;
-  if (d.type === 'size') {
-    const n = (v) => (Number.isFinite(v) && v >= 0 ? Math.min(Math.round(v), 200000) : 0);
-    f.full = n(d.full);
-    f.main = n(d.main);
-    if (f.full) $('.hub-wait', f.box)?.remove();
-    hubFit(f.key);
-  } else if (d.type === 'go' && typeof d.hash === 'string' && d.hash.startsWith('#/')) location.hash = d.hash;
-  else if (d.type === 'toast' && typeof d.text === 'string') toast(d.text.slice(0, 300));
-  else if (d.type === 'reveal' && Number.isFinite(d.y)) hubReveal(f, d.y);
-  else if (d.type === 'overlay') hubOverlay(f, Boolean(d.on));
 });
 
 // ---------- 里面：嵌在总表里的那一页 ----------

@@ -17,6 +17,7 @@ import { bingSource } from './connect-files.mjs';
 import { loadSqlite, addDays, addMonths, daysBetween } from './gsc.mjs';
 import { domainProjects } from './projects.mjs';
 import { registrySite, registrySites } from './registry.mjs';
+import { refreshGfsRegistry } from './gfs-site-registry.mjs';
 
 // 和 Bing 网页一样的时间段；custom 要带 from / to
 export const BING_RANGES = ['7d', '30d', '3m', '6m', '12m', '18m', '24m', 'custom'];
@@ -221,6 +222,7 @@ export async function bingOverview({ range = '7d' } = {}) {
  * { site, project, range, cmp, from, to, prev_from, prev_to, now, prev, series, prev_series?, first_date, last_date, weeks, bing_url, error, updated_at }
  */
 export async function bingSite({ site: raw, range = '3m', from, to, cmp, pf, pt } = {}) {
+  await refreshGfsRegistry();
   const r = rangeOf(range);
   const c = cmpOf(cmp);
   return withArchive((a) => {

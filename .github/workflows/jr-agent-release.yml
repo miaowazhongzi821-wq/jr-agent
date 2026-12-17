@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --test test/core.test.mjs test/guard.test.mjs test/gfs-workspace.test.mjs test/projects-gfs.test.mjs test/system-update-*.test.mjs
+          node --test test/core.test.mjs test/guard.test.mjs test/gfs-workspace.test.mjs test/projects-gfs.test.mjs test/gfs-site-registry.test.mjs integrations/dot-mcp/gfs-portfolio.test.mjs test/system-update-*.test.mjs
           node --check scripts/jr-update-host.mjs
 
       - name: Test the actual Compose image and permissions in an isolated project

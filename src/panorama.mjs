@@ -343,6 +343,7 @@ async function projectSection(domain, index) {
  * viz 是画图用的：每天的走势 { days, cur, values }（前一段 + 这一段）、AI 那条链、外链各状态的条数这类；flow.rows 多一个 kind（ai/search/direct/other/unknown）
  */
 export async function sitePanorama(domain, { index = null, fresh = false } = {}) {
+  await (await import('./gfs-site-registry.mjs')).refreshGfsRegistry();
   const reg = registrySite(domain);
   if (!reg) throw Object.assign(new Error(`站点档案里没有 ${domain}`), { status: 404 });
   const d = reg.domain;

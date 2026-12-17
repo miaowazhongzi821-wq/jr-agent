@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { dbSites, exists, KEYS, LEGACY, OWN, sitesSource, testMode } from './connect-files.mjs';
+import { canonicalSiteDomain, currentGfsRegistry, mergeGfsRegistry } from './gfs-site-registry.mjs';
 
 const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
@@ -82,7 +83,7 @@ export function timeZone(v) {
 }
 
 /** 档案里的站点，读不到或格式不对就是空列表（jr-agent 照旧按文件夹名认） */
-export function registrySites() {
+function localRegistrySites() {
   const file = registryFile();
   if (!file) return [];
   let mtime;
@@ -133,6 +134,15 @@ export function registrySites() {
   return sites;
 }
 
+export function registrySites() {
+  const local = localRegistrySites();
+  const projected = currentGfsRegistry();
+  if (!projected?.size) return local;
+  const names = dbStatsNames();
+  return mergeGfsRegistry(local, projected).map((s) => s.gfsOnly && names?.map.has(s.domain)
+    ? { ...s, stats: names.map.get(s.domain) } : s);
+}
+
 /** 业务数据的站名（脚本里的键，如 sample-2）→ 它的模型叫法；不传就是所有配了叫法的站 */
 export function statsModelNames(stats) {
   const all = Object.fromEntries(registrySites().filter((s) => s.stats && Object.keys(s.models).length).map((s) => [s.stats, s.models]));
@@ -141,8 +151,11 @@ export function statsModelNames(stats) {
 
 /** 按域名（或旧域名）找档案里的那一条，找不到是 null */
 export function registrySite(domain) {
-  const d = String(domain || '').toLowerCase().replace(/^www\./, '');
-  return registrySites().find((s) => s.domain === d || s.aliases.includes(d)) || null;
+  const exact = String(domain || '').toLowerCase();
+  const d = canonicalSiteDomain(exact);
+  const sites = registrySites();
+  return sites.find((s) => s.domain === exact) || sites.find((s) => s.domain === d) ||
+    sites.find((s) => canonicalSiteDomain(s.domain) === d || s.aliases.some((a) => canonicalSiteDomain(a) === d)) || null;
 }
 
 // ---------- 改档案：只改 jr-agent 自己的 data/sites.json ----------

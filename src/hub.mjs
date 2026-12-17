@@ -3,6 +3,7 @@
 // Plausible 名单、GA4 媒体资源名单（冷的时候要两三秒，等不及就算“不知道”，页面照样放这一块，让那一页自己说）、
 // GSC 和 Bing 的本机归档、站点档案的业务库（stats）。各块的数由页面里嵌的那一页自己读。
 import { registrySite } from './registry.mjs';
+import { currentGfsRegistry, refreshGfsRegistry, selectGfsRegistryPair } from './gfs-site-registry.mjs';
 import { listTrafficSites } from './traffic.mjs';
 import { ga4Properties } from './ga4.mjs';
 import { gscOverview } from './gsc.mjs';
@@ -39,8 +40,25 @@ export function hubParts({ domain, stats, traffic, ga4, gsc, bing }) {
   };
 }
 
-export async function siteHub(raw) {
+export async function siteHub(raw, pair = null) {
+  const cached = registrySite(raw);
+  await refreshGfsRegistry({ maxWait: !pair && cached && !cached.gfsOnly ? 1800 : Infinity });
   const reg = registrySite(raw);
+  if (pair) {
+    const selected = selectGfsRegistryPair(currentGfsRegistry(), raw, pair);
+    if (!selected) throw Object.assign(new Error('这个 GFS 站点不在当前已选且可读取的范围内。'), { status: 404 });
+    if (reg?.gfs?.engineId !== pair.engineId || reg?.gfs?.siteId !== pair.siteId) {
+      // Same-domain and alias conflicts keep a distinct GFS detail page,
+      // without accidentally attaching settings and metrics owned by a manual row.
+      const why = '此 GFS 站未按域名合并，避免混用同域名的其他站点数据。';
+      const empty = { on: false, why };
+      const { domain, gfs } = selected;
+      const status = gfs.status === 'paused' ? 'paused' : gfs.domainReady && gfs.liveVersion ? 'live' : 'unpublished';
+      return { domain, gfs, status, site: null, project: null, aliases: [], tag_line: [],
+        gfsOnly: true, gfsRemoteAmbiguous: true,
+        parts: Object.fromEntries(['pano', 'orders', 'data', 'traffic', 'ga4', 'gsc', 'bing', 'works'].map((k) => [k, empty])) };
+    }
+  }
   if (!reg) throw Object.assign(new Error(`站点档案里没有 ${raw}`), { status: 404 });
   const d = reg.domain;
   const [traffic, ga4, gsc, bing] = await Promise.all([
@@ -57,6 +75,7 @@ export async function siteHub(raw) {
     status: reg.status,
     aliases: reg.aliases,
     tag_line: tagsLine(tags),
+    ...(reg.gfs ? { gfs: reg.gfs, gfsOnly: reg.gfsOnly === true } : {}),
     parts: hubParts({ domain: d, stats: reg.stats, traffic, ga4, gsc, bing }),
   };
 }

@@ -54,11 +54,12 @@ function cnLegacy(c, what) {
 // ---------- 1. 站点 ----------
 
 function cnSiteRow(s, writable) {
-  const tags = [s.project && `项目 ${esc(s.project)}`, s.template && s.template !== 'other' ? esc(s.template_raw || s.template) : s.template === 'other' ? '其他模板' : '', s.timezone && esc(s.timezone), s.status === 'paused' && '暂停了']
+  const tags = [s.project && `项目 ${esc(s.project)}`, s.template && s.template !== 'other' ? esc(s.template_raw || s.template) : s.template === 'other' ? '其他模板' : '', s.timezone && esc(s.timezone), s.status === 'paused' && '暂停了', s.status === 'unpublished' && '尚未确认上线']
     .filter(Boolean).join(' · ');
-  return `<div class="cn-site">
-    <div class="cn-site-main"><b>${esc(s.domain)}</b>${tags ? `<small>${tags}</small>` : ''}${s.dir && !CN.data?.demo ? `<small class="cn-dir">${esc(s.dir)}</small>` : ''}</div>
-    ${writable ? `<span class="cn-site-act"><button type="button" class="btn small" data-cn-edit="${esc(s.domain)}">改</button><button type="button" class="btn small danger" data-cn-del="${esc(s.domain)}">删</button></span>` : ''}
+  const gfs = s.gfs;
+  return `<div class="cn-site${s.gfsOnly ? ' gfs-project-private' : ''}">
+    <div class="cn-site-main"><b>${esc(s.domain)}</b>${tags ? `<small>${tags}</small>` : ''}${gfs ? `<small class="gfs-project-private">GFS · ${esc(gfs.name)}${gfs.liveVersion ? ` · 已发布 v${esc(gfs.liveVersion)}` : ' · 未读到发布版本'}${s.gfsOnly ? ' · 引擎同步' : ''}</small>` : ''}${s.dir && !CN.data?.demo ? `<small class="cn-dir">${esc(s.dir)}</small>` : ''}</div>
+    <span class="cn-site-act">${gfs ? `<a class="btn small gfs-project-private" href="#/site/${encodeURIComponent(s.domain)}">站点总表</a>` : ''}${writable && !s.gfsOnly ? `<button type="button" class="btn small" data-cn-edit="${esc(s.domain)}">改</button><button type="button" class="btn small danger" data-cn-del="${esc(s.domain)}">删</button>` : ''}</span>
   </div>`;
 }
 
@@ -81,14 +82,18 @@ function cnSitesCard(c, demo) {
   const editing = CN.edit ? c.sites.find((s) => s.domain === CN.edit) : null;
   const list = c.sites.length
     ? `<div class="cn-sites">${c.sites.map((s) => cnSiteRow(s, c.writable)).join('')}</div>`
-    : '<p class="st-hint">还没有站。先加一个，下面几项都按这里的站去读数据。</p>';
+    : '<p class="st-hint">暂无可用站点。可手动添加，也可在<a href="#/settings?section=workspace">设置</a>中选入已连接的 GFS 站点。</p>';
   let body;
   if (c.writable) body = `${list}${cnSiteForm(editing)}<p class="st-hint">存在 <code>${esc(c.file)}</code>。时区要和 Plausible 里这个站设的一样，它决定哪天算“今天”。</p>`;
   else if (c.from === 'legacy') body = `${list}<p class="st-hint">站点档案用的是这台电脑原来就有的 <code>${esc(c.file)}</code>，这里只看不改。要加站，用编辑器打开它，照 docs/manual.md 的“站点档案”写一条。</p>`;
   else body = `${list}<p class="st-hint">${demo ? '示例里的站是编的，不能改。' : `站点档案是用环境变量 JOT_SITES 指定的（<code>${esc(c.file)}</code>），这里只看不改。`}</p>`;
   return `<section class="st-card cn-card" id="cn-sites">
     ${cnHead('sites', '站点', c.status)}
-    <p class="st-sub">你有哪些网站。总览、审查和下面几项数据都按这张名单走：域名一定要填，别的可以先空着。</p>
+    <p class="st-sub">这份名单供总览和下方各数据源匹配。已选中且可读取的 GFS 站点自动加入，不用重复添加；Google、Bing 和 Plausible 仍分别连接。</p>
+    ${c.gfsConflicts?.length ? '<p class="st-hint">部分 GFS 域名对应多个引擎记录，未自动合并。可到<a href="#/projects">项目</a>逐个打开，不混用同域名的数据。</p>' : ''}
+    ${c.gfsStatus === 'loading' ? '<p class="st-hint">GFS 正在核对，请稍后刷新；本地站点可以继续使用。</p>' :
+      ['unavailable', 'partial'].includes(c.gfsStatus) ? '<p class="st-hint">GFS 有部分或全部站点暂时读不到；不是没有站点。本地站点不受影响。</p>' :
+      c.gfsStatus === 'unselected' ? '<p class="st-hint">已接 GFS。请在<a href="#/settings?section=workspace">设置</a>中选中要纳入本站点名单的网站。</p>' : ''}
     ${body}
   </section>`;
 }

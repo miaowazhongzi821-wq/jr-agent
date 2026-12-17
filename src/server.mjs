@@ -38,7 +38,7 @@ import { siteDoubts } from './doubts.mjs';
 import { briefState, startBrief } from './brief.mjs';
 import { sitePanorama } from './panorama.mjs';
 import { siteHub } from './hub.mjs';
-import { overviewPart, overviewSites } from './overview.mjs';
+import { overviewPart, overviewSitesWithGfs } from './overview.mjs';
 import { siteCheck } from './pagecheck.mjs';
 import { addAuditItem, adoptCandidate, auditAll, auditBoard, auditCandidates, auditChecklist, auditGoal, auditItemView, auditSite, auditTask, auditView, dismissCandidate, PHASES as AUDIT_PHASES, removeAuditItem, startAuditTimer, tickAudit } from './audit.mjs';
 import { registrySites, statsModelNames } from './registry.mjs';
@@ -592,10 +592,11 @@ const routes = [
   // 这周最该知道的事（见 brief.mjs）：GET 只读存好的和在不在生成，POST 才调模型
   // 站点全景：一个站在各处的数收成一页（按站点档案的域名，旧域名也认）
   // 总览：所有站一张总表（见 overview.mjs）。先拿站点名单，各数据源分开读，慢的不拖别的列
-  ['GET', /^\/api\/overview\/sites$/, () => overviewSites()],
+  ['GET', /^\/api\/overview\/sites$/, () => overviewSitesWithGfs()],
   ['GET', /^\/api\/overview\/part$/, ({ q }) => overviewPart(String(q.get('src') || '').slice(0, 20), { index, fresh: q.get('fresh') === '1' })],
   // 站点总表：只说这个站接了哪几样（见 hub.mjs），各块的数由页面里嵌的那一页自己读
-  ['GET', /^\/api\/site\/hub$/, ({ q }) => siteHub(String(q.get('domain') || '').slice(0, 100))],
+  ['GET', /^\/api\/site\/hub$/, ({ q }) => siteHub(String(q.get('domain') || '').slice(0, 253),
+    q.has('engineId') || q.has('siteId') ? { engineId: q.get('engineId'), siteId: q.get('siteId') } : null)],
   ['GET', /^\/api\/site\/panorama$/, ({ q }) => sitePanorama(String(q.get('domain') || '').slice(0, 100), { index, fresh: q.get('fresh') === '1' })],
   // 页面体检：只读档案里的站的公开页面（首页和 GSC 点得多的几页，或者 url 指定的一页），30 分钟内不重读
   ['GET', /^\/api\/site\/pagecheck$/, ({ q }) => siteCheck(String(q.get('domain') || '').slice(0, 100), { url: q.get('url') ? String(q.get('url')).slice(0, 2000) : null, fresh: q.get('fresh') === '1' })],
@@ -1009,6 +1010,7 @@ const routes = [
   }],
   // 业务库（见 connect-db.mjs）：一个站一个只读账号的连接，存、删、试一下；Supabase 的根证书。密码只进不出
   ['POST', /^\/api\/connect\/db$/, async ({ body }) => {
+    await (await import('./gfs-site-registry.mjs')).refreshGfsRegistry();
     const r = saveDb(body || {});
     broadcast('change');
     return { ...r, status: await connectStatus() };

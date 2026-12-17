@@ -7,6 +7,7 @@
 // 业务库最近 7 个完整日（UTC），Plausible 最近 7 个完整日（站点时区），GA4 最近 7 天，GSC 补完数的 7 天，Bing 归档里最新的 7 天；
 // 涨跌都和紧挨着的前一段比。
 import { registrySite, registrySites } from './registry.mjs';
+import { gfsRegistryStatus, refreshGfsRegistry } from './gfs-site-registry.mjs';
 import { sitesBoard } from './sites.mjs';
 import { trafficBoard } from './traffic.mjs';
 import { ga4Overview } from './ga4.mjs';
@@ -40,9 +41,15 @@ export function overviewSites() {
   const reg = registrySites();
   const owner = domainProjects(reg.map((s) => s.domain));
   const sites = reg
-    .map((s) => ({ domain: s.domain, status: s.status, project: owner[s.domain] || null, stats: s.stats, aliases: s.aliases }))
+    .map((s) => ({ domain: s.domain, status: s.status, project: owner[s.domain] || null, stats: s.stats, aliases: s.aliases,
+      ...(s.gfs ? { gfs: s.gfs, gfsOnly: s.gfsOnly === true } : {}) }))
     .sort((a, b) => (a.status === 'paused') - (b.status === 'paused') || a.domain.localeCompare(b.domain));
   return { sites, parts: OVERVIEW_PARTS };
+}
+
+export async function overviewSitesWithGfs() {
+  await refreshGfsRegistry({ maxWait: registrySites().some((s) => !s.gfsOnly) ? 1800 : Infinity });
+  return { ...overviewSites(), gfsStatus: gfsRegistryStatus() };
 }
 
 // ---------- 各路 ----------

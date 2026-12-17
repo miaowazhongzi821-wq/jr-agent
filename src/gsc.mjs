@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import { gscSource } from './connect-files.mjs';
 import { domainProjects } from './projects.mjs';
 import { registrySite, registrySites } from './registry.mjs';
+import { refreshGfsRegistry } from './gfs-site-registry.mjs';
 
 export const GSC_PERIODS = [7, 14, 28, 90];
 // 和 GSC 网页一样的时间段；custom 要带 from / to
@@ -279,6 +280,7 @@ const strip = ({ keys, prev_keys, ...w }) => w;
  * { site, project, range, unit, from, to, prev_from, prev_to, filter, now, prev, series, prev_series?, incomplete_from, first_date, updated_at }
  */
 export async function gscSite({ site: raw, range = '28d', from, to, f, cmp = false } = {}) {
+  await refreshGfsRegistry();
   const r = rangeOf(range);
   const filter = parseFilter(f);
   return withArchive((a) => {
