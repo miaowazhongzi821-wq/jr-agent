@@ -66,3 +66,15 @@ test('does not overwrite a symlink request', async t => {
   await symlink('/dev/null',join(dir,'requests','request.json'));
   await assert.rejects(queueSystemUpdate(target,env),{status:409});
 });
+test('a failed or rolled-back state takes precedence over a leftover request', async t => {
+  const {dir,env,status} = await fixture(t);
+  await queueSystemUpdate(target,env);
+  for (const value of ['failed','rolled_back']) {
+    await status({state:value,allowUpgrade:true});
+    const state = await readSystemUpdate(env);
+    assert.equal(state.state,value);
+    assert.equal(state.canUpgrade,false);
+    await assert.rejects(queueSystemUpdate(target,env),{status:409});
+    assert.deepEqual(JSON.parse(await readFile(join(dir,'requests','request.json'),'utf8')),target);
+  }
+});

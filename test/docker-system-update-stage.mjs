@@ -131,6 +131,21 @@ try {
   assert.equal(original.State.Health.Status,'healthy');
   await run(['exec',original.Id,'node','-e','require("node:fs").writeFileSync(process.argv[1],process.argv[2])',seedPath,seed]);
   for (const candidate of versions) await build(candidate);
+  // A second release may arrive between approval and the host's next poll.
+  // Real Compose identity/image inspection still runs, but no Docker mutation is allowed.
+  await fs.writeFile(requestFile,JSON.stringify({version:'v900000.0.0',digest:versions[0].digest}));
+  const found=simulatedRegistry(versions[0]);
+  const noMutation={...found,run:(args,timeout)=>{
+    assert.ok(args[0]==='inspect' || (args[0]==='image' && args[1]==='inspect') ||
+      (args[0]==='compose' && args.includes('ps')), 'outdated requests cannot pull or change services');
+    return found.run(args,timeout);
+  }};
+  assert.equal((await hostUpdate(noMutation)).state,'rejected');
+  assert.equal((await hostUpdate(noMutation)).allowUpgrade,true);
+  assert.equal((await ui()).Id,original.Id);
+  await verifyBackupCount(0);
+  await assert.rejects(fs.stat(requestFile),{code:'ENOENT'});
+  await assert.rejects(fs.stat(join(state,'terminal-receipt.json')),{code:'ENOENT'});
   const ok=await request(versions[0]);
   assert.equal(ok.state,'success',JSON.stringify(ok));
   assert.equal(ok.current,versions[0].version);
@@ -150,7 +165,7 @@ try {
   assert.equal(volume(restored),originalVolume);
   assert.equal(await run(['exec',restored.Id,'cat',seedPath]),seed);
   await verifyBackupCount(2);
-  console.log('Docker staging passed: real healthy upgrade, failed HTTP-health candidate, rollback and persisted/backup data.');
+  console.log('Docker staging passed: stale approval rejected without mutation, real healthy upgrade, failed HTTP-health candidate, rollback and persisted/backup data.');
 } finally {
   // Only this script's randomly generated Compose project is disposable.
   try { await run([...base,'down','--volumes','--remove-orphans','--timeout','10'],30_000); }

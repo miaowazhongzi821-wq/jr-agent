@@ -162,6 +162,7 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
   catch (e) { if (e.code === 'EEXIST') return {state:'updating',message:'host_updater_busy'}; throw e; }
   const statusFile = join(statusDir,'status.json');
   const receiptFile=join(stateDir,'terminal-receipt.json');
+  const rejectedFile=join(stateDir,'request-rejection.json');
   const persistentOverride = join(stateDir,'current-image.compose.json');
   const base = ['compose','--project-name',project,'--profile','mcp',...files.flatMap(f=>['--file',f])];
   let current = null;
@@ -181,7 +182,15 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
       await atomic(statusFile,heartbeat,0o644);
       return heartbeat;
     }
-    if (!receipt) await status('checking');
+    let rejected = null;
+    try {
+      rejected = JSON.parse(await fs.readFile(rejectedFile,'utf8'));
+      if (!sameKeys(rejected,['version','digest','rejectedAt']) ||
+          !match(rejected.version,versionPattern) || !match(rejected.digest,digestPattern) ||
+          !Number.isFinite(Date.parse(rejected.rejectedAt))) fail('invalid_rejection_receipt');
+    }
+    catch(e) { if(e.code!=='ENOENT') throw e; }
+    if (!receipt && !rejected) await status('checking');
     const installed = await identify(run,base,project);
     const services = Object.keys(installed);
     const sameFiles = paths => {
@@ -206,12 +215,13 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
     catch {
       // First install may precede the first stable Release; outage/no Release isn't
       // an upgrade attempt and must not latch the manual recovery switch.
+      if (rejected) return await status('rejected',false,'release_source_unavailable');
       if (receipt?.state === 'success' && receipt.current === current) {
         const heartbeat = {...receipt,updatedAt:new Date().toISOString(),allowUpgrade:false};
         await atomic(statusFile,heartbeat,0o644);
         return heartbeat;
       }
-      return status('idle',false,'release_source_unavailable');
+      return await status('idle',false,'release_source_unavailable');
     }
     const ord = v => v.slice(1).split('.').reduce((x,c)=>x*1000000n+BigInt(c),0n);
     const available = current==='local' || ord(latest.version) > ord(current);
@@ -219,17 +229,25 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
     try { request = await safeRequest(requestFile); }
     catch (e) { await fs.unlink(requestFile).catch(() => {}); throw e; }
     if (!request) {
+      if (rejected) return await status('rejected',available,'release_no_longer_available');
       if (receipt?.state==='success' && !available && receipt.current===current) {
         const heartbeat = {...receipt,updatedAt:new Date().toISOString()};
         await atomic(statusFile,heartbeat,0o644);
         return heartbeat;
       }
-      return status('idle',available);
+      return await status('idle',available);
     }
+    const outdated = !available || request.version!==latest.version || request.digest!==latest.digest;
+    // Close web submissions before removing the only pending request. A rejected
+    // confirmation must never become permission to install a different release.
+    await status(outdated ? 'checking' : 'updating');
     await fs.unlink(requestFile);
-    if (!available || request.version!==latest.version || request.digest!==latest.digest) fail('release_no_longer_available');
-    const candidate = IMAGE+'@'+latest.digest;
-    await status('updating');
+    if (outdated) {
+      await atomic(rejectedFile,{...request,rejectedAt:new Date().toISOString()},0o600);
+      return await status('rejected',available,'release_no_longer_available');
+    }
+    if (rejected) await fs.unlink(rejectedFile);
+    const candidate = IMAGE+'@'+request.digest;
     await run(['pull',candidate],240000);
     const target=await imageMeta(run,candidate,latest.digest);
     if (target.version!==latest.version || target.format!==String(schema)) fail('release_labels_mismatch');

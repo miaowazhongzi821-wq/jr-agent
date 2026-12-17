@@ -88,16 +88,21 @@ function stMountSystemUpdate(card) {
 
   const endpoint = '/api/system-update';
   const text = (s, n = 1000) => typeof s === 'string' ? s.slice(0,n) : '';
-  let snapshot, target = '', pending = false, busy = false, pollUntil = 0, timer = 0;
-  const remember = version => {
-    target = version;
+  const targetKey = 'jr-update-target';
+  let snapshot, target = null, pending = false, busy = false, changedOffer = false, pollUntil = 0, timer = 0;
+  const remember = approval => {
+    target = approval;
     try {
-      if (version) sessionStorage.setItem('jr-update-target',version);
-      else sessionStorage.removeItem('jr-update-target');
+      if (approval) sessionStorage.setItem(targetKey,JSON.stringify(approval));
+      else sessionStorage.removeItem(targetKey);
     } catch {}
   };
   try {
-    target = text(sessionStorage.getItem('jr-update-target'),120);
+    const saved = text(sessionStorage.getItem(targetKey),300);
+    if (saved.startsWith('{')) {
+      const approval = JSON.parse(saved);
+      if (text(approval?.version) && text(approval?.digest)) target = approval;
+    } else if (saved) target = {version:saved}; // The previous app stored the version alone.
     if (target) { pending = true; pollUntil = Date.now() + 300_000; }
   } catch {}
   const inflight = new Set(['queued','pending','requested','accepted','running','updating','upgrading','restarting','verifying','in_progress','submitted','installing']);
@@ -117,20 +122,33 @@ function stMountSystemUpdate(card) {
     lines.textContent = text(change?.summary); lines.hidden = !lines.textContent;
     const q = typeof d.requestState === 'string' ? d.requestState : d.requestState?.state;
     const phase = [q,d.state];
-    if (phase.some(x => inflight.has(x))) {
+    const applying = phase.some(x => inflight.has(x));
+    const rejected = !applying && d.state === 'rejected';
+    const replaced = !applying && d.canUpgrade === true && target &&
+      (target.version !== change?.version || (target.digest && target.digest !== change?.digest));
+    changedOffer = rejected || Boolean(replaced);
+    if (applying) {
       pending = true;
       if (!pollUntil) pollUntil = Date.now() + 300_000;
     }
     let message = '';
     if (d.enabled !== true) {
-      pending = false; remember(''); message = states.disabled;
+      pending = false; remember(null); message = states.disabled;
+    } else if (rejected) {
+      pending = false; remember(null);
+      message = d.canUpgrade === true ? '请核对最新发布信息，再重新确认更新。' : '原更新请求未执行，无需等待。';
     } else if (phase.some(x => failure.has(x))) {
-      pending = false; remember(''); message = states[phase.find(x => failure.has(x))] || '更新未完成，请检查主机更新日志。';
-    } else if (!phase.some(x => inflight.has(x)) && target && d.current === target && phase.some(x => verified.has(x))) {
-      pending = false; remember(''); message = '已验证更新完成。';
+      pending = false; remember(null); message = states[phase.find(x => failure.has(x))] || '更新未完成，请检查主机更新日志。';
+    } else if (!applying && target && d.current === target.version && phase.some(x => verified.has(x))) {
+      const exact = target.digest && change?.version === target.version && change?.digest === target.digest;
+      pending = false; remember(null);
+      message = exact ? '已验证更新完成。' : '已安装此版本，但无法确认与原请求的镜像摘要一致。';
+    } else if (replaced) {
+      pending = false; remember(null); message = '可更新的发布已变化，请重新确认。';
     } else if (pending) message = '更新请求待处理或正在核验；服务可能短暂断开。';
     if (!pending) pollUntil = 0;
     status.textContent = [message || states[d.state] || '请核对版本和更新状态。', text(d.message,320)].filter(Boolean).filter((v,i,a) => a.indexOf(v) === i).join(' ');
+    upgrade.textContent = changedOffer ? '重新确认更新' : '申请更新';
     upgrade.hidden = !(d.enabled === true && d.canUpgrade === true && text(change?.version) && text(change?.digest));
     upgrade.disabled = busy || pending;
   }
@@ -161,8 +179,9 @@ function stMountSystemUpdate(card) {
     if (busy || pending || snapshot?.enabled !== true || snapshot.canUpgrade !== true) return;
     const { version, digest } = snapshot.latest || {};
     if (typeof version !== 'string' || !version || typeof digest !== 'string' || !digest) return;
-    if (!window.confirm('确认以管理员身份申请升级到 ' + text(version,120) + '？更新会重启服务，请先保存正在编辑的内容。')) return;
-    busy = true; pending = true; remember(version);
+    const confirm = changedOffer ? '发布信息有变化，确认申请升级到 ' : '确认以管理员身份申请升级到 ';
+    if (!window.confirm(confirm + text(version,120) + '？更新会重启服务，请先保存正在编辑的内容。')) return;
+    busy = true; pending = true; remember({version,digest});
     pollUntil = Date.now() + 300_000;
     refresh.disabled = true; upgrade.disabled = true;
     status.textContent = '正在提交更新请求…';
@@ -172,7 +191,7 @@ function stMountSystemUpdate(card) {
       status.textContent = '已提交更新请求，等待主机处理并核验。';
     } catch (error) {
       if (error.status >= 400 && error.status < 500) {
-        pending = false; remember(''); pollUntil = 0;
+        pending = false; remember(null); pollUntil = 0;
         status.textContent = '未能提交更新请求。请重新检查版本后再试。';
         snapshot = null; upgrade.hidden = true;
       } else status.textContent = '未确认请求是否送达；将重新检查状态，避免重复提交。';

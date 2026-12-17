@@ -21,22 +21,27 @@ async function fixture(t, {pending=true}={}) {
   return {root,queue,env:{JOT_UPDATE_EXCHANGE:queue,JOT_UPDATE_HOST_STATE:join(root,'private'),JOT_UPDATE_COMPOSE_PROJECT:'real',JOT_UPDATE_COMPOSE_FILES_JSON:JSON.stringify([file])},req,
     status:join(queue,'status','status.json')};
 }
-const fetcher=async (url,options)=>{
+const releaseFetcher=(release=request)=>async (url,options)=>{
   assert.equal(url,'https://api.github.com/repos/'+repo+'/releases/latest');
   assert.equal(options.redirect,'error');
-  return Response.json({tag_name:request.version,prerelease:false,draft:false,
-    body:'Release summary\n\n```json\n'+JSON.stringify({...request,image,dataFormat:1,summary:'Test'})+'\n```'});
+  return Response.json({tag_name:release.version,prerelease:false,draft:false,
+    body:'Release summary\n\n```json\n'+JSON.stringify({...release,image,dataFormat:1,summary:'Test'})+'\n```'});
 };
-function fakeDocker({ failHealth=false, badFormat=false }={}) {
+const fetcher=releaseFetcher();
+function fakeDocker({ failHealth=false, badFormat=false, failPull=false, release=request }={}) {
   let active=old, activeFiles=file, running=true;
   const calls=[];
   const run=async args=>{
     calls.push(args);
-    if (args[0]==='pull') return '';
+    if (args[0]==='pull') {
+      assert.equal(args[1],image+'@'+release.digest);
+      if (failPull) throw Error('test pull failed');
+      return '';
+    }
     if (args[0]==='image') {
       const target=args[2].startsWith(image+'@');
-      return JSON.stringify([{Id:target||args[2]===next?next:old,RepoDigests:[image+'@'+digest],
-        Config:{Labels:{'org.opencontainers.image.version':target||args[2]===next?request.version:'v1.0.0','io.jr-agent.data-format':target&&badFormat?'2':'1'}}}]);
+      return JSON.stringify([{Id:target||args[2]===next?next:old,RepoDigests:[image+'@'+release.digest],
+        Config:{Labels:{'org.opencontainers.image.version':target||args[2]===next?release.version:'v1.0.0','io.jr-agent.data-format':target&&badFormat?'2':'1'}}}]);
     }
     if (args[0]==='inspect') return JSON.stringify([{Id:id,Image:active,State:{Running:true,Health:{Status:'healthy'}},
       Mounts:[{Destination:'/var/lib/jr-agent',Type:'volume',Name:'real_data'}],
@@ -59,4 +64,4 @@ function fakeDocker({ failHealth=false, badFormat=false }={}) {
   return {run,calls};
 }
 
-export { request, fixture, fetcher, fakeDocker, digest, old, image };
+export { request, fixture, fetcher, releaseFetcher, fakeDocker, digest, old, image };

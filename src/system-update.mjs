@@ -5,8 +5,9 @@ import { randomUUID } from 'node:crypto';
 
 const MAX = 16 * 1024;
 const STALE_MS = 15 * 60 * 1000;
-const states = new Set(['idle','ready','available','up_to_date','checking','queued','upgrading','updating','running','success','succeeded','failed','error','rolled_back','blocked','disabled']);
-const active = new Set(['checking','queued','upgrading','updating','running','blocked','disabled']);
+const states = new Set(['idle','ready','available','up_to_date','checking','queued','upgrading','updating','running','success','succeeded','failed','error','rolled_back','rejected','blocked','disabled']);
+const latched = new Set(['failed','error','rolled_back']);
+const inactive = new Set(['checking','queued','upgrading','updating','running','blocked','disabled',...latched]);
 const versionOk = v => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(v);
 const releaseVersionOk = v => typeof v === 'string' && /^v(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/.test(v);
 const digestOk = d => typeof d === 'string' && /^sha256:[a-f0-9]{64}$/.test(d);
@@ -53,6 +54,7 @@ async function statusFrom(dir, now = Date.now()) {
     const currentDigest = digestOk(data.current?.digest) ? data.current.digest : null;
     const messages = {
       release_source_unavailable:'尚未发布稳定版，或主机暂时无法连接 GitHub。',
+      release_no_longer_available:'发布版本或镜像摘要已变化，原请求未执行。',
       previous_image_restored:'旧镜像与数据卷已通过健康检查。请先查看主机日志，再决定是否重试。',
       rollback_failed_manual_recovery_required:'自动回退未通过，需管理员从主机检查备份与服务。',
       other_volume_writers_running:'还有别的容器在使用数据卷，未执行升级。',
@@ -65,7 +67,7 @@ async function statusFrom(dir, now = Date.now()) {
     return {
       enabled:true,current,latest,state:data.state,...(message ? {message} : {}),
       canUpgrade:data.allowUpgrade === true && !!current && !!latest && current !== latest.version &&
-        currentDigest !== latest.digest && !active.has(data.state),
+        currentDigest !== latest.digest && !inactive.has(data.state),
     };
   } finally { await handle.close(); }
 }
@@ -79,7 +81,10 @@ export async function readSystemUpdate(env = process.env) {
     const dir = await directory(env);
     if (!dir) return disabled();
     const state = await statusFrom(dir);
-    if (await hasRequest(dir)) return {...state,state:'queued',canUpgrade:false};
+    if (!latched.has(state.state) && await hasRequest(dir)) {
+      const {message,...queued} = state;
+      return {...queued,state:'queued',canUpgrade:false};
+    }
     return state;
   } catch { return unavailable(); }
 }

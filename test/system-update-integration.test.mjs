@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { hostUpdate } from '../scripts/jr-update-host.mjs';
-import { request, fixture, fetcher, fakeDocker } from './helpers/system-update-fixture.mjs';
+import { request, fixture, fetcher, releaseFetcher, fakeDocker } from './helpers/system-update-fixture.mjs';
 
 async function launch(t, f) {
   const listener = createServer().listen(0,'127.0.0.1');
@@ -58,4 +58,35 @@ for (const failHealth of [false,true]) test('web to host and back: '+(failHealth
   assert.equal(end.canUpgrade,false);
   assert.equal(await readFile(join(f.root,'before.txt'),'utf8'),'configuration retained');
   assert.ok(mock.calls.some(args=>args[0]==='cp'&&args.at(-1).endsWith('/data')));
+});
+test('a queued old approval is rejected before pulling, and HTTP requires a fresh exact approval',async t=>{
+  const f=await fixture(t,{pending:false}), replacement={version:'v1.2.0',digest:'sha256:'+'7'.repeat(64)};
+  const mock=fakeDocker({release:replacement});
+  const {endpoint,origin}=await launch(t,f);
+  const get=async()=> (await fetch(endpoint)).json();
+  const post=body=>fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',Origin:origin,'sec-fetch-site':'same-origin'},body:JSON.stringify(body)});
+  const run = fetcher=>hostUpdate({env:f.env,run:mock.run,fetcher});
+  await run(fetcher);
+  assert.equal((await post(request)).status,202);
+  assert.equal((await get()).state,'queued');
+  const next=releaseFetcher(replacement);
+  await run(next);
+  await run(next); // polling browsers may miss the first rejection
+  const rejected=await get();
+  assert.equal(rejected.state,'rejected');
+  assert.equal(rejected.canUpgrade,true);
+  assert.match(rejected.message,/原请求未执行/);
+  assert.equal(rejected.current,'v1.0.0');
+  assert.equal(rejected.latest.version,replacement.version);
+  assert.equal(rejected.latest.digest,replacement.digest);
+  assert.equal((await post(request)).status,409);
+  assert.equal((await post({...request,version:replacement.version})).status,409);
+  assert.ok(!mock.calls.some(a=>a[0]==='pull'));
+  assert.equal((await post(replacement)).status,202);
+  const queued=await get();
+  assert.equal(queued.state,'queued');
+  assert.equal(queued.message,undefined);
+  assert.equal(queued.canUpgrade,false);
+  assert.equal((await run(next)).state,'success');
+  assert.equal((await get()).current,replacement.version);
 });
