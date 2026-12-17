@@ -1,0 +1,217 @@
+import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lookup } from 'node:dns/promises';
+import { request } from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+const LIMIT = 8000;
+const siteKey = /^s_[A-Za-z0-9_-]{1,100}$/;
+const engineKey = /^eng_[A-Za-z0-9_-]{1,100}$/;
+const hostname = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const goodName = x => typeof x === 'string' && x.length <= 120 && !/[\x00-\x1f\x7f]/.test(x) ? x : null;
+const count = x => Number.isSafeInteger(x) && x >= 0 ? x : null;
+const version = x => count(x) > 0 ? x : null;
+const err = reason => ({ status: 'error', reason });
+const timestamp = x => {
+  const t = typeof x === 'number' ? x : typeof x === 'string' && /^\d{4}-\d\d-\d\dT/.test(x) ? Date.parse(x) : NaN;
+  return Number.isFinite(t) && t > 0 && t <= 8.64e15 ? new Date(t).toISOString() : null;
+};
+const rows = (data, key, max) => {
+  const list = Array.isArray(data) ? data : data?.[key];
+  if (!Array.isArray(list) || list.length > max) throw Error();
+  return list;
+};
+function decode(reply) {
+  if (!reply || reply.isError) throw Error();
+  if (reply.structuredContent && Object.keys(reply.structuredContent).length) return reply.structuredContent;
+  const item = reply.content?.length === 1 && reply.content[0];
+  if (item?.type !== 'text' || typeof item.text !== 'string' || item.text.length > 1e6) throw Error();
+  return JSON.parse(item.text);
+}
+function publicIPv4(ip) {
+  if (isIP(ip) !== 4) return false;
+  const [a,b,c] = ip.split('.').map(Number);
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113));
+}
+async function publicFetch(url, init) {
+  // Resolve once and pin the checked address; preserve the configured hostname for TLS.
+  const signal = init.signal;
+  signal.throwIfAborted();
+  const { address } = await new Promise((resolve, reject) => {
+    const cancel = () => reject(Error());
+    signal.addEventListener('abort', cancel, { once: true });
+    lookup(url.hostname, { family: 4 }).then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', cancel));
+  });
+  if (!publicIPv4(address) || signal.aborted) throw Error();
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: init.method, headers: Object.fromEntries(new Headers(init.headers)),
+      agent: false, family: 4, autoSelectFamily: false, signal: init.signal, lookup: (_host, _options, cb) => cb(null, address, 4),
+    }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        res.destroy(); reject(Error()); return;
+      }
+      res.on('error', reject);
+      let bytes = 0;
+      const stream = async function* () {
+        for await (const part of res) {
+          bytes += part.length;
+          if (bytes > 2_000_000) { res.destroy(); throw Error(); }
+          yield part;
+        }
+      };
+      const noBody = [204, 205, 304].includes(res.statusCode) || init.method === 'HEAD';
+      if (noBody) res.resume();
+      resolve(new Response(noBody ? null : Readable.toWeb(Readable.from(stream())), {
+        status: res.statusCode, headers: res.headers,
+      }));
+    });
+    req.on('error', reject);
+    req.end(init.body);
+  });
+}
+async function session(url, token, fetcher, operation) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LIMIT);
+  const client = new Client({ name: 'jr-agent-gfs-portfolio-reader', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: { Authorization: 'Bearer ' + token }, redirect: 'error' },
+    fetch: async (input, init = {}) => {
+      const target = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+      if (target.href !== url.href) throw Error();
+      const signal = init.signal ? AbortSignal.any([abort.signal, init.signal]) : abort.signal;
+      const result = await fetcher(target, { ...init, redirect: 'error', signal });
+      if (result.redirected || (result.status >= 300 && result.status < 400)) throw Error();
+      return result;
+    },
+  });
+  try {
+    await client.connect(transport, { signal: abort.signal, timeout: LIMIT });
+    return await operation(async (name, args) => decode(await client.callTool(
+      { name, arguments: args }, undefined, { signal: abort.signal, timeout: LIMIT })));
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+    await client.close().catch(() => {});
+  }
+}
+async function readInventory(call) {
+  const known = new Set();
+  const selectors = new Set();
+  const catalog = rows(await call('list_engines', {}), 'engines', 100).map(row => {
+    const id = row?.engine_id ?? row?.id;
+    const selector = row?.engine_id ? (row.id ?? id) : id;
+    if (typeof id !== 'string' || !engineKey.test(id) || known.has(id) ||
+        typeof selector !== 'string' || !/^[A-Za-z0-9_-]{1,108}$/.test(selector) || selectors.has(selector)) throw Error();
+    known.add(id);
+    selectors.add(selector);
+    return { id, selector, name: goodName(row.name ?? row.engine_name) || id };
+  });
+  // The GFS gateway accepts an explicit engine selector, but scoped list_sites
+  // can omit membership on its rows. Never infer membership from a domain.
+  const engines = catalog.map(({ id, name }) => ({ id, name, status: 'unavailable' }));
+  const sitesByEngine = catalog.map(() => []);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(2, catalog.length) }, async () => {
+    while (cursor < catalog.length) {
+      const i = cursor++;
+      const { id: engineId, selector } = catalog[i];
+      try {
+        const seen = new Set();
+        const output = rows(await call('list_sites', { engine: selector }), 'sites', 5000).map(row => {
+          const id = row?.site_id ?? row?.id;
+          if (typeof id !== 'string' || !siteKey.test(id) || seen.has(id) ||
+              (row.engine_id != null && row.engine_id !== engineId)) throw Error();
+          seen.add(id);
+          const rawDomain = row.domain;
+          return { id, engineId, name: goodName(row.name ?? row.title) || id,
+            domain: typeof rawDomain === 'string' && rawDomain.length <= 253 && hostname.test(rawDomain) ? rawDomain.toLowerCase() : null,
+            status: typeof row.status === 'string' && /^[a-z_]{1,24}$/.test(row.status) ? row.status : null,
+            liveVersion: version(row.live_version), firstPublishedAt: timestamp(row.first_published_at),
+            domainReady: typeof row.domain_ready === 'boolean' ? row.domain_ready : null };
+        });
+        sitesByEngine[i] = output;
+        engines[i].status = 'ready';
+      } catch { /* Do not collapse an unavailable engine into zero sites. */ }
+    }
+  });
+  await Promise.all(workers);
+  const failed = engines.filter(e => e.status !== 'ready').length;
+  return { status: !failed ? 'ready' : failed === engines.length ? 'error' : 'partial', engines, sites: sitesByEngine.flat() };
+}
+async function configured(env, deps, operation) {
+  const endpoint = env.DOT_GFS_PORTFOLIO_MCP_URL;
+  let token = env.DOT_GFS_PORTFOLIO_READ_TOKEN;
+  const tokenFile = env.DOT_GFS_PORTFOLIO_TOKEN_FILE;
+  if (!endpoint || (!token && !tokenFile)) return { status: 'not_configured', reason: 'portfolio_read_access_required' };
+  try {
+    if (!token) {
+      const file = await open(tokenFile, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size > 8192) return err('invalid_gfs_mcp_configuration');
+        const buf = Buffer.alloc(8193);
+        const { bytesRead } = await file.read(buf, 0, buf.length, 0);
+        if (bytesRead === buf.length) return err('invalid_gfs_mcp_configuration');
+        token = buf.subarray(0, bytesRead).toString('utf8').trim();
+      } finally { await file.close(); }
+    }
+    const url = new URL(endpoint);
+    if (typeof endpoint !== 'string' || url.href !== endpoint || url.protocol !== 'https:' ||
+        url.username || url.password || url.hash || url.search || !hostname.test(url.hostname) ||
+        /\.(?:localhost|local|internal|invalid|test|onion|lan|home|example)$/i.test(url.hostname) ||
+        typeof token !== 'string' || !/^[A-Za-z0-9_.~+\/=-]{12,2048}$/.test(token)) {
+      return err('invalid_gfs_mcp_configuration');
+    }
+    return await session(url, token, deps.fetch ?? publicFetch, operation);
+  } catch { return err('gfs_portfolio_read_failed'); }
+}
+export async function readGfsPortfolio({ env = process.env } = {}, deps = {}) {
+  const result = await configured(env, deps, readInventory);
+  return { engines: [], sites: [], ...result };
+}
+const allowedPeriod = p => typeof p === 'string' && ['24h','today','yesterday','7d','30d'].includes(p);
+function releases(data, site) {
+  const history = rows(data, 'versions', 5000);
+  const explicit = data?.live_version ?? history.find(x => x?.live === true || x?.is_live === true)?.version;
+  const liveVersion = version(explicit ?? site.liveVersion);
+  const entry = liveVersion ? history.find(x => x?.version === liveVersion) : null;
+  return { status: 'ready', liveVersion, releaseCreatedAt: timestamp(entry?.created_at) };
+}
+function overview(data, period) {
+  if (data?.domain_warning) return err('pvuv_domain_not_registered');
+  const totals = data?.totals ?? data?.overview ?? data?.summary ?? data;
+  const pv = count(totals?.pv), uv = count(totals?.uv), uvClean = count(totals?.uv_clean), sessions = count(totals?.sessions);
+  if (pv === null && uv === null && uvClean === null && sessions === null) return err('pvuv_metrics_unavailable');
+  return { status: 'ready', period, pv, uv, uvClean, sessions, historyQualityNotice: Boolean(data?.data_note) };
+}
+export async function readGfsPortfolioSite({ id, engineId, env = process.env, period = '7d' } = {}, deps = {}) {
+  if (typeof id !== 'string' || !siteKey.test(id) || typeof engineId !== 'string' || !engineKey.test(engineId)) {
+    return err('invalid_site_identity');
+  }
+  if (!allowedPeriod(period)) return err('invalid_pvuv_period');
+  return configured(env, deps, async call => {
+    const { status, sites } = await readInventory(call);
+    const site = sites.find(x => x.id === id && x.engineId === engineId);
+    if (!site) return err('site_not_in_gfs_inventory');
+    // The current site-detail methods accept a site ID, not an engine selector.
+    // If we cannot prove it unique in this gateway, don't fetch another engine's data.
+    if (status !== 'ready' || sites.filter(x => x.id === id).length !== 1) {
+      return { status: 'partial', site, release: err('gfs_site_scope_unconfirmed'), pvuv: err('gfs_site_scope_unconfirmed') };
+    }
+    const [release, pvuv] = await Promise.all([
+      call('list_versions', { site: id }).then(data => releases(data, site)).catch(() => err('gfs_release_read_failed')),
+      call('pvuv_report', { site: id, report: 'overview', params: { period } })
+        .then(data => overview(data, period)).catch(() => err('pvuv_read_failed')),
+    ]);
+    return { status: 'ready', site, release, pvuv };
+  });
+}

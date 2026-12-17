@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>GFS 站点总览</title>
+<link rel="stylesheet" href="/gfs-portfolio.css">
+<script src="/gfs-portfolio.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="shell bar"><a class="brand" href="/gfs-portfolio.html"><span aria-hidden="true">G</span> GFS 站点总览</a><nav aria-label="工作区"><a href="/dot-ir-analytics.html">IRMAA 分析</a><a href="/?workspace=local#/home">本地工作区 ↗</a></nav></div></header>
+<main class="shell">
+<section class="hero" aria-labelledby="title"><div><p class="eyebrow">GFS · 站群工作台</p><h1 id="title">站点总览</h1><p>跨引擎查看站点、发布版本和访问概况，无需选择本地目录。</p></div><button id="reload" type="button">刷新列表</button></section>
+<div id="stats" class="stats" aria-label="站点统计" hidden></div>
+<section class="inventory" aria-labelledby="inventory-title">
+<div class="section-head"><div><p class="eyebrow">站点清单</p><h2 id="inventory-title">浏览站点</h2></div><div class="filters" id="filters" hidden><label>引擎<select id="engine" aria-label="引擎"></select></label><label>搜索站点<input id="query" type="search" placeholder="站名或域名"></label></div></div>
+<p id="notice" role="status" class="notice">正在加载站点…</p><div id="groups"></div>
+</section>
+<details id="connect" class="guide"><summary>连接 GFS 引擎</summary><p>请由部署管理员按仓库的 <code>docs/GFS-WORKSPACE.md</code> 配置只读 MCP。一个 GFS 网关可以发现获授权的多个引擎。请勿在浏览器中填写或粘贴访问令牌。</p></details>
+<dialog id="site-dialog" aria-labelledby="site-title">
+<div class="dialog-head"><div><p class="eyebrow">站点详情</p><h2 id="site-title"></h2></div><button id="site-close" type="button">关闭</button></div>
+<div id="site-detail" aria-live="polite"></div>
+</dialog>
+</main>
+</body>
+</html>

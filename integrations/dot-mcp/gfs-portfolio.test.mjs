@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
+
+const url = 'https://edge.example.com/reader/mcp';
+const token = 'test_portfolio_token';
+const env = { DOT_GFS_PORTFOLIO_MCP_URL: url, DOT_GFS_PORTFOLIO_READ_TOKEN: token };
+const engine = { id: 'main', engine_id: 'eng_a', name: 'A', private: 'hidden' };
+const sites = [
+  { id: 's_a', engine_id: 'eng_a', name: 'One', domain: 'same.example.com', live_version: 7 },
+  { id: 's_b', engine_id: 'eng_b', name: 'Two', domain: 'same.example.com', private: 'hidden' },
+];
+function mock(replies = {}) {
+  const calls = [];
+  const fetch = async (target, init) => {
+    assert.equal(target.href, url);
+    assert.equal(init.redirect, 'error');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + token);
+    const msg = JSON.parse(init.body);
+    if (msg.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    const { name, arguments: args } = msg.params ?? {};
+    let result;
+    if (msg.method === 'initialize') result = { serverInfo: { name: 'test', version: '1' }, capabilities: { tools: {} }, protocolVersion: msg.params.protocolVersion };
+    else {
+      assert.equal(msg.method, 'tools/call');
+      calls.push([name, args]);
+      const supplied = ({ list_engines: { engines: [engine, { id: 'eng_b', name: 'B' }] }, list_sites: ({ engine }) => sites.filter(s => s.engine_id === (engine === 'main' ? 'eng_a' : engine)),
+        list_versions: { live_version: 7, versions: [{ version: 8 }, { version: 7, created_at: '2026-12-02T00:00:00Z' }] },
+        pvuv_report: { totals: { pv: 0, uv: 0, sessions: 0 }, secret: 'hidden' }, ...replies })[name];
+      const data = typeof supplied === 'function' ? supplied(args) : supplied;
+      assert.notEqual(data, undefined);
+      result = { content: [{ type: 'text', text: JSON.stringify(data) }] };
+    }
+    return Response.json({ jsonrpc: '2.0', id: msg.id, result });
+  };
+  return { fetch, calls };
+}
+test('distinct site IDs keep the same domain on multiple engines, and only expose intended fields', async () => {
+  const m = mock();
+  const r = await readGfsPortfolio({ env }, m);
+  assert.equal(r.status, 'ready');
+  assert.deepEqual(r.engines, [{ id: 'eng_a', name: 'A', status: 'ready' }, { id: 'eng_b', name: 'B', status: 'ready' }]);
+  assert.deepEqual(r.sites.map(x => [x.id, x.engineId]), [['s_a','eng_a'], ['s_b','eng_b']]);
+  assert.ok(!JSON.stringify(r).includes('hidden'));
+  assert.equal(m.calls.length, 3);
+});
+test('single-engine rows with no engine ID receive the stable main engine ID', async () => {
+  const m = mock({ list_engines: { engines: [engine] }, list_sites: [{ id: 's_a' }] });
+  assert.equal((await readGfsPortfolio({ env }, m)).sites[0].engineId, 'eng_a');
+});
+test('duplicate IDs across engine scopes stay separate but do not trigger ambiguous detail reads', async () => {
+  const m = mock({ list_sites: ({engine}) => [{ id: 's_a', name: engine }] });
+  const r = await readGfsPortfolio({ env }, m);
+  assert.deepEqual(r.sites.map(s => [s.engineId, s.id]), [['eng_a','s_a'],['eng_b','s_a']]);
+  const detail = await readGfsPortfolioSite({ env, id:'s_a', engineId:'eng_b' }, m);
+  assert.equal(detail.status, 'partial');
+  assert.ok(!m.calls.some(([name]) => name === 'list_versions' || name === 'pvuv_report'));
+});
+test('one invalid engine response preserves other engine inventory', async () => {
+  const m = mock({list_sites: ({engine}) => engine === 'main' ? [{id:'s_a'}] : [{id:'s_b',engine_id:'eng_a'}]});
+  const r = await readGfsPortfolio({ env }, m);
+  assert.equal(r.status, 'partial');
+  assert.deepEqual(r.sites.map(s=>s.id), ['s_a']);
+  assert.equal(r.engines.find(e=>e.id==='eng_b').status, 'unavailable');
+});
+test('detail validates exact pair and calls only curated read methods', async () => {
+  const m = mock();
+  const rejected = await readGfsPortfolioSite({ env, id: 's_a', engineId: 'eng_b' }, m);
+  assert.equal(rejected.reason, 'site_not_in_gfs_inventory');
+  assert.equal(m.calls.length, 3);
+  const r = await readGfsPortfolioSite({ env, id: 's_a', engineId: 'eng_a', period: '30d' }, m);
+  assert.deepEqual(m.calls.slice(6), [['list_versions', { site: 's_a' }],
+    ['pvuv_report', { site: 's_a', report: 'overview', params: { period: '30d' } }]]);
+  assert.equal(r.release.liveVersion, 7);
+  assert.deepEqual(r.pvuv, { status: 'ready', period: '30d', pv: 0, uv: 0, uvClean: null, sessions: 0, historyQualityNotice: false });
+});
+test('redirect blocked and errors sanitized; local URLs and pilot creds rejected', async () => {
+  let requests = 0;
+  const fetch = (_url, init) => {
+    requests++;
+    assert.equal(init.redirect, 'error');
+    return Promise.resolve(new Response(null, { status: 302, headers: { Location: 'https://other.example.com/' } }));
+  };
+  assert.equal((await readGfsPortfolio({ env }, { fetch })).reason, 'gfs_portfolio_read_failed');
+  assert.equal(requests, 1);
+  const local = { ...env, DOT_GFS_PORTFOLIO_MCP_URL: 'https://127.0.0.1/mcp' };
+  assert.equal((await readGfsPortfolio({ env: local }, { fetch })).reason, 'invalid_gfs_mcp_configuration');
+  assert.equal((await readGfsPortfolio({ env: { DOT_GFS_MCP_URL: url, DOT_GFS_READ_TOKEN: token } })).status, 'not_configured');
+});
+test('native GFS versions and overview with distinct raw and clean visitors', async () => {
+  const m = mock({ list_engines: { engines: [engine] }, list_sites: [{ id: 's_a', live_version: 7 }],
+    list_versions: [{ version: 7, created_at: 1796169600000, changes: 'private', release: 'private' }],
+    pvuv_report: { period: { start: '2026-12-01', end: '2026-12-07' }, pv: 20, uv: 10, uv_clean: 8,
+      sessions: 12, uv_approx: false, data_note: 'private' } });
+  const params = { env, id: 's_a', engineId: 'eng_a' };
+  const r = await readGfsPortfolioSite(params, m);
+  assert.equal(r.release.releaseCreatedAt, '2026-12-02T00:00:00.000Z');
+  assert.deepEqual(r.pvuv, { status: 'ready', period: '7d', pv: 20, uv: 10, uvClean: 8,
+    sessions: 12, historyQualityNotice: true });
+  assert.ok(!JSON.stringify(r).includes('private'));
+  const broken = await readGfsPortfolioSite(params, mock({ pvuv_report: { pv: 0, uv: 0, domain_warning: 'private' } }));
+  assert.equal(broken.release.status, 'ready');
+  assert.deepEqual(broken.pvuv, { status: 'error', reason: 'pvuv_domain_not_registered' });
+  const callsBefore = m.calls.length;
+  assert.equal((await readGfsPortfolioSite({ ...params, period: '2y' }, m)).reason, 'invalid_pvuv_period');
+  assert.equal(callsBefore, m.calls.length);
+});

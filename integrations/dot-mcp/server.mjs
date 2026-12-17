@@ -2,6 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { buildSnapshot, IRMAA } from './snapshot.mjs';
+import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -60,8 +61,22 @@ const spec = (title, description, inputSchema, readOnlyHint, idempotentHint = tr
   title, description, inputSchema,
   annotations: { readOnlyHint, destructiveHint: false, idempotentHint, openWorldHint: false }
 });
+let gfsActive = 0;
+const gfsRead = fn => async input => {
+  if (gfsActive >= 3) return { status: 'error', reason: 'busy' };
+  gfsActive++;
+  try { return await fn(input); } finally { gfsActive--; }
+};
 function buildServer() {
   const mcp = new McpServer({ name: 'jr-agent-irmaa-pilot', version: '0.1.0' });
+  mcp.registerTool('list_gfs_portfolio', spec('List authorized GFS engines and sites',
+    'Read the configured GFS inventory, grouped by stable engine and site IDs. Reports partial access separately. No GFS writes.',
+    z.object({}).strict(), true), wrap(gfsRead(readGfsPortfolio)));
+  mcp.registerTool('read_gfs_portfolio_site', spec('Read GFS release and PVUV summary',
+    'Read one authorized site by exact engine and site ID from list_gfs_portfolio. Metrics are not GSC/Bing or paid orders. No GFS writes.',
+    z.object({ engineId: z.string().regex(/^eng_[A-Za-z0-9_-]{1,100}$/),
+      id: z.string().regex(/^s_[A-Za-z0-9_-]{1,100}$/), period: z.enum(['7d', '30d']).optional() }).strict(), true),
+    wrap(gfsRead(readGfsPortfolioSite)));
   mcp.registerTool('read_site_snapshot', spec('Read IRMAA SEO and release overview',
     'Read Google, Bing, GFS and PVUV independently. No publishing, indexing requests or analytics writes. Candidate queries do not imply a missing topic.',
     z.object({site:siteArg,start_date:dateArg,end_date:dateArg}).strict(),true),

@@ -5107,7 +5107,7 @@ if (EMBED) {
   connectLive();
   // 第一次打开（还没设置、也没记过东西）：先去设置页填称呼、选 AI
   refreshSide().catch(() => {}).finally(() => {
-    if (state.overview?.setup && !state.overview.setup.done && parseRoute().name === 'home') location.hash = '#/settings?welcome=1';
+    if (new URLSearchParams(location.search).get('workspace') !== 'local' && state.overview?.setup && !state.overview.setup.done && parseRoute().name === 'home') location.hash = '#/settings?welcome=1';
     else navigate();
     globalThis.guideAuto?.(); // 示例里第一次打开：一步一步带着看（guide.js）
   });

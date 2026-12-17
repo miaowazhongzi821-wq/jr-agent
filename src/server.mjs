@@ -66,6 +66,8 @@ const MIME = {
 const log = (m) => console.log(`[${new Date().toISOString()}] ${m}`);
 // 示例（src/demo.mjs 开的那份）：数据是编的，放在临时目录；不改开机启动，没人用 3 小时自己关
 const DEMO = process.env.JOT_DEMO === '1';
+const GFS_WORKSPACE = !DEMO && process.env.JOT_WORKSPACE_MODE === 'gfs';
+let portfolioRequests = 0;
 const MAIN_PORT = Number(process.env.JOT_MAIN_PORT || 8766);
 let lastSeen = Date.now();
 if (DEMO) {
@@ -1148,6 +1150,32 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (pathname === '/api/gfs/portfolio' || pathname === '/api/gfs/portfolio/site') {
+    if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+    if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||
+        (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return send(res, 403, { status: 'error' });
+    }
+    const detail = pathname.endsWith('/site');
+    const id = url.searchParams.get('id') || '';
+    const engineId = url.searchParams.get('engineId') || '';
+    const period = url.searchParams.get('period') || '7d';
+    if (detail && (!/^s_[A-Za-z0-9_-]{1,100}$/.test(id) ||
+        !/^eng_[A-Za-z0-9_-]{1,100}$/.test(engineId) || !['7d', '30d'].includes(period))) {
+      return send(res, 400, { status: 'error', reason: 'invalid_selection' });
+    }
+    if (portfolioRequests >= 3) return send(res, 503, { status: 'error', reason: 'busy' });
+    portfolioRequests++;
+    try {
+      const { readGfsPortfolio, readGfsPortfolioSite } = await import('../integrations/dot-mcp/gfs-portfolio.mjs');
+      return send(res, 200, detail ? await readGfsPortfolioSite({ id, engineId, period }) : await readGfsPortfolio());
+    } catch {
+      return send(res, 503, { status: 'error', reason: 'integration_unavailable' });
+    } finally {
+      portfolioRequests--;
+    }
+  }
+
   if (pathname === '/api/dot/site-snapshot' && req.method === 'POST') {
     try {
       const input = await readJson(req, 2048);
@@ -1219,7 +1247,9 @@ const server = http.createServer(async (req, res) => {
   // 3D 查看器（public/vendor/model-viewer.min.js）要的两处：connect-src 的 blob: data:，读模型里嵌的贴图、页面换好格式的模型；
   // script-src 的 'wasm-unsafe-eval'，解 meshopt / zstd 压过的模型（解码器是内嵌的 WebAssembly）。只许编译 WebAssembly，不放开 eval
   const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'";
-  return serveFile(res, PUBLIC, pathname === '/' ? 'index.html' : pathname.slice(1), { 'Content-Security-Policy': csp });
+  const localWorkspace = url.searchParams.get('workspace') === 'local';
+  const file = pathname === '/' ? (GFS_WORKSPACE && !localWorkspace ? 'gfs-portfolio.html' : 'index.html') : pathname.slice(1);
+  return serveFile(res, PUBLIC, file, { 'Content-Security-Policy': csp });
 });
 
 server.on('error', (e) => {

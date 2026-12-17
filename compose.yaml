@@ -24,6 +24,7 @@ services:
     environment:
       JOT_DATA: /var/lib/jr-agent
       JOT_PORT: "18766"
+      JOT_WORKSPACE_MODE: "${JOT_WORKSPACE_MODE:-gfs}"
       JOT_AI: none
       JOT_CONNECT_SYNC: "0"
     healthcheck:

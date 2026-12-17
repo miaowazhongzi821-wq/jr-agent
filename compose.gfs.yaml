@@ -1,0 +1,16 @@
+# Opt-in overlay: load a GFS read-only token from an operator-owned file.
+# docker compose -f compose.yaml -f compose.gfs.yaml up -d --build ui
+services:
+  ui:
+    environment: &gfs-env
+      DOT_GFS_PORTFOLIO_MCP_URL: "${DOT_GFS_PORTFOLIO_MCP_URL:?Set the GFS HTTPS MCP URL}"
+      DOT_GFS_PORTFOLIO_TOKEN_FILE: /run/secrets/gfs_portfolio_token
+    secrets:
+      - gfs_portfolio_token
+  mcp:
+    environment: *gfs-env
+    secrets:
+      - gfs_portfolio_token
+secrets:
+  gfs_portfolio_token:
+    file: "${DOT_GFS_PORTFOLIO_HOST_TOKEN_FILE:?Set the host path to the GFS read-only token}"
