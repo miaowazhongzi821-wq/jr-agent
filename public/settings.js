@@ -83,7 +83,8 @@ function stMountSystemUpdate(card) {
   const upgrade = create('button','申请更新','btn small primary');
   refresh.type = upgrade.type = 'button'; upgrade.hidden = true;
   versions.append(create('dt','当前版本'),current,create('dt','最新版本'),latest);
-  actions.append(refresh,upgrade); card.append(title,versions,lines,status,actions);
+  actions.append(refresh,upgrade); card.append(title,versions,lines,status,actions,
+    create('p','这里显示服务器最近一次检查的结果。新版本发布后可能稍晚出现。','st-sub'));
 
   const endpoint = '/api/system-update';
   const text = (s, n = 1000) => typeof s === 'string' ? s.slice(0,n) : '';
@@ -195,7 +196,7 @@ function stAiCard(d) {
   const keyPh = o.hasKey ? `已存，结尾是 …${o.keyTail}（不改就留空）` : 'sk-…';
   return `<section class="st-card">
     <h2>AI</h2>
-    <p class="st-sub">自动整理记录、对话、复盘、起草回信都用它。jr-agent 先在本机把密钥、密码遮掉再发出去。现在用的是 <b>${esc(d.providers[ai.provider] || ai.provider)}</b>${ai.chosen === 'auto' ? '（自动挑的）' : ''}。</p>
+    <p class="st-sub">自动整理记录、对话、复盘、起草回信都用它。无限♾️Agent 先在本机把密钥、密码遮掉再发出去。现在用的是 <b>${esc(d.providers[ai.provider] || ai.provider)}</b>${ai.chosen === 'auto' ? '（自动挑的）' : ''}。</p>
     <div class="st-ais">${opts}</div>
     <div class="st-openai"${cur === 'openai' ? '' : ' hidden'}>
       <div class="st-presets">${presets}</div>
@@ -225,7 +226,7 @@ function stModulesCard(d) {
   const always = Object.entries(ST_ALWAYS).map(([tab, name]) => `<label class="st-check"><input type="checkbox" data-st-hide="${tab}"${hidden.has(tab) ? '' : ' checked'}> ${esc(name)}</label>`).join('');
   return `<section class="st-card">
     <h2>侧栏显示哪些页</h2>
-    <p class="st-sub">jr-agent 自己的页一直都能用，不想看的可以收起来：</p>
+    <p class="st-sub">无限♾️Agent 自己的页一直都能用，不想看的可以收起来：</p>
     <div class="st-always">${always}</div>
     <p class="st-sub">${m.keepVisible ? '站点数据菜单始终可见，未连接的模块会提示如何接入：' : '下面这些是看网站数据的页，接上对应的数据才会出现在侧栏：'}</p>
     <div class="st-mods">${rows}</div>
@@ -248,7 +249,7 @@ async function renderSettings(q, { reload = false } = {}) {
   const installBtn = `<button type="button" class="btn small primary" data-st-install${ST.installEvt ? '' : ' hidden'}>添加到桌面</button>`;
   const block = (id, content) => welcome ? content : `<div data-st-section="${id}"${section === id ? '' : ' hidden'}>${content}</div>`;
   view.innerHTML = `<div class="st st-layout" data-welcome="${welcome}">
-    <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎用 jr-agent' : '设置'}</h1></div></div>
+    <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎使用 无限♾️Agent' : '设置'}</h1></div></div>
     ${welcome ? '' : `<nav class="module-nav" aria-label="设置模块">${Object.entries(ST_SECTIONS).map(([id, name]) =>
       `<a href="#/settings?section=${id}" data-st-nav="${id}">${name}</a>`).join('')}</nav>`}
     ${welcome ? '' : block('workspace', '<div data-st-workspace></div>')}
@@ -267,7 +268,7 @@ async function renderSettings(q, { reload = false } = {}) {
       <h2>添加到桌面</h2>
       <p class="st-sub">${esc(stInstallHint())}</p>
       <div class="st-row">${installBtn}</div>
-      ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 jr-agent</label>` : ''}
+      ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 无限♾️Agent</label>` : ''}
     </section>${welcome ? '' : '<section class="st-card st-system-update" data-st-system-update aria-labelledby="stSystemUpdateHeading"></section>'}${stDemoCard()}`)}
     <div class="st-save" data-st-save-bar><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存此模块'}</button><span class="st-test" id="stSaved" role="status"></span></div>
   </div>`;
@@ -346,7 +347,7 @@ document.addEventListener('change', async (ev) => {
     ev.target.disabled = true;
     try {
       const r = await api('/api/settings/autostart', { method: 'POST', body: { on } });
-      toast(r.on ? '开机会自动开 jr-agent 了' : '关掉了开机自动');
+      toast(r.on ? '开机会自动开 无限♾️Agent 了' : '关掉了开机自动');
       ev.target.checked = r.on;
     } catch (err) {
       toast(err.message);

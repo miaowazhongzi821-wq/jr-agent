@@ -33,7 +33,7 @@ const pvGet = (key) => PV.data?.sections.find((s) => s.key === key) || null;
 
 function pvShell(domain) {
   return `<div class="pv" data-domain="${esc(domain)}">
-    <a class="ts-home" href="#/site/${encodeURIComponent(domain)}" title="回到这个站的总表">${DM_MARK}<span><b>jr-agent</b><small>${chev(-1)}总表</small></span></a>
+    <a class="ts-home" href="#/site/${encodeURIComponent(domain)}" title="回到这个站的总表">${DM_MARK}<span><b>无限♾️Agent</b><small>${chev(-1)}总表</small></span></a>
     <header class="ts-top">
       <div class="ts-who">
         <span class="ts-site pv-site">${tvIcon(domain)}<b>${esc(domain)}</b></span>

@@ -146,7 +146,7 @@ function cnDbCard(c, demo) {
     `打开这个站的 ${cnLink('https://supabase.com/dashboard/project/_/sql/new', 'Supabase 项目')} → 左边 <b>SQL Editor</b> → <b>New query</b>`,
     '点下面“统计（必装）”的<b>复制</b>，粘贴进去，点 <b>Run</b>。复制出来的已经按这个站和密码填好了，不用改。最后一段自查显示 true、false 就对了',
     '还想看订单、作品这些的，同样复制下面对应那份，新开一个 query 执行一次。以后再装也行',
-    '点项目顶上的 <b>Connect</b> → <b>Method</b> 选 <b>Session pooler</b> → 复制连接串，粘贴到下面。里面的 postgres 和 [YOUR-PASSWORD] 不用改：jr-agent 会换成只读的 stats_reader 和上面的密码，postgres 的密码不会存',
+    '点项目顶上的 <b>Connect</b> → <b>Method</b> 选 <b>Session pooler</b> → 复制连接串，粘贴到下面。里面的 postgres 和 [YOUR-PASSWORD] 不用改：无限♾️Agent 会换成只读的 stats_reader 和上面的密码，postgres 的密码不会存',
     '点“存好，试一下”',
   ], !c.configured, '同一个 Supabase 项目里的几个站共用一个 stats_reader：第一个站建好以后，同项目的站执行 SQL 不会改它的密码，密码那格留空就会用存过的。忘了密码可以在 SQL Editor 执行 <code>alter role stats_reader password \'新密码\';</code> 再回来填。');
   const ca = c.ca

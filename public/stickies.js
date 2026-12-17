@@ -10,7 +10,7 @@ const STK_X = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7
 const stk = { notes: [], max: 8, html: '', editing: null, dragId: null, dragOrder: [], pickOpen: false, q: '' };
 
 // 服务没重启、还是没有便利贴接口的旧版本时，路由对不上只回一句 not found，换成能看懂的话
-const STK_OLD = 'jr-agent 的后台服务还是更新前启动的那个，服务重启后就能用便利贴';
+const STK_OLD = '无限♾️Agent 的后台服务还是更新前启动的那个，服务重启后就能用便利贴';
 async function stkApi(url, opts) {
   try {
     return await api(url, opts);

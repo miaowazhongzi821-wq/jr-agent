@@ -48,7 +48,7 @@ function cnSteps(summary, steps, open, note = '') {
 function cnLegacy(c, what) {
   if (CN.data?.demo) return `<p class="st-hint">示例里的${esc(what)}是编好的，这一页只能看。</p>`;
   if (c.from === 'env') return `<p class="st-hint">${esc(what)}用的是环境变量指定的 <code>${esc(c.file || '')}</code>，这里不用填。</p>`;
-  return `<p class="st-hint">${esc(what)}用的是这台电脑原来就有的 <code>${esc(c.file || '')}</code>，jr-agent 只读它，这里不用填。</p>`;
+  return `<p class="st-hint">${esc(what)}用的是这台电脑原来就有的 <code>${esc(c.file || '')}</code>，无限♾️Agent 只读它，这里不用填。</p>`;
 }
 
 // ---------- 1. 站点 ----------
@@ -202,7 +202,7 @@ function cnSync(src, c, node) {
     line = what;
   } else line = `还没同步过。${src === 'gsc' ? '第一次要往回补 16 个月，几分钟' : '第一次把 Bing 给的几个月都拉下来，一两分钟'}。`;
   const missing = s.missing?.length ? `<br>${src === 'gsc' ? 'GSC 读不到、没拉的' : 'Bing 里没有或没验证、没拉的'}：${s.missing.map(esc).join('、')}` : '';
-  const auto = s.auto ? `jr-agent 开着时${esc(s.every)}自动拉一次。` : '';
+  const auto = s.auto ? `无限♾️Agent 开着时${esc(s.every)}自动拉一次。` : '';
   const btn = c.can_sync ? `<button type="button" class="btn small" data-cn-sync="${src}"${s.running ? ' disabled' : ''}>现在同步</button>` : '';
   return `<div class="st-row cn-sync" id="cnSync-${src}">${btn}<span class="st-hint">${line}${missing}${line && auto ? '<br>' : ''}${auto}</span></div>`;
 }

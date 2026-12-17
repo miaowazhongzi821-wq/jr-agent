@@ -36,6 +36,15 @@ test('blank GFS workspace serves the original shell and preserves integrated rou
     assert.ok(home, output);
     assert.equal(home.status, 200);
     const shell = await home.text();
+    const brand = '无限♾️Agent';
+    assert.ok(shell.includes(`<title>${brand}</title>`));
+    assert.ok(shell.includes(`name="apple-mobile-web-app-title" content="${brand}"`));
+    assert.ok(shell.includes(`aria-label="${brand} 首页"`));
+    const manifest = await (await fetch(url + '/manifest.webmanifest')).json();
+    assert.deepEqual([manifest.name, manifest.short_name], [brand, brand]);
+    assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], ['/', '/', '/']);
+    const offline = await (await fetch(url + '/offline.html')).text();
+    assert.ok(offline.includes(`<h1>${brand} 没在运行</h1>`));
     assert.match(shell, /src="app\.js"/);
     for (const hash of ['#/overview', '#/todos', '#/settings']) assert.ok(shell.includes(hash), hash);
     for (const dedicated of ['data-tab="gfs"', 'data-tab="ops"']) assert.ok(!shell.includes(dedicated), dedicated);

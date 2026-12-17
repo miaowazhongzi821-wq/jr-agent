@@ -4,7 +4,7 @@ const CACHE = 'jot-shell-v1';
 const OFFLINE = '/offline.html';
 
 self.addEventListener('install', (ev) => {
-  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll([OFFLINE, '/icons/favicon-32.png'])).then(() => self.skipWaiting()));
+  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll([new Request(OFFLINE, { cache:'reload' }), '/icons/favicon-32.png'])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (ev) => {

@@ -308,7 +308,7 @@ const WKS = { site: null, seq: 0, data: null, items: [], byId: new Map(), next: 
 
 function wkShell(site) {
   return `<div class="dm wk" data-site="${esc(site)}">
-    <a class="ts-home" href="#/works" title="回到全部站点，换一个站看">${DM_MARK}<span><b>jr-agent</b><small>${chev(-1)}全部站点</small></span></a>
+    <a class="ts-home" href="#/works" title="回到全部站点，换一个站看">${DM_MARK}<span><b>无限♾️Agent</b><small>${chev(-1)}全部站点</small></span></a>
     <header class="ts-top">
       <div class="ts-who">
         <div class="ts-dd">
@@ -597,7 +597,7 @@ function wkPaint() {
   WKS.next = d.next;
   if (d.off) {
     $('.wk-bar', root).innerHTML = '';
-    body.innerHTML = '<div class="empty wk-setup"><b>这个站先不接作品</b>写在 data/config.json 的 works.off 里，不去查库，也不用装作品函数。要看了就从那里删掉这个站名，重启 jr-agent，再按页面提示装函数。</div>';
+    body.innerHTML = '<div class="empty wk-setup"><b>这个站先不接作品</b>写在 data/config.json 的 works.off 里，不去查库，也不用装作品函数。要看了就从那里删掉这个站名，重启 无限♾️Agent，再按页面提示装函数。</div>';
     $('.wk-foot', root).innerHTML = '';
     return;
   }

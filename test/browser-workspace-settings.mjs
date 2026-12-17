@@ -86,6 +86,19 @@ try {
   page.setDefaultTimeout(7000);
   const doc=await page.goto(address+'/#/settings?section=workspace');
   assert.equal(doc.headers()['x-frame-options'],'DENY');
+  const branded = '无限♾️Agent';
+  assert.equal(await page.title(),branded);
+  const corner = page.locator('.brand');
+  assert.equal(await corner.getAttribute('aria-label'), branded+' 首页');
+  assert.equal(await corner.locator('.sn-l').innerText(),branded);
+  assert.equal(await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute('content'),branded);
+  const manifest=await (await page.request.get(address+'/manifest.webmanifest')).json();
+  assert.equal(manifest.name,branded);
+  assert.equal(manifest.short_name,branded);
+  assert.equal(manifest.id,'/');
+  await page.getByRole('link',{name:'AI',exact:true}).click();
+  await page.getByText(/无限♾️Agent 先在本机把密钥/).waitFor({state:'visible'});
+  await page.getByRole('link',{name:'GFS 与自动化',exact:true}).click();
   await page.locator('a[data-tab="settings"]').waitFor({state:'visible'});
   await page.locator('a[data-tab="settings"]').click();
   await page.getByRole('tab',{name:'GFS 连接',exact:true}).waitFor({state:'visible'});
@@ -242,6 +255,8 @@ try {
 
     await layout.goto(address+'/#/settings?section=system');
     await layout.getByRole('heading',{name:'系统更新',exact:true}).waitFor({state:'visible'});
+    await layout.getByText('这里显示服务器最近一次检查的结果。新版本发布后可能稍晚出现。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await layout.title(),branded);
     await layout.getByText('当前已是最新版本。',{exact:true}).waitFor({state:'visible'});
     await layout.getByRole('button',{name:'检查更新',exact:true}).click();
     await layout.getByText('当前已是最新版本。',{exact:true}).waitFor({state:'visible'});
@@ -251,7 +266,10 @@ try {
       assert.equal(await layout.locator(`#sideNav a[data-tab="${tab}"]`).count(),1);
     await layout.close();
   }
-  console.log('Passed native settings (four modules), 19-site geometry, GFS detail/filter, operations, ordinary traffic, projects and system update at 1440/390 light/dark under DENY.');
+  await page.goto(address+'/offline.html');
+  assert.equal(await page.title(),branded+' 没在运行');
+  await page.getByRole('heading',{name:branded+' 没在运行',exact:true}).waitFor({state:'visible'});
+  console.log('Passed branding/PWA, native settings (four modules), 19-site geometry, GFS detail/filter, operations, ordinary traffic, projects and system update at 1440/390 light/dark under DENY.');
 } finally {
   await browser?.close();
   if(proxy.listening) await new Promise(resolve=>proxy.close(resolve));

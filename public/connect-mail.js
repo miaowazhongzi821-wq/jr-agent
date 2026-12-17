@@ -141,7 +141,7 @@ function cmSync(c, node) {
       ? `上次同步 ${cnAgo(s.finishedAt)} · ${s.sites ?? 0} 个邮箱，新拉了 ${Number(s.rows ?? 0).toLocaleString()} 封${s.skipped ? '（另一个同步正在跑，这次跳过了）' : ''}`
       : `上次同步 ${cnAgo(s.finishedAt)}，<b>出错了</b>：${esc(s.error || '')}`;
   } else line = '还没同步过。第一次往前拉 90 天的信。';
-  const auto = s.auto ? `jr-agent 开着时${esc(s.every)}自动拉一次。` : '';
+  const auto = s.auto ? `无限♾️Agent 开着时${esc(s.every)}自动拉一次。` : '';
   const go = c.archive?.available ? ' <a class="text-btn" href="#/mail">去看客服邮件</a>' : '';
   const btn = c.can_sync ? `<button type="button" class="btn small" data-cn-sync="mail"${s.running ? ' disabled' : ''}>现在同步</button>` : '';
   return `<div class="st-row cn-sync" id="cnSync-mail">${btn}<span class="st-hint">${line}<br>${auto}${go}</span></div>`;
@@ -157,7 +157,7 @@ function cmCard(c, d) {
   if (c.from === 'legacy' || c.from === 'env') {
     const a = c.archive;
     const what = a.available ? `归档里有 ${a.boxes} 个邮箱、${Number(a.messages).toLocaleString()} 封信${a.updated_at ? `，${esc(cnAgo(a.updated_at))}更新的` : ''}。` : '';
-    body = `<p class="st-hint">客服邮件用的是${c.from === 'env' ? '环境变量 JOT_MAIL_DB 指定' : '这台电脑原来就有'}的归档 <code>${esc(c.file || '')}</code>，jr-agent 只读它，这里不用填。${what}${c.from === 'legacy' ? '这个归档由原来的脚本自己更新。' : ''}</p>`;
+    body = `<p class="st-hint">客服邮件用的是${c.from === 'env' ? '环境变量 JOT_MAIL_DB 指定' : '这台电脑原来就有'}的归档 <code>${esc(c.file || '')}</code>，无限♾️Agent 只读它，这里不用填。${what}${c.from === 'legacy' ? '这个归档由原来的脚本自己更新。' : ''}</p>`;
   } else {
     const list = c.boxes.length ? `<div class="cn-sites cm-boxes">${c.boxes.map((b) => cmRow(b, c)).join('')}</div>` : '';
     const showForm = c.demo || !c.boxes.length || CM.adding || CM.edit;
