@@ -1,0 +1,34 @@
+# Deliberate opt-in. Use only with compose.yaml and a configured compose.gfs.yaml.
+# This overlay never maps a host port or grants access to other workloads.
+services:
+  ui:
+    environment:
+      DOT_OPS_SITES_JSON: "${DOT_OPS_SITES_JSON:?Set an explicit site allowlist}"
+      JOT_OPS_SCHEDULE: "${JOT_OPS_SCHEDULE:-0}"
+      JOT_OPS_KEYWORD_WATCH: "${JOT_OPS_KEYWORD_WATCH:-0}"
+  mcp:
+    environment:
+      DOT_OPS_SITES_JSON: "${DOT_OPS_SITES_JSON:?Set an explicit site allowlist}"
+      DOT_OPS_ALLOW_WRITE: "${DOT_OPS_ALLOW_WRITE:-0}"
+  ops:
+    image: jr-agent-irmaa-pilot:local
+    pull_policy: never
+    profiles: ["ops"]
+    command: ["node", "integrations/dot-mcp/ops-scheduler.mjs", "--service"]
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777"]
+    restart: unless-stopped
+    volumes: ["pilot_data:/var/lib/jr-agent"]
+    environment:
+      JOT_DATA: /var/lib/jr-agent
+      JOT_AI: none
+      JOT_CONNECT_SYNC: "0"
+      DOT_OPS_SITES_JSON: "${DOT_OPS_SITES_JSON:?Set an explicit site allowlist}"
+      JOT_OPS_SCHEDULE: "${JOT_OPS_SCHEDULE:-0}"
+      JOT_OPS_KEYWORD_WATCH: "${JOT_OPS_KEYWORD_WATCH:-0}"
+      DOT_GFS_PORTFOLIO_MCP_URL: "${DOT_GFS_PORTFOLIO_MCP_URL:?Set the GFS HTTPS MCP URL}"
+      DOT_GFS_PORTFOLIO_TOKEN_FILE: /run/secrets/gfs_portfolio_token
+    secrets: ["gfs_portfolio_token"]

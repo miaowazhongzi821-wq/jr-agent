@@ -1,0 +1,165 @@
+import { DatabaseSync } from 'node:sqlite';
+import { isAbsolute, join } from 'node:path';
+import { lstatSync, mkdirSync, openSync, closeSync, constants } from 'node:fs';
+
+const identity = { engineId: /^eng_[A-Za-z0-9_-]{1,100}$/, siteId: /^s_[A-Za-z0-9_-]{1,100}$/ };
+const host = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/i;
+const kinds = new Set(['data', 'rank', 'keyword', 'competitor', 'backlink', 'release']);
+const results = new Set(['proposed', 'done', 'blocked']);
+const match = (v, r) => typeof v === 'string' && r.test(v);
+const safeText = (v, max) => typeof v === 'string' && v.length <= max && !!v.trim() &&
+  !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+  !/(?:https?:\/\/|javascript:|data:text|file:\/\/|\bBearer\s+\S|(?:\b(?:api[-_ ]?key|authorization|secret|password|credential|cookie|token))\s*[:=]|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}|BEGIN [A-Z ]*PRIVATE KEY|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:^|\s)(?:\.{1,2}\/|\/(?:home|run|etc|tmp|var|workspace)\/|[A-Z]:\\))/i.test(v);
+const validHost = value => match(value, host) && value.length <= 253 &&
+  !/\.(?:localhost|local|lan|internal|onion|invalid|test|example)$/i.test(value);
+const keyPattern = /^[a-z0-9][a-z0-9._:-]{0,119}$/i;
+const issue = (status, reason) => ({ status, reason });
+const validPair = (engineId, siteId) => match(engineId, identity.engineId) && match(siteId, identity.siteId);
+
+function parseSites(env) {
+  const raw = env.DOT_OPS_SITES_JSON;
+  if (!raw) return null;
+  if (typeof raw !== 'string' || raw.length > 64000) throw Error();
+  const source = JSON.parse(raw);
+  if (!Array.isArray(source) || source.length > 100) throw Error();
+  const seen = new Set();
+  return source.map(({ engineId, siteId, domain, label }) => {
+    const id = engineId + '/' + siteId;
+    if (!validPair(engineId, siteId) || !validHost(domain) || !safeText(label, 120) || seen.has(id)) throw Error();
+    seen.add(id);
+    return { engineId, siteId, domain: domain.toLowerCase(), label: label.trim() };
+  });
+}
+
+export function opsSites(env = process.env) {
+  try { return parseSites(env) ?? []; } catch { return []; }
+}
+
+function setup(env) {
+  let sites;
+  try { sites = parseSites(env); }
+  catch { return issue('error', 'invalid_ops_site_configuration'); }
+  const root = env.JOT_DATA;
+  if (!sites?.length || !root) return issue('not_configured', 'ops_configuration_required');
+  if (typeof root !== 'string' || !isAbsolute(root)) return issue('error', 'invalid_ops_storage_configuration');
+  return { status: 'ready', sites, root };
+}
+
+function withDb(root, write, action) {
+  const file = join(root, 'ops-ledger.sqlite');
+  if (write) {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const fd = openSync(file, constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    closeSync(fd);
+  }
+  let stat;
+  try { stat = lstatSync(file); } catch (e) { if (!write && e.code === 'ENOENT') return null; throw e; }
+  if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077)) throw Error();
+  const db = new DatabaseSync(file, { readOnly: !write });
+  try {
+    db.exec('PRAGMA busy_timeout=3000');
+    if (write) db.exec(`CREATE TABLE IF NOT EXISTS entries(
+      id INTEGER PRIMARY KEY, engine_id TEXT NOT NULL, site_id TEXT NOT NULL,
+      kind TEXT NOT NULL, item_key TEXT NOT NULL, payload TEXT NOT NULL,
+      created_at TEXT NOT NULL, proposed_payload TEXT, UNIQUE(engine_id, site_id, kind, item_key)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS ops_entry_site_recent ON entries(engine_id, site_id, id DESC);`);
+    else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entries'").get()) return null;
+    return action(db);
+  } finally { db.close(); }
+}
+function safeUrl(raw, site, kind) {
+  if (typeof raw !== 'string' || raw.length > 500 || !/^https:\/\//i.test(raw) ||
+      /[%\\?#\s<>\p{Cc}\p{Cf}]/u.test(raw)) throw Error();
+  const url = new URL(raw);
+  if (!validHost(url.hostname) || url.port || url.username || url.password ||
+      !/^\/[a-z0-9_./~-]*$/i.test(url.pathname) ||
+      /(?:^|\/)(?:reset|private|credentials?|secrets?|auth|tokens?|oauth|callback)(?:\/|$)/i.test(url.pathname) ||
+      /(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}/i.test(url.pathname)) throw Error();
+  if (kind === 'release' && url.hostname.replace(/^www\./, '') !== site.domain.replace(/^www\./, '')) throw Error();
+  return url.href;
+}
+function encode(input, site) {
+  const { kind, key, title, summary, urls = [], releaseVersion, result = 'proposed' } = input;
+  if (!kinds.has(kind) || !match(key, keyPattern) || !safeText(key, 120) ||
+      !safeText(title, 140) || !safeText(summary, 1200) || !results.has(result) ||
+      !Array.isArray(urls) || urls.length > 10 ||
+      (releaseVersion !== undefined && (kind !== 'release' || !Number.isSafeInteger(releaseVersion) || releaseVersion < 1))) throw Error();
+  const normalizedUrls = [...new Set(urls.map(value => safeUrl(value, site, kind)))].sort();
+  if (kind === 'release' && (result !== 'done' || !releaseVersion || key !== 'release-v' + releaseVersion || !normalizedUrls.length)) throw Error();
+  return { kind, key, title: title.trim(), summary: summary.trim(), urls: normalizedUrls, result,
+    ...(releaseVersion === undefined ? {} : { releaseVersion }) };
+}
+function toEntry(row, site) {
+  const createdAt = row.created_at;
+  if (typeof createdAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(createdAt)) throw Error();
+  return { engineId: site.engineId, siteId: site.siteId, ...encode(JSON.parse(row.payload), site), createdAt };
+}
+
+export function readOpsDashboard({ env = process.env, engineId, siteId, limit = 30 } = {}) {
+  const state = setup(env);
+  const empty = { sites: [], entries: [] };
+  if (state.status !== 'ready') return { ...empty, ...state };
+  const scoped = engineId !== undefined || siteId !== undefined;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (scoped && !validPair(engineId, siteId))) {
+    return { ...empty, ...issue('error', 'invalid_ops_query') };
+  }
+  const sites = scoped ? state.sites.filter(s => s.engineId === engineId && s.siteId === siteId) : state.sites;
+  if (!sites.length) return { ...empty, ...issue('error', 'ops_site_not_allowed') };
+  try {
+    const entries = withDb(state.root, false, db => {
+      const siteFilter = sites.map(() => '(engine_id=? AND site_id=?)').join(' OR ');
+      const selected = db.prepare(`SELECT engine_id,site_id,payload,created_at FROM entries
+        WHERE ${siteFilter} ORDER BY id DESC LIMIT ?`).all(...sites.flatMap(s => [s.engineId, s.siteId]), limit);
+      const siteMap = new Map(sites.map(s => [s.engineId + '/' + s.siteId, s]));
+      return selected.map(row => toEntry(row, siteMap.get(row.engine_id + '/' + row.site_id)));
+    }) ?? [];
+    return { status: 'ready', sites, entries };
+  } catch { return { ...empty, ...issue('error', 'ops_storage_unavailable') }; }
+}
+
+export function recordOpsEntry(input = {}, { env = process.env } = {}) {
+  const state = setup(env);
+  if (state.status !== 'ready') return state;
+  if (!input || !validPair(input.engineId, input.siteId)) return issue('error', 'invalid_ops_entry');
+  const site = state.sites.find(s => s.engineId === input.engineId && s.siteId === input.siteId);
+  if (!site) return issue('error', 'ops_site_not_allowed');
+  let item;
+  try {
+    if (Object.keys(input).some(k => !['engineId','siteId','kind','key','title','summary','urls','releaseVersion','result'].includes(k))) throw Error();
+    item = encode(input, site);
+  } catch { return issue('error', 'invalid_ops_entry'); }
+  try {
+    const payload = JSON.stringify(item);
+    return withDb(state.root, true, db => {
+      const values = [site.engineId, site.siteId, item.kind, item.key];
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = db.prepare('SELECT payload,proposed_payload,created_at FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?').get(...values);
+        let answer;
+        if (!existing) {
+          const created_at = new Date().toISOString();
+          db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)')
+            .run(...values, payload, created_at);
+          answer = { status: 'ready', entry: toEntry({ payload, created_at }, site), duplicate: false };
+        } else if (existing.payload === payload || existing.proposed_payload === payload) {
+          answer = { status: 'ready', entry: toEntry(existing, site), duplicate: true };
+        } else {
+          const prior = toEntry(existing, site);
+          if (prior.result !== 'proposed' || item.result === 'proposed' || prior.title !== item.title) {
+            answer = issue('error', 'ops_entry_conflict');
+          } else {
+            db.prepare('UPDATE entries SET payload=?, proposed_payload=? WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?')
+              .run(payload, existing.payload, ...values);
+            answer = { status: 'ready', entry: toEntry({ ...existing, payload }, site), duplicate: false, updated: true };
+          }
+        }
+        db.exec('COMMIT');
+        return answer;
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    });
+  } catch { return issue('error', 'ops_storage_unavailable'); }
+}

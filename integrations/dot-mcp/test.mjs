@@ -29,7 +29,7 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   let child;
   const start=async()=>{
     const cleanEnv={...process.env};
-    for(const k of ['DOT_GFS_MCP_URL','DOT_GFS_READ_TOKEN','JOT_GSC_KEY','JOT_BING_KEY','JOT_BING_DB','JOT_GSC_DB']) delete cleanEnv[k];
+    for(const k of ['DOT_GFS_MCP_URL','DOT_GFS_READ_TOKEN','JOT_GSC_KEY','JOT_BING_KEY','JOT_BING_DB','JOT_GSC_DB','DOT_OPS_SITES_JSON','DOT_OPS_ALLOW_WRITE']) delete cleanEnv[k];
     child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{
       env:{...cleanEnv,DOT_MCP_PORT:String(port),DOT_MCP_TOKEN:token},stdio:['ignore','ignore','pipe']
     });
@@ -60,7 +60,7 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   const call=(name,args)=>c.callTool({name,arguments:args});
   const v={site:'irmaacalc.xyz',version:7,release_date:'2030-03-01',changes:'试点示例发布',verified:'模拟验收通过；此条只写入测试数据。'};
   const names=(await c.listTools()).tools.map(x=>x.name).sort();
-  assert.deepEqual(names,['list_gfs_portfolio','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_snapshot','record_site_release']);
+  assert.deepEqual(names,['list_gfs_portfolio','list_ops_work','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_snapshot','record_site_release']);
 
   await t.test('snapshot read returns unconfigured data sources without treating them as zero',async()=>{
     const input={site:'irmaacalc.xyz',start_date:'2026-11-18',end_date:'2026-12-15'};

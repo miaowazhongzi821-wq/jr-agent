@@ -1,0 +1,27 @@
+import { readGfsPortfolioSite } from './gfs-portfolio.mjs';
+import { opsSites, readOpsDashboard, recordOpsEntry } from './ops-ledger.mjs';
+
+export async function recordVerifiedOpsRelease(data, {env=process.env, readSite=readGfsPortfolioSite}={}) {
+  const target = opsSites(env).find(x => x.engineId === data?.engineId && x.siteId === data?.siteId);
+  if (!target) return {status:'error',reason:'site_not_allowed'};
+  if (!Number.isSafeInteger(data.releaseVersion) || data.releaseVersion < 1 || data.releaseVersion > 99999) {
+    return {status:'error',reason:'invalid_ops_entry'};
+  }
+  const entry={...data,kind:'release',key:`release-v${data.releaseVersion}`,result:'done'};
+  const stored=readOpsDashboard({env,engineId:target.engineId,siteId:target.siteId,limit:100});
+  // A retry of an existing immutable row does not require that this version
+  // still be live; conflicting contents still never overwrite it.
+  if (stored.status==='ready' && stored.entries.some(e=>e.kind==='release' && e.key===entry.key)) {
+    return recordOpsEntry(entry,{env});
+  }
+  try {
+    const live = await readSite({id:target.siteId,engineId:target.engineId,env});
+    if (live.status === 'ready' && live.site?.id === target.siteId &&
+        live.site.engineId === target.engineId && live.site.domain === target.domain &&
+        live.site.status === 'live' && live.site.domainReady === true &&
+        live.release?.status === 'ready' && live.release.liveVersion === data.releaseVersion) {
+      return recordOpsEntry(entry,{env});
+    }
+  } catch { /* Never quote upstream response/errors in the journal. */ }
+  return {status:'error',reason:'live_version_not_verified'};
+}

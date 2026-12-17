@@ -215,3 +215,43 @@ export async function readGfsPortfolioSite({ id, engineId, env = process.env, pe
     return { status: 'ready', site, release, pvuv };
   });
 }
+
+const audioSteps = [
+  {type:'page',value:'/mp3-to-midi'}, {type:'event',value:'audio_upload'},
+  {type:'event',value:'midi_convert_success'}, {type:'event',value:'mp3_clip60_download_started'},
+  {type:'event',value:'full_export_gate_open',side:true},
+];
+function audioDay(d) { return d.toISOString().slice(0,10); }
+export function audioOpsWindow(now = new Date()) {
+  const utc = Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());
+  return {start:audioDay(new Date(utc-7*86400000)),end:audioDay(new Date(utc-86400000))};
+}
+const validCounts = v => Array.isArray(v) && v.length === 4 &&
+  v.every((n,i) => count(n) !== null && (!i || n <= v[i-1]));
+
+export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=process.env}={},deps={}) {
+  if (typeof siteId !== 'string' || !siteKey.test(siteId) ||
+      typeof engineId !== 'string' || !engineKey.test(engineId) ||
+      !(now instanceof Date) || !Number.isFinite(now.getTime())) return err('invalid_site_identity');
+  const window = audioOpsWindow(now);
+  return configured(env,deps,async call => {
+    const inventory = await readInventory(call);
+    const matching = inventory.sites.filter(s=>s.id===siteId);
+    if (inventory.status !== 'ready' || matching.length !== 1 ||
+        matching[0].engineId !== engineId || matching[0].domain !== 'audiotomidionline.com') return err('gfs_site_scope_unconfirmed');
+    const data = await call('pvuv_report',{site:siteId,report:'funnel',params:{
+      period:window.start+'..'+window.end, traffic:'clean',mode:'ordered',breakdown:'medium',steps:audioSteps,
+      filters:[{dim:'utm_source',op:'is_not',value:'dotqa'},{dim:'source',op:'is_not',value:'dotqa'}],
+    }});
+    const steps = data?.steps;
+    const counts = Array.isArray(steps) && steps.every((s,i)=>s.value===audioSteps[i]?.value && s.type===audioSteps[i]?.type) ? steps.map(s=>s.visitors) : null;
+    if (data?.domain_warning || data?.clean_only !== true || data?.options?.mode !== 'ordered' ||
+        data.options.traffic !== 'clean' || !validCounts(counts) || data.entered !== counts[0]) return err('pvuv_metrics_unavailable');
+    const rawOrganic=data.breakdown?.dim==='medium' && Array.isArray(data.breakdown.rows) ?
+      data.breakdown.rows.filter(r=>r.key==='organic') : [];
+    const organic=!data.data_note && rawOrganic?.length===1 && validCounts(rawOrganic[0].counts) &&
+      rawOrganic[0].counts.every((n,i)=>n<=counts[i]) ? rawOrganic[0].counts : null;
+    const side = data.side_steps?.find(s=>s.value==='full_export_gate_open')?.visitors;
+    return {status:'ready',window,counts,organic,fullExportOpened:count(side),historyQualityNotice:Boolean(data.data_note)};
+  });
+}

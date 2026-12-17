@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>站点运营工作台</title>
+<link rel="stylesheet" href="/ops-dashboard.css">
+<script src="/ops-dashboard.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="shell bar"><a class="brand" href="/ops-dashboard.html">站点运营工作台</a><nav aria-label="工作区"><a href="/gfs-portfolio.html">GFS 站点总览</a><a href="/?workspace=local#/home">旧工作区</a></nav></div></header>
+<main class="shell">
+  <section class="hero" aria-labelledby="title"><div><p class="eyebrow">只读运营视图</p><h1 id="title">站点进展</h1><p>看最近做了什么、采集到了什么，以及哪些任务仍待运行。</p></div><button id="reload" type="button">刷新</button></section>
+  <section class="selector" aria-label="站点筛选" hidden><label for="site">按站点查看</label><select id="site"><option value="">全部站点</option></select></section>
+  <p id="notice" role="status" class="notice">正在加载运营数据…</p>
+  <div id="sections" hidden>
+    <section aria-labelledby="highlights-title"><h2 id="highlights-title">最近动态</h2><div class="cards" id="highlights"></div></section>
+    <section aria-labelledby="history-title"><h2 id="history-title">优化与发布记录</h2><div id="history"></div></section>
+    <section aria-labelledby="jobs-title"><h2 id="jobs-title">任务计划</h2><p class="hint">计划时间不等于已执行。已运行或已采集的结果须以实际记录为准。</p><div id="jobs" class="cards"></div></section>
+  </div>
+</main>
+</body>
+</html>

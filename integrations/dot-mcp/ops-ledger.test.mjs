@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { opsSites, readOpsDashboard, recordOpsEntry } from './ops-ledger.mjs';
+
+const pair = { engineId: 'eng_a', siteId: 's_a' };
+const alt = { engineId: 'eng_b', siteId: 's_a' };
+const sites = [{ ...pair, domain: 'example.com', label: 'First' }, { ...alt, domain: 'example.org', label: 'Second' }];
+const sample = { ...pair, kind: 'keyword', key: 'rank-week-1', title: 'Review new terms', summary: 'Compare rankings' };
+function fixture(t) {
+  const JOT_DATA = mkdtempSync(join(tmpdir(), 'ops-ledger-test-'));
+  t.after(() => rmSync(JOT_DATA, { recursive: true, force: true }));
+  return { JOT_DATA, DOT_OPS_SITES_JSON: JSON.stringify(sites) };
+}
+test('scopes shared site IDs by engine, persists writes, and rejects mismatched keys', t => {
+  const env = fixture(t);
+  assert.deepEqual(opsSites(env), sites);
+  assert.deepEqual(readOpsDashboard({ env }).entries, []);
+  const created = recordOpsEntry(sample, { env });
+  assert.equal(created.status, 'ready');
+  assert.match(created.entry.createdAt, /Z$/);
+  assert.ok(recordOpsEntry(sample, { env }).duplicate);
+  assert.equal(recordOpsEntry({ ...sample, summary: 'Different' }, { env }).reason, 'ops_entry_conflict');
+  assert.equal(recordOpsEntry({ ...sample, ...alt }, { env }).status, 'ready');
+  assert.deepEqual(readOpsDashboard({ ...pair, env }).entries, [created.entry]);
+  assert.equal(readOpsDashboard({ env, limit: 1 }).entries[0].engineId, alt.engineId);
+  assert.equal(recordOpsEntry({ ...sample, engineId: 'eng_c' }, { env }).reason, 'ops_site_not_allowed');
+});
+test('exact retry is idempotent after terminal transition and does not downgrade', t => {
+  const env = fixture(t);
+  const created = recordOpsEntry(sample, { env });
+  const terminal = { ...sample, result: 'done', summary: 'Compared 3 rows.' };
+  const changed = recordOpsEntry(terminal, { env });
+  assert.equal(changed.updated, true);
+  assert.equal(changed.entry.createdAt, created.entry.createdAt);
+  assert.ok(recordOpsEntry(terminal, { env }).duplicate);
+  const saved = recordOpsEntry(sample, { env });
+  assert.equal(saved.duplicate, true);
+  assert.equal(saved.entry.result, 'done');
+  assert.equal(recordOpsEntry({ ...terminal, result: 'blocked' }, { env }).reason, 'ops_entry_conflict');
+});
+test('release enforces live version idempotency key and site-only URLs', t => {
+  const env = fixture(t);
+  const release = { ...sample, kind:'release', releaseVersion: 2, key: 'release-v2', result: 'done', urls:['https://example.com/test'] };
+  for (const override of [{ key: 'other-key' }, { result: 'proposed' }, { urls: [] }, { urls: ['https://example.org/test'] }]) {
+    assert.equal(recordOpsEntry({ ...release, ...override }, { env }).reason, 'invalid_ops_entry');
+  }
+  assert.equal(recordOpsEntry(release, { env }).status, 'ready');
+  assert.equal(recordOpsEntry(release, { env }).duplicate, true);
+});
+test('rejects sensitive content, HTML, private paths and unsafe URLs without echoing them', t => {
+  const env = fixture(t);
+  for (const input of [{ summary: '<b>hello</b>' }, { summary: 'password: secret123' },
+    { summary: 'Stored in /run/secrets/thing' }, { summary: 'someone@example.com' },
+    { urls: ['https://abc@example.com/a'] }, { urls: ['https://example.com/a?token=secret123'] },
+    { urls: ['https://example.com/a#token'] }, { urls: ['https://127.0.0.1/a'] }, { urls: ['https://example.com/a/%74oken/value'] },
+    { urls: ['https://example.com/a/token/value'] }, { path: '/etc/passwd' }]) {
+    assert.deepEqual(recordOpsEntry({ ...sample, ...input }, { env }), { status: 'error', reason: 'invalid_ops_entry' });
+  }
+  assert.deepEqual(readOpsDashboard({ env }).entries, []);
+});
+test('configuration and local storage errors return static codes, and symlinks are refused', t => {
+  const env = fixture(t);
+  assert.equal(readOpsDashboard({ env: {} }).status, 'not_configured');
+  assert.equal(readOpsDashboard({ env: { ...env, DOT_OPS_SITES_JSON: '{not-json' } }).reason, 'invalid_ops_site_configuration');
+  assert.equal(readOpsDashboard({ env, engineId: 'eng_a' }).reason, 'invalid_ops_query');
+  symlinkSync('/etc/passwd', join(env.JOT_DATA, 'ops-ledger.sqlite'));
+  assert.equal(recordOpsEntry(sample, { env }).reason, 'ops_storage_unavailable');
+  assert.equal(readOpsDashboard({ env }).reason, 'ops_storage_unavailable');
+});

@@ -50,7 +50,7 @@ jot open        # 开服务并打开窗口
 
 ## Docker 与 GFS 工作台
 
-Docker 版默认打开 **GFS 站点总览**，可跨引擎查看站点、线上版本和 PVUV 访问概况，不必先指定代码目录。原来的本地工作区仍可从导航进入。部署、只读凭据与验收见 [GFS 工作台说明](docs/GFS-WORKSPACE.md)。
+Docker 版默认打开 **GFS 站点总览**，可跨引擎查看站点、线上版本和 PVUV 访问概况，不必先指定代码目录。原来的本地工作区仍可从导航进入。部署、只读凭据与验收见 [GFS 工作台说明](docs/GFS-WORKSPACE.md)。需要任务队列和发版简介时，另启用 [运维台账](docs/OPS-WORKFLOW.md)。
 
 ## 放到桌面
 

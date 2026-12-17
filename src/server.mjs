@@ -1150,6 +1150,19 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (pathname === '/api/ops/dashboard') {
+    if (req.method !== 'GET') return send(res, 405, {status:'error'}, {Allow:'GET'});
+    if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||
+        (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return send(res, 403, {status:'error'});
+    try {
+      const {readOpsDashboard} = await import('../integrations/dot-mcp/ops-ledger.mjs');
+      const {getOpsJobs} = await import('../integrations/dot-mcp/ops-scheduler.mjs');
+      const engineId = url.searchParams.get('engineId') ?? undefined;
+      const siteId = url.searchParams.get('siteId') ?? undefined;
+      return send(res, 200, {...await readOpsDashboard({engineId,siteId,limit:50}),jobs:getOpsJobs({env:process.env})});
+    } catch { return send(res, 503, {status:'error',reason:'operations_unavailable'}); }
+  }
+
   if (pathname === '/api/gfs/portfolio' || pathname === '/api/gfs/portfolio/site') {
     if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
     if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||

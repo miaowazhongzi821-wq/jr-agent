@@ -33,6 +33,9 @@
 !integrations/dot-mcp/snapshot.mjs
 !integrations/dot-mcp/*-read.mjs
 !integrations/dot-mcp/gfs-portfolio.mjs
+!integrations/dot-mcp/ops-ledger.mjs
+!integrations/dot-mcp/ops-release.mjs
+!integrations/dot-mcp/ops-scheduler.mjs
 
 # Keep these out even if added under an otherwise allowed path.
 **/.env*

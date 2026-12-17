@@ -88,7 +88,9 @@ const reload = async () => {
     sites = list(result.sites);
     currentStatus = result.status;
     if (currentStatus === 'error' || currentStatus === 'not_configured') {
-      updateNotice(msg(currentStatus)); return;
+      updateNotice(msg(currentStatus));
+      if (currentStatus === 'not_configured') $('connect').open = true;
+      return;
     }
     $('engine').replaceChildren(new Option('全部引擎',''));
     for (const e of engines) if (value(e.id)) $('engine').append(new Option((value(e.name) || value(e.id)) + (e.status === 'unavailable' ? '（暂不可读）' : ''), value(e.id)));

@@ -105,3 +105,25 @@ test('native GFS versions and overview with distinct raw and clean visitors', as
   assert.equal((await readGfsPortfolioSite({ ...params, period: '2y' }, m)).reason, 'invalid_pvuv_period');
   assert.equal(callsBefore, m.calls.length);
 });
+
+test('Audio pilot separates attribution, export entry and download initiation for closed UTC days', async () => {
+  const { readAudioOpsFunnel } = await import('./gfs-portfolio.mjs');
+  const replies = {list_engines:{engines:[engine]},list_sites:[{id:'s_a',domain:'audiotomidionline.com'}],
+    pvuv_report:{clean_only:true,options:{mode:'ordered',traffic:'clean'},entered:9,steps:[['/mp3-to-midi',9],['audio_upload',7],['midi_convert_success',6],
+      ['mp3_clip60_download_started',2]].map(([value,visitors],i)=>({type:i?'event':'page',value,visitors})),
+      side_steps:[{value:'full_export_gate_open',visitors:4}],breakdown:{dim:'medium',rows:[{key:'organic',counts:[4,3,2,1]}]}}};
+  const m=mock(replies);
+  const p={env,now:new Date('2026-12-17T10:00:00Z'),siteId:'s_a',engineId:'eng_a'};
+  const r=await readAudioOpsFunnel(p,m);
+  assert.deepEqual(r,{status:'ready',window:{start:'2026-12-10',end:'2026-12-16'},counts:[9,7,6,2],organic:[4,3,2,1],fullExportOpened:4,historyQualityNotice:false});
+  const call=m.calls.at(-1)[1];
+  assert.equal(call.params.traffic,'clean');
+  assert.equal(call.params.filters[0].value,'dotqa');
+  assert.equal((await readAudioOpsFunnel({...p,engineId:'eng_b'},m)).status,'error');
+  const absent=await readAudioOpsFunnel(p,mock({...replies,pvuv_report:{...replies.pvuv_report,breakdown:{dim:'medium',rows:[]}}}));
+  assert.equal(absent.organic,null);
+  const incident=await readAudioOpsFunnel(p,mock({...replies,pvuv_report:{...replies.pvuv_report,data_note:'fixture issue'}}));
+  assert.equal(incident.organic,null);
+  const reached=await readAudioOpsFunnel(p,mock({...replies,pvuv_report:{...replies.pvuv_report,options:{mode:'reached',traffic:'clean'}}}));
+  assert.equal(reached.status,'error');
+});
