@@ -1,0 +1,50 @@
+# Optional single-site OAuth resource server. Never route the legacy mcp service.
+services:
+  oauth-readonly:
+    image: "${JR_OAUTH_READONLY_IMAGE:?Set an independently reviewed OAuth read-only image}"
+    pull_policy: never
+    profiles: ["oauth-readonly"]
+    command: ["node", "integrations/dot-mcp/oauth-readonly.mjs"]
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777"]
+    restart: "no"
+    pids_limit: 64
+    mem_limit: 256m
+    volumes:
+      - oauth_readonly_data:/var/lib/jr-agent:ro
+    networks:
+      - oauth_ingress
+    environment:
+      JOT_DATA: /var/lib/jr-agent
+      JOT_AI: none
+      JOT_CONNECT_SYNC: "0"
+      JR_MCP_OAUTH_PORT: "18877"
+      JR_OAUTH_RESOURCE_URL: "${JR_OAUTH_RESOURCE_URL:-}"
+      JR_OAUTH_ISSUER: "${JR_OAUTH_ISSUER:-}"
+      JR_OAUTH_JWKS_URL: "${JR_OAUTH_JWKS_URL:-}"
+      JR_OAUTH_SUBJECT: "${JR_OAUTH_SUBJECT:-}"
+      JR_OAUTH_CLIENT_ID: "${JR_OAUTH_CLIENT_ID:-}"
+      JR_OAUTH_PROXY_IP: "${JR_OAUTH_PROXY_IP:-}"
+      JR_RO_MCP_ENGINE_ID: "${JR_RO_MCP_ENGINE_ID:-}"
+      JR_RO_MCP_SITE_ID: "${JR_RO_MCP_SITE_ID:-}"
+      JR_RO_MCP_SITE_DOMAIN: "${JR_RO_MCP_SITE_DOMAIN:-}"
+      DOT_GFS_PORTFOLIO_MCP_URL: "${JR_RO_MCP_GFS_URL:-}"
+      DOT_GFS_PORTFOLIO_TOKEN_FILE: /run/secrets/oauth_gfs_token
+    secrets: ["oauth_gfs_token"]
+
+networks:
+  oauth_ingress:
+    external: true
+    name: "${JR_OAUTH_INGRESS_NETWORK:-jr-oauth-private-ingress}"
+
+volumes:
+  oauth_readonly_data:
+    external: true
+    name: "${JR_OAUTH_READONLY_VOLUME:-jr-oauth-readonly-snapshot}"
+
+secrets:
+  oauth_gfs_token:
+    file: "${JR_RO_MCP_GFS_HOST_TOKEN_FILE:?Set the scoped GFS token file}"

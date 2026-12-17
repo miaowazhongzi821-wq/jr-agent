@@ -33,6 +33,9 @@
 !integrations/dot-mcp/package-lock.json
 !integrations/dot-mcp/server.mjs
 !integrations/dot-mcp/stdio-readonly.mjs
+!integrations/dot-mcp/oauth-resource-auth.mjs
+!integrations/dot-mcp/oauth-readonly.mjs
+!integrations/dot-mcp/readonly-site-tools.mjs
 !integrations/dot-mcp/snapshot.mjs
 !integrations/dot-mcp/*-read.mjs
 !integrations/dot-mcp/gfs-portfolio.mjs
