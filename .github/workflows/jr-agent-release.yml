@@ -105,6 +105,9 @@ jobs:
           docker build -f docker/Dockerfile.update-host -t jr-update-helper-smoke .
           docker run --rm --network none --entrypoint docker jr-update-helper-smoke compose version
 
+      - name: Exercise real Docker upgrade and rollback with isolated data
+        run: node test/docker-system-update-stage.mjs
+
   publish:
     if: github.repository == 'miaowazhongzi821-wq/jr-agent' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: verify
