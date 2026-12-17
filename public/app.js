@@ -1825,13 +1825,17 @@ async function renderTodos() {
   // 从项目页点“还有几件”过来（?pj=项目&who=you）：只看那个项目的那一类，直接停在列表上
   const q = parseRoute().q;
   const pj = q.get('pj');
+  const requested = q.get('task');
+  const task = /^T-\d{4,}$/.test(requested || '') ? requested : null;
+  if (task) state.td = { sec: 'all', pj: null, more: {}, task };
   if (pj) {
     state.td = { sec: 'all', pj, who: PJ_WHO[q.get('who')] ? q.get('who') : null, more: {} };
     history.replaceState(null, '', '#/todos');
     state.pageHash = '#/todos';
   }
   paintTodoPage(o);
-  if (pj) $('.td-bar')?.scrollIntoView({ block: 'start' });
+  if (task) document.getElementById('td-' + task)?.scrollIntoView({ block: 'center' });
+  else if (pj) $('.td-bar')?.scrollIntoView({ block: 'start' });
 }
 
 function paintTodoPage(o = state.overview) {
@@ -1891,10 +1895,11 @@ function paintTodoPage(o = state.overview) {
   const side = kbPanel({ title: '各项目', sub: '没做完的件数，点一个只看它', body: kbRank(rank, { more: 8 }) });
 
   // 列表：一组一个面板
-  const card = (x) => `<div class="tcard">
+  const card = (x) => `<div class="tcard" id="td-${esc(x.id)}">
       <input class="check" type="checkbox" data-task="${esc(x.id)}" aria-label="完成">
       <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${taskChips(x)}</div>
       <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)} · ${x.project ? `${esc(x.project)}：` : ''}${esc(x.entry_title || '')}</a>
+      ${x.site_ref ? `<a class="meta gfs-project-private" href="#/site/${encodeURIComponent(x.site_ref.domain)}${x.site_ref.engineId ? '?' + new URLSearchParams({gfsEngine:x.site_ref.engineId,gfsSite:x.site_ref.siteId}).toString() : ''}">${esc(x.site_ref.domain)}${x.site_ref.engineLabel ? ' · ' + esc(x.site_ref.engineLabel) : ''}</a>` : ''}
       ${x.missing?.length && x.executor !== 'human' ? `<button class="text-btn tfill" data-task-fill="${esc(x.id)}" data-missing="${esc(x.missing.join('、'))}">补一句</button>` : ''}</div></div>
     </div>`;
   const maybeCard = (x) => `<div class="tcard">
@@ -1916,7 +1921,7 @@ function paintTodoPage(o = state.overview) {
   const list = want.map(([k, name, cls]) => {
     const items = inPj(groups[k]);
     if (!items.length) return '';
-    const shown = T.more[k] || TD_PAGE;
+    const shown = Math.max(T.more[k] || TD_PAGE, T.task ? items.findIndex(item => item.id === T.task) + 1 : 0);
     const left = items.length - shown;
     return `${kbSec({ title: name, n: items.length, cls })}
       <div class="kb-list td-list">${items.slice(0, shown).map(draw[k] || card).join('')}

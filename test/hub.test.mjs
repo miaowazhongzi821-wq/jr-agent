@@ -10,6 +10,8 @@ Object.assign(process.env, { JOT_DATA: path.join(TMP, 'data'), JOT_AICODING: pat
 fs.mkdirSync(process.env.JOT_DATA, { recursive: true });
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 const { hubParts } = await import('../src/hub.mjs');
+const {hubSearchEvidence,remember} = await import('../src/connect.mjs');
+const {KEYS} = await import('../src/connect-files.mjs');
 
 const ALL = {
   domain: 'a.com',
@@ -49,4 +51,19 @@ test('Bing 接上了还在等第一批数：原因说清楚', () => {
   const p = hubParts({ ...ALL, bing: { available: true, sites: [], missing: [{ site: 'a.com', waiting: true }] } });
   assert.equal(p.bing.on, false);
   assert.match(p.bing.why, /等第一批数/);
+});
+
+test('site search evidence keeps actual archive dates separate from provider access and last failure', () => {
+  const sample = { sites: [{site:'a.com',latest_data_date:'2026-12-02'}] };
+  assert.deepEqual(hubSearchEvidence('bing','a.com',sample), {stage:'not_configured',latest_data_date:'2026-12-02'});
+  fs.mkdirSync(path.dirname(KEYS.bing), { recursive:true });
+  fs.writeFileSync(KEYS.bing, 'fake_fixture_key_value');
+  assert.equal(hubSearchEvidence('bing','a.com',sample).stage,'archive_only');
+  remember('bing','sync',{finishedAt:'2026-12-15T12:00:00Z',ok:false,failed:[{site:'a.com'}]});
+  assert.deepEqual(hubSearchEvidence('bing','a.com',sample),{stage:'sync_failed',latest_data_date:'2026-12-02'});
+  assert.equal(hubSearchEvidence('bing','b.com',sample).stage,'unverified');
+  remember('bing','sync',{finishedAt:'2026-12-16T12:00:00Z',ok:true,missing:['a.com']});
+  assert.equal(hubSearchEvidence('bing','a.com',sample).stage,'unmatched');
+  remember('bing','test',{ok:false,stage:'authorization_failed'});
+  assert.equal(hubSearchEvidence('bing','a.com',sample).stage,'authorization_failed');
 });

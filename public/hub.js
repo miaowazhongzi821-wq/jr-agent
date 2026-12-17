@@ -125,13 +125,94 @@ function hubPaint() {
   const off = sharedDomain ? [] : HUB_PARTS.filter((p) => !on(p));
   const gfsTab = h.gfs ? '<button type="button" class="gfs-project-private" data-hub-gfs-go>GFS 访客与版本</button>' : '';
   $('.hub-nav', root).innerHTML = gfsTab + parts.map((p) => `<button type="button" data-hub-go="${p.key}">${esc(p.title)}</button>`).join('');
-  $('.hub-body', root).innerHTML = (h.gfs ? `<section class="hub-sec gfs-project-private" data-hub="gfs-native" aria-label="GFS 访客与版本">
+  $('.hub-body', root).innerHTML = hubTaskHtml(h) + hubStatusHtml(h) + (h.gfs ? `<section class="hub-sec gfs-project-private" data-hub="gfs-native" aria-label="GFS 访客与版本">
     <div class="hub-sh"><h2>GFS 访客与版本<small>PVUV · ${esc(h.gfs.engineLabel || 'GFS 引擎')}</small></h2>
       <span class="hub-acts"><label>时间 <select aria-label="GFS 统计时间范围" data-hub-gfs-period><option value="7d">最近 7 天</option><option value="30d">最近 30 天</option></select></label></span></div>
     <div class="kb-list" data-hub-gfs-data></div></section>` : '') + parts.map((p) => hubSecHtml(p, h)).join('')
     + (off.length ? `<p class="pv-none hub-none"><b>没接的</b>${off.map((p) => `<span>${esc(p.title)}：${esc(h.parts[p.key].why || '没接')}</span>`).join('')}</p>` : '')
     + (sharedDomain ? '<p class="pj-note hub-foot">此域名对应多个站点。这里只显示已选 GFS 站点的数据，不把同域数据源归给它。</p>' : '<p class="pj-note hub-foot">各数据源口径独立。点击「打开」进入对应页面查看数据、筛选和明细。</p>');
+  hubMountTask(root, h);
   if (h.gfs) hubMountGfs(root, h.gfs);
+}
+
+function hubStatusHtml(h) {
+  const labels = { not_configured:'未配置独立同步凭证', authorization_failed:'授权失败', sync_failed:'最近一次同步失败',
+    check_failed:'最近连接检查失败', unmatched:'尚未匹配到站点', waiting_archive:'等待首批数据',
+    archive_only:'有本地归档，实时授权及同步未确认', unverified:'尚未验证数据接入', demo:'示例数据' };
+  const hasGfs = Boolean(h.gfs);
+  const row = (name, source) => {
+    const ev = h.search?.[source];
+    const ambiguous = h.gfsRemoteAmbiguous;
+    const href = ambiguous ? '' : ev?.latest_data_date || h.parts?.[source]?.on === true
+      ? `#/${source}/${encodeURIComponent(h.domain)}` : `#/connect?to=${source}`;
+    return `<li><b>${href ? `<a href="${href}">${name}</a>` : name}</b>
+      <span>${esc(ambiguous ? '同域有多个站，不混用归档' : labels[ev?.stage] || '尚未验证')}${ev?.latest_data_date ? ` · 归档截至 ${esc(ev.latest_data_date)}` : ''}</span></li>`;
+  };
+  let ops = '';
+  if (h.ops?.registered && h.gfs) {
+    const link = '#/todos?' + new URLSearchParams({section:'ops', engineId:h.gfs.engineId, siteId:h.gfs.siteId});
+    const record = h.ops.latestCollection;
+    const result = {done:'完成',blocked:'受阻'}[record?.result];
+    ops = `<li><b><a href="${link}">运营记录</a></b><span>${result ? `最近采集：${result} · ${esc(String(record.at).slice(0, 10))} UTC` : '没有采集记录'} </span></li>`;
+  }
+  return `<section class="hub-sec hub-status ${hasGfs ? 'gfs-project-private' : ''}" aria-label="数据和发版状态">
+    <div class="hub-sh"><h2>数据和发版状态</h2></div>
+    <ul>${hasGfs ? '<li><b><button type="button" class="text-btn" data-hub-status-go="pvuv">PVUV 访问数据</button></b><span data-hub-status-pvuv>正在核对</span></li><li><b><button type="button" class="text-btn" data-hub-status-go="release">GFS 上线版本</button></b><span data-hub-status-release>正在核对</span></li>' : ''}
+    ${row('Google 搜索', 'gsc')}${row('Bing 搜索', 'bing')}${ops}</ul>
+  </section>`;
+}
+
+function hubTaskHtml(h) {
+  if (h.demo) return '';
+  const label = h.gfs ? `${h.domain} · ${h.gfs.engineLabel || h.gfs.engineId}` : h.domain;
+  return `<section class="hub-sec hub-task ${h.gfs ? 'gfs-project-private' : ''}" aria-label="记下一件事">
+    <div class="hub-sh"><h2>记下一件事</h2><small>${esc(label)}</small></div>
+    <form data-hub-task>
+      <label class="hub-task-field">待办内容<input name="title" required maxlength="180" placeholder="例如：核对首页的搜索点击"></label>
+      <button type="submit" class="btn small">保存到待办</button>
+    </form>
+    <p class="pj-note" data-hub-task-result role="status" aria-live="polite">只保存到 inf-agent，不会调用 AI 或改动网站。</p>
+  </section>`;
+}
+
+function hubMountTask(root, h) {
+  const form = $('[data-hub-task]', root);
+  if (!form) return;
+  const field = form.elements.title, button = $('button', form), message = $('[data-hub-task-result]', root);
+  let saving = false, requestId, submitted;
+  const makeId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+  const allowed = () => root.isConnected && HUB.info === h &&
+    (!h.gfs || !document.documentElement.classList.contains('pv-on'));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (saving || !allowed()) return;
+    const title = field.value.trim();
+    if (!title) { message.textContent = '请写下待办内容。'; field.focus(); return; }
+    if (!requestId || title !== submitted) { requestId = makeId(); submitted = title; }
+    saving = true;
+    button.disabled = true;
+    field.readOnly = true;
+    message.textContent = '正在保存…';
+    try {
+      const args = { domain: h.domain, ...(h.gfs && { engineId: h.gfs.engineId, siteId: h.gfs.siteId }), title, requestId };
+      const data = await api('/api/site/task', { method: 'POST', body: args });
+      if (!/^T-\d{4,}$/.test(data.id) || data.site?.engineId !== args.engineId || data.site?.siteId !== args.siteId ||
+          (data.site?.domain || '').replace(/^www\./, '') !== h.domain.replace(/^www\./, '')) throw Error('未确认保存，请重试。');
+      requestId = null;
+      if (!allowed()) return;
+      field.value = '';
+      const link = document.createElement('a');
+      link.href = '#/todos?' + new URLSearchParams({ task: data.id });
+      link.textContent = '打开这件待办';
+      message.replaceChildren('已保存 · ', link);
+    } catch (err) {
+      if (allowed()) message.textContent = err?.status < 500 ? err.message : '未确认保存。内容已保留，可以重试。';
+    } finally {
+      saving = false;
+      field.readOnly = false;
+      button.disabled = false;
+    }
+  });
 }
 
 function hubMountGfs(root, gfs) {
@@ -140,6 +221,13 @@ function hubMountGfs(root, gfs) {
   const section = node.closest('[data-hub="gfs-native"]');
   const html = document.documentElement;
   let request;
+  const pvuvStatus = $('[data-hub-status-pvuv]', root);
+  const releaseStatus = $('[data-hub-status-release]', root);
+  const showStatus = (t, r) => { pvuvStatus.textContent = t; releaseStatus.textContent = r; };
+  for (const b of root.querySelectorAll('[data-hub-status-go]')) b.addEventListener('click', () => {
+    const target = section.querySelector('[data-hub-jump="' + b.dataset.hubStatusGo + '"]') || section;
+    target.scrollIntoView({ block: 'center' });
+  });
   const allowed = () => root.isConnected && !html.classList.contains('pv-on');
   function clear() {
     request?.abort();
@@ -153,6 +241,7 @@ function hubMountGfs(root, gfs) {
     clear();
     const next = new AbortController();
     request = next;
+    showStatus('正在核对', '正在核对');
     node.innerHTML = '<p class="pj-hidden" role="status">正在读取 GFS 的访问数据和发布版本…</p>';
     const params = new URLSearchParams({ id: gfs.siteId, engineId: gfs.engineId, period: period.value });
     try {
@@ -165,15 +254,18 @@ function hubMountGfs(root, gfs) {
       const n = (v) => Number.isSafeInteger(v) && v >= 0 ? tvN(pjNum(v)) : '—';
       const iso = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? esc(v.slice(0, 10)) : '';
       const live = r?.status === 'ready' && Number.isSafeInteger(r.liveVersion) ? r.liveVersion : null;
+      showStatus(t?.status === 'ready' && Number.isSafeInteger(t.pv) ? '有返回当前窗口数据' : '当前窗口数据未读到',
+        live === null ? '未读到上线版本' : `v${live}`);
       const history = Array.isArray(r?.history) ? r.history.filter((x) => Number.isSafeInteger(x.version)) : [];
       node.innerHTML = `<div class="pj-lrow">
-        <div><b>PVUV 访问统计</b><span>${t?.status === 'ready' ? `浏览 ${n(t.pv)} · 访客 ${n(t.uv)} · 干净访客 ${n(t.uvClean)} · 会话 ${n(t.sessions)}` : '这个窗口的 PVUV 数据未读到。'}${t?.historyQualityNotice ? ' · 历史统计可能不完整。' : ''}</span></div>
-        <div><b>已发布版本</b><span>${live === null ? '未读到发布版本' : `v${esc(live)}${iso(r.releaseCreatedAt) ? ` · ${iso(r.releaseCreatedAt)} UTC` : ''}`}</span></div>
+        <div data-hub-jump="pvuv"><b>PVUV 访问统计</b><span>${t?.status === 'ready' ? `浏览 ${n(t.pv)} · 访客 ${n(t.uv)} · 干净访客 ${n(t.uvClean)} · 会话 ${n(t.sessions)}` : '这个窗口的 PVUV 数据未读到。'}${t?.historyQualityNotice ? ' · 历史统计可能不完整。' : ''}</span></div>
+        <div data-hub-jump="release"><b>已发布版本</b><span>${live === null ? '未读到发布版本' : `v${esc(live)}${iso(r.releaseCreatedAt) ? ` · ${iso(r.releaseCreatedAt)} UTC` : ''}`}</span></div>
       </div>
       ${history.length ? `<details><summary class="pj-hidden">最近 ${history.length} 条版本记录</summary>${history.map((v) => `<div class="pj-lrow"><div><b>v${esc(v.version)}${v.version === live ? ' · 线上版本' : ''}</b><span>${iso(v.createdAt) ? `${iso(v.createdAt)} UTC` : '未返回时间'}</span></div></div>`).join('')}</details>` : ''}
       <p class="pj-hidden">PVUV 是 GFS 访问数据，不是 Plausible、GA4 或搜索点击。缺失值不按 0 计算。</p>`;
     } catch {
       if (!allowed() || next.signal.aborted) return;
+      showStatus('暂时读不到', '暂时读不到');
       node.innerHTML = '<p class="pj-hidden" role="status">GFS 访问与版本暂时读不到，其他已连接的数据源不受影响。 <button class="text-btn" type="button">重试</button></p>';
       $('button', node).addEventListener('click', () => sync(true));
     }

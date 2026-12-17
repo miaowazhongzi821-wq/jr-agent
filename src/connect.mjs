@@ -183,6 +183,28 @@ export function providerConnectStage({ demo, from, configured, broken, archive, 
   return 'configured';
 }
 
+/** Site hub uses only the existing local diagnostics, never triggers a provider test/sync. */
+export function hubSearchEvidence(src, domain, overview) {
+  const current = readState()[src] || {};
+  const row = overview?.sites?.find(x => x.site === domain);
+  const missing = overview?.missing?.find(x => x.site === domain);
+  const dated = row?.latest_data_date;
+  const matched = s => typeof s === 'string' && s === domain;
+  const sync = current.sync;
+  const syncAt = sync?.finishedAt || null;
+  const test = current.test;
+  const lastFailure = syncAt && sync?.ok === false &&
+    (sync?.failed?.some(f => matched(f.site)) || !sync?.failed?.length);
+  const auth = src === 'gsc' ? gscSource() : bingSource();
+  const broken = src === 'gsc' && auth.from === 'own' && gscKeyInfo()?.broken;
+  const stage = DEMO() ? 'demo' : broken || test?.stage === 'authorization_failed' ? 'authorization_failed' :
+    !configured(src) ? 'not_configured' : lastFailure ? 'sync_failed' :
+    test?.ok === false && test?.stage !== 'unmatched' ? 'check_failed' :
+    test?.stage === 'unmatched' || sync?.missing?.some(x => matched(typeof x === 'string' ? x : x?.site)) ? 'unmatched' :
+    missing?.waiting ? 'waiting_archive' : dated ? 'archive_only' : 'unverified';
+  return { stage, latest_data_date: typeof dated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dated) ? dated : null };
+}
+
 function gfsConnectStatus() {
   if (DEMO()) return { status: 'demo', selected: 0, usable: 0, unavailable: 0 };
   const cfg = readWorkspaceSettings();

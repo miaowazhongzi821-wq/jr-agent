@@ -21,7 +21,7 @@ export const EXECUTOR_CN = { agent: 'agent', human: '只有你能做', either: '
 export const STATE_CN = { proposed: '等你批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into', 'log'];
 const LOG_MAX = 60;
 
@@ -129,6 +129,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     ...(fields.done_at ? { done_at: fields.done_at, done_by: fields.done_by || by, evidence: fields.evidence || null } : {}),
     log: [],
     context: fields.context || '',
+    ...(fields.site_ref ? { site_ref: fields.site_ref, site_request_id: fields.site_request_id } : {}),
   };
   if (!base.title) throw bad('任务要有标题');
   pushLog(base, by, what, now);
@@ -146,6 +147,30 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
       fs.rmSync(tmp, { force: true });
     }
   }
+}
+
+/** User-entered site task. Same request ID replays the same card, even if its response was lost. */
+export function createSiteTask({ requestId, site, title }) {
+  fs.mkdirSync(dirs.tasks, { recursive: true });
+  const lockKey = crypto.createHash('sha256').update(requestId).digest('hex');
+  return withFileLock(path.join(dirs.tasks, '.site-' + lockKey), '创建站点待办', () => {
+    for (const file of fs.readdirSync(dirs.tasks)) {
+      if (!/^T-\d{4,}\.md$/.test(file)) continue;
+      let t;
+      try { t = readTask(file.slice(0, -3)); } catch (err) {
+        if (err.status === 404) continue;
+        throw err;
+      }
+      if (t.site_request_id !== requestId) continue;
+      const ref = t.site_ref;
+      if (ref?.domain !== site.domain || ref.engineId !== site.engineId || ref.siteId !== site.siteId) {
+        throw bad('提交编号已被另一个站点使用，请重新打开页面。', 409);
+      }
+      return { id: t.id, site: ref };
+    }
+    const t = createTask({ title, executor: 'human', site_ref: site, site_request_id: requestId }, { what: '从站点总表手动记下' });
+    return { id: t.id, site };
+  });
 }
 
 // ---------- 能不能交出去 ----------

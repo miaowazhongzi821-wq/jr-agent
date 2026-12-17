@@ -2,6 +2,8 @@
 // 这里只回答“这个站接了哪几样”，要快（总表靠它排版），所以只看名单和本机归档，不读数：
 // Plausible 名单、GA4 媒体资源名单（冷的时候要两三秒，等不及就算“不知道”，页面照样放这一块，让那一页自己说）、
 // GSC 和 Bing 的本机归档、站点档案的业务库（stats）。各块的数由页面里嵌的那一页自己读。
+import { hubSearchEvidence } from './connect.mjs';
+import { createSiteTask } from './tasks.mjs';
 import { registrySite } from './registry.mjs';
 import { currentGfsRegistry, refreshGfsRegistry, selectGfsRegistryPair } from './gfs-site-registry.mjs';
 import { listTrafficSites } from './traffic.mjs';
@@ -40,6 +42,16 @@ export function hubParts({ domain, stats, traffic, ga4, gsc, bing }) {
   };
 }
 
+async function hubOps(gfs) {
+  if (!gfs) return null;
+  const report = await import('../integrations/dot-mcp/ops-ledger.mjs')
+    .then(({readOpsDashboard}) => readOpsDashboard({ engineId:gfs.engineId, siteId:gfs.siteId, limit:50 }))
+    .catch(() => null);
+  if (report?.status !== 'ready') return null;
+  const record = report.entries.find(e => e.kind === 'data' && ['done','blocked'].includes(e.result));
+  return { registered: true, latestCollection: record ? { result: record.result, at: record.createdAt } : null };
+}
+
 export async function siteHub(raw, pair = null) {
   const cached = registrySite(raw);
   await refreshGfsRegistry({ maxWait: !pair && cached && !cached.gfsOnly ? 1800 : Infinity });
@@ -54,8 +66,8 @@ export async function siteHub(raw, pair = null) {
       const empty = { on: false, why };
       const { domain, gfs } = selected;
       const status = gfs.status === 'paused' ? 'paused' : gfs.domainReady && gfs.liveVersion ? 'live' : 'unpublished';
-      return { domain, gfs, status, site: null, project: null, aliases: [], tag_line: [],
-        gfsOnly: true, gfsRemoteAmbiguous: true,
+      return { domain, gfs, status, demo: process.env.JOT_DEMO === '1', site: null, project: null, aliases: [], tag_line: [],
+        gfsOnly: true, gfsRemoteAmbiguous: true, ops: await hubOps(gfs),
         parts: Object.fromEntries(['pano', 'orders', 'data', 'traffic', 'ga4', 'gsc', 'bing', 'works'].map((k) => [k, empty])) };
     }
   }
@@ -64,18 +76,41 @@ export async function siteHub(raw, pair = null) {
   const [traffic, ga4, gsc, bing] = await Promise.all([
     listTrafficSites().catch(() => null),
     within(ga4Properties(), GA4_WAIT),
-    gscOverview({ range: '7d' }).catch(() => null),
-    bingOverview({ range: '7d' }).catch(() => null),
+    gscOverview({ range: '7d', coverage: true }).catch(() => null),
+    bingOverview({ range: '7d', coverage: true }).catch(() => null),
   ]);
   const tags = siteTags(reg);
   return {
     domain: d,
+    demo: process.env.JOT_DEMO === '1',
     site: reg.stats || null,
     project: domainProjects([d])[d] || null,
     status: reg.status,
     aliases: reg.aliases,
     tag_line: tagsLine(tags),
     ...(reg.gfs ? { gfs: reg.gfs, gfsOnly: reg.gfsOnly === true } : {}),
+    search: { gsc: hubSearchEvidence('gsc', d, gsc), bing: hubSearchEvidence('bing', d, bing) },
+    ops: await hubOps(reg.gfs),
     parts: hubParts({ domain: d, stats: reg.stats, traffic, ga4, gsc, bing }),
   };
+}
+
+export async function saveHubTask(input) {
+  const bad = (message, status = 400) => Object.assign(new Error(message), { status });
+  if (process.env.JOT_DEMO === '1') throw bad('示例里不能保存待办。', 409);
+  const { domain, engineId, siteId, title, requestId } = input || {};
+  if (typeof domain !== 'string' || !/^[a-z0-9.-]{1,253}$/i.test(domain) ||
+      typeof title !== 'string' || !title.trim() || title.length > 180 || /[\x00-\x1f\x7f]/.test(title) ||
+      typeof requestId !== 'string' || !/^[a-f0-9]{32}$/.test(requestId)) throw bad('请输入 1–180 字的待办。');
+  const scoped = engineId != null || siteId != null;
+  if (scoped && (typeof engineId !== 'string' || typeof siteId !== 'string' ||
+      !/^eng_[A-Za-z0-9_-]{1,100}$/.test(engineId) || !/^s_[A-Za-z0-9_-]{1,100}$/.test(siteId))) {
+    throw bad('站点身份不完整，请从项目重新进入。');
+  }
+  await refreshGfsRegistry({ maxWait: 1800 });
+  const row = scoped ? selectGfsRegistryPair(currentGfsRegistry(), domain, { engineId, siteId }) : registrySite(domain);
+  if (!row || (!scoped && row.gfs)) throw bad('站点身份未验证，请从项目重新进入。', 404);
+  const site = scoped ? { domain: row.domain, engineId, siteId, engineLabel: row.gfs.engineLabel || engineId } :
+    { domain: row.domain };
+  return createSiteTask({ requestId, site, title: title.trim() });
 }

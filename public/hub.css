@@ -72,3 +72,16 @@ html[data-embed] .pv > .ts-top { display: none !important; }
 /* 订单页标题藏了，剩下一句总数不用留标题那么高的位置 */
 html[data-embed] .od .page-head { min-height: 0; margin: 0 0 4px; align-items: center; }
 html[data-embed] .od .page-head .lede { margin: 0; }
+
+/* 站点待办：手机可点，长站名和引擎名可换行。 */
+.hub-task form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.hub-task-field { display: grid; gap: 5px; flex: 1 1 230px; min-width: 0; font-size: 13px; color: var(--ink-2); }
+.hub-task-field input { min-width: 0; width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); background: var(--raise); color: var(--ink); border-radius: 8px; font-size: 16px; }
+.hub-task .btn { min-height: 40px; margin: 0; }
+.hub-task .hub-sh small { overflow-wrap: anywhere; color: var(--ink-3); }
+.hub-task [data-hub-task-result] { margin-top: 8px; }
+.hub-task [data-hub-task-result] a { text-decoration: underline; }
+.hub-status ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.hub-status li { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 5px; }
+.hub-status li span { color: var(--ink-3); font-size: 13px; }
+.hub-status a, .hub-status button { text-decoration: underline; }

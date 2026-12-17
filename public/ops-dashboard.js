@@ -17,6 +17,10 @@ const $ = id => root.querySelector('#opsv-' + id);
   };
   const results = item => typeof item.result === 'object' && item.result ? item.result.status ?? item.result.state : item.result;
   let inventory = [], active, siteSelector = $('site');
+  const queryParams = new URLSearchParams(location.hash.split('?')[1] || '');
+  const requestedEngine = queryParams.get('engineId'), requestedSite = queryParams.get('siteId');
+  let requested = /^eng_[A-Za-z0-9_-]{1,100}$/.test(requestedEngine || '') && /^s_[A-Za-z0-9_-]{1,100}$/.test(requestedSite || '') ?
+    { engineId:requestedEngine, siteId:requestedSite } : null;
   const notice = text => { $('notice').textContent = text; $('notice').hidden = !text; };
   const empty = text => node('p', text, 'empty');
   function siteLabel(entry) {
@@ -90,7 +94,8 @@ const $ = id => root.querySelector('#opsv-' + id);
   }
   async function load() {
     active?.abort(); const current = new AbortController(); active = current;
-    const chosen = inventory.find(x => key(x) === siteSelector.value);
+    const initial = requested;
+    const chosen = initial || inventory.find(x => key(x) === siteSelector.value);
     const query = chosen ? '?' + new URLSearchParams({engineId:str(chosen.engineId),siteId:str(chosen.siteId)}) : '';
     $('reload').disabled = true; $('sections').hidden = true; notice('正在加载运营数据…');
     try {
@@ -99,7 +104,11 @@ const $ = id => root.querySelector('#opsv-' + id);
       if (current.signal.aborted || lifetime.aborted) return;
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error();
       if (!response.ok && !['partial','not_configured'].includes(result.status)) throw Error();
-      if (!chosen) setSites(list(result.sites));
+      if (!chosen || initial) setSites(list(result.sites));
+      if (initial && inventory.some(x => key(x) === key(initial))) {
+        siteSelector.value = key(initial);
+        requested = null;
+      }
       notice(noticeLabels.get(result.status) || '');
       if (result.status !== 'error') render(result);
     } catch {
@@ -108,7 +117,7 @@ const $ = id => root.querySelector('#opsv-' + id);
       if (active === current) $('reload').disabled = false;
     }
   }
-  siteSelector.addEventListener('change', load);
+  siteSelector.addEventListener('change', () => { requested = null; load(); });
   $('reload').addEventListener('click', load);
   lifetime.addEventListener('abort', () => active?.abort(), {once:true});
   load();

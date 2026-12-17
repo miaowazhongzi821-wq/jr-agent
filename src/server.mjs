@@ -37,7 +37,7 @@ import { siteFlow } from './flow.mjs';
 import { siteDoubts } from './doubts.mjs';
 import { briefState, startBrief } from './brief.mjs';
 import { sitePanorama } from './panorama.mjs';
-import { siteHub } from './hub.mjs';
+import { saveHubTask, siteHub } from './hub.mjs';
 import { overviewPart, overviewSitesWithGfs } from './overview.mjs';
 import { siteCheck } from './pagecheck.mjs';
 import { addAuditItem, adoptCandidate, auditAll, auditBoard, auditCandidates, auditChecklist, auditGoal, auditItemView, auditSite, auditTask, auditView, dismissCandidate, PHASES as AUDIT_PHASES, removeAuditItem, startAuditTimer, tickAudit } from './audit.mjs';
@@ -233,6 +233,7 @@ function taskRow(t) {
     claim_until: r.state === 'claimed' ? full.claim_until : null,
     blocked_reason: full.blocked_reason || null,
     maybe_done: full.maybe_done || null,
+    ...(full.site_ref ? { site_ref: full.site_ref } : {}),
     // 等你批的卡要让你看清做什么、为什么、花多少，才好拍板
     ...(r.state === 'proposed' ? { context: full.context || '', done_when: full.done_when || null, by: full.log?.[0]?.by || null } : {}),
   };
@@ -1300,6 +1301,24 @@ const server = http.createServer(async (req, res) => {
       return res.end(text);
     } catch (e) {
       return send(res, e.status || 500, { error: e.message });
+    }
+  }
+
+  // Keep local task writes behind the same browser CSRF/origin fence as settings.
+  if (pathname === '/api/site/task' && req.method === 'POST') {
+    const origin = req.headers.origin;
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (!origin || !ALLOWED_ORIGINS.has(origin) || (fetchSite && fetchSite !== 'same-origin') ||
+        !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+      return send(res, 403, { error: '仅允许在本站页面保存待办。' });
+    }
+    try {
+      const t = await saveHubTask(await readJson(req, 4096));
+      if (index.refresh()) broadcast('change');
+      return send(res, 200, t);
+    } catch (e) {
+      if (!e.status || e.status >= 500) log(`error site task: ${e.stack || e}`);
+      return send(res, e.status || 500, { error: e.status && e.status < 500 ? e.message : '未确认保存，请重试。' });
     }
   }
 
