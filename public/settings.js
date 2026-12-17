@@ -215,12 +215,18 @@ function stModulesCard(d) {
   const rows = Object.entries(ST_TABS).map(([tab, name]) => {
     const t = m.tabs[tab] || { on: false, needs: [] };
     const needs = t.needs.map((k) => m.sources[k]).filter(Boolean);
-    const how = t.on ? '' : needs.map((s) => `<li><b>${esc(s.name)}</b>：${esc(s.how)}${s.link ? ` <a class="st-go" href="${esc(s.link)}">去接</a>` : ''}</li>`).join('');
-    const go = t.on ? null : needs.find((s) => s.link)?.link;
-    return `<div class="st-mod${t.on ? ' on' : ''}"><span class="st-mod-n">${esc(name)}</span>
-      <span class="${t.on ? 'st-ok' : 'st-no'}">${t.on ? '接上了' : '没接'}</span>
-      ${go ? `<a class="st-go" href="${esc(go)}">去接数据</a>` : ''}
-      ${how ? `<details><summary>要接什么</summary><ul>${how}</ul></details>` : ''}</div>`;
+    const gfs = m.sources.gfsPVUV;
+    const status = tab === 'traffic' && gfs?.on
+      ? (gfs.selected ? '已配置 GFS PVUV' : 'GFS 已配置，待选站点')
+      : t.on ? (['overview','audit'].includes(tab) ? '已有站点' : '检测到配置，待读取核对') : '未检测到配置';
+    const how = needs.filter(s=>!s.on).map((s) => `<li><b>${esc(s.name)}</b>：${esc(s.how)}${s.link ? ` <a class="st-go" href="${esc(s.link)}">去接</a>` : ''}</li>`).join('');
+    const go = tab === 'traffic' ? '#/traffic?src=gfs' : (!t.on ? needs.find((s) => s.link)?.link : null);
+    const on = t.on || (tab === 'traffic' && gfs?.on);
+    return `<div class="st-mod${on ? ' on' : ''}"><span class="st-mod-n">${esc(name)}</span>
+      <span class="${on ? 'st-ok' : 'st-no'}">${status}</span>
+      ${go ? `<a class="st-go" href="${esc(go)}">${tab === 'traffic' ? '打开 GFS 流量' : '去接数据'}</a>` : ''}
+      ${['data','works','users','orders'].includes(tab) && t.on ? '<span class="st-hint">按站点核对只读视图，配置不代表本页有数据。</span>' : ''}
+      ${how ? `<details><summary>独立来源与接入说明</summary><ul>${how}</ul></details>` : ''}</div>`;
   }).join('');
   const hidden = new Set(d.hiddenTabs || []);
   const always = Object.entries(ST_ALWAYS).map(([tab, name]) => `<label class="st-check"><input type="checkbox" data-st-hide="${tab}"${hidden.has(tab) ? '' : ' checked'}> ${esc(name)}</label>`).join('');

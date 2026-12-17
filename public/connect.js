@@ -163,10 +163,19 @@ function cnButtons(src, c, demo, saveLabel) {
 
 const CN_GSC_STATE = { ok: '能读', unverified: '资源在 Search Console 里还没验证', none: '读不到' };
 
+function cnSearchTestHead(r) {
+  if (!r.ok) return '<span class="cn-bad">没通</span>';
+  if (r.archive) return '<span class="st-ok">归档可读</span>';
+  const matched = (r.sites || []).filter((s) => s.state === 'ok').length;
+  return matched
+    ? `<span class="st-ok">匹配到 ${matched} 个站</span> · 只核对授权，尚未验证归档数据。`
+    : '<span>凭证可读，未匹配运营站点</span> · 先核对上方站点名单和服务方的域名。';
+}
+
 function cnGscResult(r, email) {
   if (!r) return '';
   if (r.loading) return '<div class="cn-result">正在问 Google 这个账号能读哪些网站…</div>';
-  const head = r.ok ? '<span class="st-ok">通了</span>' : '<span class="cn-bad">没通</span>';
+  const head = cnSearchTestHead(r);
   if (r.archive) return `<div class="cn-result">${head} ${r.error ? esc(r.error) : `归档里有 ${r.archive.sites} 个站的数据${r.archive.updated_at ? `，${esc(cnAgo(r.archive.updated_at))}更新的` : ''}`}</div>`;
   const mail = r.client_email || email || '';
   const sites = (r.sites || []).map((s) => `<tr><td>${esc(s.domain)}</td><td>${s.state === 'ok'
@@ -196,10 +205,12 @@ function cnSync(src, c, node) {
   let line;
   if (s.running) line = s.first ? `正在同步… 第一次要往回补 ${src === 'gsc' ? '16 个月' : '几个月'}，要几分钟` : '正在同步…';
   else if (s.finishedAt) {
-    const what = s.ok
-      ? `上次同步 ${cnAgo(s.finishedAt)} · ${s.sites ?? 0} 个站${s.skipped ? '（另一个同步正在跑，这次跳过了）' : ''}`
-      : `上次同步 ${cnAgo(s.finishedAt)}，<b>出错了</b>：${esc(s.error || '')}`;
-    line = what;
+    const when = `上次同步 ${cnAgo(s.finishedAt)}`;
+    if (!s.ok) line = `${when}，<b>出错了</b>：${esc(s.error || '')}`;
+    else if (s.skipped) line = `${when} · 另一个同步正在跑，这次跳过了。`;
+    else if (s.sites === 0) line = `${when} · 未匹配可同步的运营站点，不代表搜索流量是 0。先点“试一下”核对域名与授权。`;
+    else if (Number.isSafeInteger(s.sites) && s.sites > 0) line = `${when} · 处理了 ${s.sites} 个站；到搜索报表核对实际归档日期。`;
+    else line = `${when} · 未返回站点统计，先查看搜索报表或再试一次。`;
   } else line = `还没同步过。${src === 'gsc' ? '第一次要往回补 16 个月，几分钟' : '第一次把 Bing 给的几个月都拉下来，一两分钟'}。`;
   const missing = s.missing?.length ? `<br>${src === 'gsc' ? 'GSC 读不到、没拉的' : 'Bing 里没有或没验证、没拉的'}：${s.missing.map(esc).join('、')}` : '';
   const auto = s.auto ? `无限♾️Agent 开着时${esc(s.every)}自动拉一次。` : '';
@@ -242,7 +253,7 @@ function cnGscCard(c, demo, node) {
 function cnBingResult(r) {
   if (!r) return '';
   if (r.loading) return '<div class="cn-result">正在问 Bing 有哪些站…</div>';
-  const head = r.ok ? '<span class="st-ok">通了</span>' : '<span class="cn-bad">没通</span>';
+  const head = cnSearchTestHead(r);
   if (r.archive) return `<div class="cn-result">${head} ${r.error ? esc(r.error) : `归档里有 ${r.archive.sites} 个站的数据${r.archive.updated_at ? `，${esc(cnAgo(r.archive.updated_at))}更新的` : ''}`}</div>`;
   const sites = (r.sites || []).map((s) => `<tr><td>${esc(s.domain)}</td><td>${s.state === 'ok'
     ? `<span class="st-ok">已验证</span> <code>${esc(s.url)}</code>`

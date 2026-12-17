@@ -46,7 +46,7 @@ function setup(env) {
   return { status: 'ready', sites, root };
 }
 
-function withDb(root, write, action) {
+function withDb(root, write, action, requireExisting = false) {
   const file = join(root, 'ops-ledger.sqlite');
   if (write) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -54,7 +54,7 @@ function withDb(root, write, action) {
     closeSync(fd);
   }
   let stat;
-  try { stat = lstatSync(file); } catch (e) { if (!write && e.code === 'ENOENT') return null; throw e; }
+  try { stat = lstatSync(file); } catch (e) { if (!write && !requireExisting && e.code === 'ENOENT') return null; throw e; }
   if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077)) throw Error();
   const db = new DatabaseSync(file, { readOnly: !write });
   try {
@@ -65,7 +65,10 @@ function withDb(root, write, action) {
       created_at TEXT NOT NULL, proposed_payload TEXT, UNIQUE(engine_id, site_id, kind, item_key)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS ops_entry_site_recent ON entries(engine_id, site_id, id DESC);`);
-    else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entries'").get()) return null;
+    else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entries'").get()) {
+      if (requireExisting) throw Error();
+      return null;
+    }
     return action(db);
   } finally { db.close(); }
 }
@@ -97,7 +100,7 @@ function toEntry(row, site) {
   return { engineId: site.engineId, siteId: site.siteId, ...encode(JSON.parse(row.payload), site), createdAt };
 }
 
-export function readOpsDashboard({ env = effectiveWorkspaceEnv(), engineId, siteId, limit = 30 } = {}) {
+export function readOpsDashboard({ env = effectiveWorkspaceEnv(), engineId, siteId, limit = 30, requireExisting = false } = {}) {
   const state = setup(env);
   const empty = { sites: [], entries: [] };
   if (state.status !== 'ready') return { ...empty, ...state };
@@ -114,7 +117,7 @@ export function readOpsDashboard({ env = effectiveWorkspaceEnv(), engineId, site
         WHERE ${siteFilter} ORDER BY id DESC LIMIT ?`).all(...sites.flatMap(s => [s.engineId, s.siteId]), limit);
       const siteMap = new Map(sites.map(s => [s.engineId + '/' + s.siteId, s]));
       return selected.map(row => toEntry(row, siteMap.get(row.engine_id + '/' + row.site_id)));
-    }) ?? [];
+    }, requireExisting) ?? [];
     return { status: 'ready', sites, entries };
   } catch { return { ...empty, ...issue('error', 'ops_storage_unavailable') }; }
 }
