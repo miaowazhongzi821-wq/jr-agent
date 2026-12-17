@@ -1,8 +1,48 @@
 'use strict';
-(() => {
-const $ = id => document.getElementById(id);
-const tabs = [...document.querySelectorAll('[role=tab]')];
-const modules = tabs.map(tab => tab.getAttribute('aria-controls'));
+function mountNativeWorkspaceSettings(container) {
+  if (!container || container.firstChild) return;
+  const template = document.getElementById('workspace-settings-template');
+  if (!template) return;
+  const root = document.documentElement;
+  const note = document.createElement('p');
+  note.className = 'module-private-note muted';
+  note.textContent = '展示模式已开启。关闭展示模式后可查看此模块。';
+  const panel = document.createElement('div');
+  panel.className = 'native-workspace-settings';
+  container.append(note,panel);
+  let controller;
+  const sync = () => {
+    const privateMode = root.classList.contains('pv-on');
+    note.hidden = !privateMode;
+    panel.hidden = privateMode;
+    if (privateMode || !container.isConnected) {
+      controller?.abort();
+      controller = undefined;
+      const old = panel.firstElementChild;
+      if (old) panel.removeChild(old);
+    } else if (!controller) {
+      controller = new AbortController();
+      const content = document.createElement('div');
+      content.append(template.content.cloneNode(true));
+      panel.append(content);
+      initNativeWorkspaceSettings(content,controller.signal);
+    }
+  };
+  const lifecycle = new MutationObserver(() => {
+    if (!container.isConnected) {
+      controller?.abort();
+      lifecycle.disconnect();
+    } else sync();
+  });
+  lifecycle.observe(root,{attributes:true,attributeFilter:['class']});
+  lifecycle.observe(view,{childList:true});
+  sync();
+}
+
+function initNativeWorkspaceSettings(panel, signal) {
+const $ = id => panel.querySelector('#ws-' + id);
+const tabs = [...panel.querySelectorAll('[role=tab]')];
+const modules = tabs.map(tab => tab.getAttribute('aria-controls').slice(3));
 function activate(key) {
   for (const [i, tab] of tabs.entries()) {
     const active = modules[i] === key;
@@ -11,10 +51,8 @@ function activate(key) {
     $(modules[i]).hidden = !active;
   }
 }
-const activateHash = () => activate(modules.includes(location.hash.slice(1)) ? location.hash.slice(1) : modules[0]);
 for (const [i, tab] of tabs.entries()) {
   tab.addEventListener('click', () => {
-    history.replaceState(null, '', '#' + modules[i]);
     activate(modules[i]);
   });
   tab.addEventListener('keydown', e => {
@@ -24,8 +62,7 @@ for (const [i, tab] of tabs.entries()) {
     e.preventDefault(); tabs[target].focus(); tabs[target].click();
   });
 }
-window.addEventListener('hashchange', activateHash);
-activateHash();
+activate(modules[0]);
 const str = x => typeof x === 'string' ? x : typeof x === 'number' ? String(x) : '';
 const trim = id => $(id).value.trim();
 const rows = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' && !Array.isArray(v)) : [];
@@ -105,9 +142,11 @@ function hydrate(r, module = 'all') {
   }
 }
 async function call(path,options) {
-  const r = await fetch(path,{cache:'no-store',credentials:'same-origin',...options,
+  if (signal.aborted || document.documentElement.classList.contains('pv-on')) throw Error();
+  const r = await fetch(path,{cache:'no-store',credentials:'same-origin',...options,signal,
     headers:{Accept:'application/json',...(options?.headers || {})}});
   const data = await r.json();
+  if (signal.aborted || document.documentElement.classList.contains('pv-on')) throw Error();
   if (!data || typeof data !== 'object' || Array.isArray(data) || !r.ok && data.status !== 'not_configured') throw Error();
   return data;
 }
@@ -208,4 +247,4 @@ for (const module of modules) $('form-'+module).addEventListener('submit', async
     hydrate(r); $('settings').hidden = false; $('status').hidden = true;
   } catch {say('status','暂时无法读取设置，请刷新重试。');}
 })();
-})();
+}

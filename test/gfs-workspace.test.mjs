@@ -48,7 +48,11 @@ test('blank GFS workspace serves the original shell and preserves integrated rou
       const redirect = await fetch(url + path, { redirect: 'manual' });
       assert.ok([301, 302, 303, 307, 308].includes(redirect.status), path);
       assert.equal(redirect.headers.get('location'), route);
-      assert.equal((await fetch(url + path + '?embedded=1', { redirect: 'manual' })).status, 200);
+      const embedded = await fetch(url + path + '?embedded=1', { redirect: 'manual' });
+      if (path === '/workspace-settings.html') {
+        assert.equal(embedded.status, 302);
+        assert.equal(embedded.headers.get('location'), route);
+      } else assert.equal(embedded.status, 200);
     }
     assert.equal((await fetch(url + '/gfs-portfolio.js')).status, 200);
     const catalog = await fetch(url + '/api/gfs/portfolio');

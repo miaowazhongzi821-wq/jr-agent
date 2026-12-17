@@ -2183,6 +2183,94 @@ function pjLede(list, needs) {
   return `等你做的 <b>${sum('you')}</b> 件，能交给 agent 的 <b>${sum('agent')}</b> 件${due ? `；<b class="over">${due}</b> 个项目有到期的` : ''}。`;
 }
 
+// GFS rows are a read-only projection of saved scope and current inventory;
+// never merge by domain/name or serialize these rows into local projects.
+function selectedGfsProjects(settings, portfolio) {
+  const pair = (engineId, siteId) => JSON.stringify([engineId, siteId]);
+  const engines = new Map();
+  for (const engine of Array.isArray(portfolio?.engines) ? portfolio.engines : []) {
+    if (/^eng_[\w-]{1,100}$/.test(engine?.id ?? '') && typeof engine.name === 'string' &&
+        engine.name.trim() && engine.name !== engine.id) engines.set(engine.id, engine.name);
+  }
+  const selected = new Map();
+  for (const row of Array.isArray(settings?.ops?.sites) ? settings.ops.sites : []) {
+    if (!/^eng_[\w-]{1,100}$/.test(row?.engineId ?? '') || !/^s_[\w-]{1,100}$/.test(row?.siteId ?? '')) continue;
+    selected.set(pair(row.engineId, row.siteId), row);
+  }
+  const rows = [];
+  for (const site of Array.isArray(portfolio?.sites) ? portfolio.sites : []) {
+    const chosen = selected.get(pair(site?.engineId, site?.id));
+    if (!chosen) continue;
+    selected.delete(pair(site.engineId, site.id));
+    const label = [chosen.label, site.name, site.domain].find((s) => typeof s === 'string' && s.trim()) || '未命名站点';
+    const domain = typeof site.domain === 'string' && /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/i.test(site.domain) ? site.domain : '';
+    rows.push({ label, domain, engineId: site.engineId, siteId: site.id, engineLabel: engines.get(site.engineId) || 'GFS 引擎' });
+  }
+  return { rows, unavailable: selected.size };
+}
+
+function pjGfsPaint(panel, snapshot) {
+  const { rows, unavailable, failed } = snapshot;
+  panel.hidden = !rows.length && !unavailable && !failed;
+  panel.innerHTML = `<h2 class="pj-g">GFS 站点项目<small>只读</small></h2>
+    <p class="pj-hidden">按已保存的选择只读显示当前可读的站点，不会改动本地项目。<a class="link" href="#/settings?section=workspace">管理 GFS 站点范围</a></p>
+    ${rows.map((p) => `<div class="pj-lrow" data-gfs-project="${esc(JSON.stringify([p.engineId, p.siteId]))}">
+      <div><b>${esc(p.label)}</b><span>${esc([p.domain, p.engineLabel].filter(Boolean).join(' · '))}</span></div>
+      ${p.domain ? `<a class="link" href="https://${esc(p.domain)}/" target="_blank" rel="noopener noreferrer">打开站点</a>` : ''}
+    </div>`).join('')}
+    ${unavailable || failed ? `<p role="status" class="pj-hidden">${failed ? '暂时无法核对 GFS 项目权限。' : `${unavailable} 个已选站点暂不可读。`}本地项目不受影响。</p>` : ''}`;
+}
+
+let pjGfsMount;
+function pjGfsLoad() {
+  const panel = $('[data-pj-gfs]');
+  pjGfsMount?.();
+  if (!panel) return;
+  const root = document.documentElement;
+  let controller;
+  const allowed = () => panel.isConnected && !root.classList.contains('pv-on');
+  const stop = () => {
+    controller?.abort();
+    controller = null;
+    panel.hidden = true;
+    panel.replaceChildren();
+  };
+  const get = async (url, signal) => {
+    if (!allowed() || signal.aborted) throw Error();
+    const response = await fetch(url, { signal, cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    if (!response.ok) throw Object.assign(new Error(), { status: response.status });
+    if (!allowed() || signal.aborted) throw Error();
+    return response.json();
+  };
+  const sync = async () => {
+    if (!panel.isConnected) { dispose(); return; }
+    if (!allowed()) { stop(); return; }
+    if (controller) return;
+    controller = new AbortController();
+    const { signal } = controller;
+    const paint = (snapshot) => { if (allowed() && !signal.aborted) pjGfsPaint(panel, snapshot); };
+    try {
+      const settings = await get('/api/workspace/settings', signal);
+      const selection = selectedGfsProjects(settings, null);
+      if (!selection.unavailable) { paint(selection); return; }
+      try { paint(selectedGfsProjects(settings, await get('/api/gfs/portfolio', signal))); }
+      catch { paint(selection); }
+    } catch (error) {
+      paint({ rows: [], unavailable: 0, failed: error?.status !== 403 });
+    }
+  };
+  const observer = new MutationObserver(sync);
+  const dispose = () => {
+    observer.disconnect();
+    stop();
+    if (pjGfsMount === dispose) pjGfsMount = null;
+  };
+  observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+  observer.observe(view, { childList: true });
+  pjGfsMount = dispose;
+  sync();
+}
+
 async function renderProjects({ refresh = false } = {}) {
   state.route = { name: 'projects' };
   setTab('projects');
@@ -2191,7 +2279,10 @@ async function renderProjects({ refresh = false } = {}) {
   const [d, o] = await Promise.all([api('/api/projects'), renderOverview()]);
   if (state.route?.name !== 'projects' || state.route.arg) return;
   const raw = JSON.stringify([d, o.todos]);
-  if (state.pjRaw === raw && $('.pj-page')) return pjTvList();
+  if (state.pjRaw === raw && $('.pj-page')) {
+    if (!refresh) pjGfsLoad();
+    return pjTvList();
+  }
   state.pjRaw = raw;
   const first = !$('[data-pa-list]');
   const open = Object.fromEntries(['.pj-idle', '.pj-manage'].map((k) => [k, $(k)?.open || false]));
@@ -2224,6 +2315,7 @@ async function renderProjects({ refresh = false } = {}) {
     ${d.projects.some((p) => Object.keys(p.acts).length) ? '<section class="od-chart pa" data-pa-list></section>' : ''}
     ${main.length || noneRow ? `<div class="pj-table kb-list">${PJ_HEAD}${main.map(([title, xs, cls]) => `<h2 class="pj-g${cls ? ` ${cls}` : ''}">${title}<small>${xs.length}</small></h2>${xs.map(row).join('')}`).join('')}${noneRow ? `<h2 class="pj-g">其他</h2>${noneRow}` : ''}</div>` : ''}
     ${idle.length ? `<details class="pj-idle"${open['.pj-idle'] ? ' open' : ''}><summary>还没动静或已经停了的 ${idle.length} 个</summary><div class="pj-table kb-list">${idle.map(row).join('')}</div></details>` : ''}
+    <section class="pj-table kb-list" data-pj-gfs hidden></section>
     <details class="pj-idle pj-manage"${manageOpen ? ' open' : ''}><summary>加项目、归类文件夹${d.loose.length ? `（${d.loose.length} 个文件夹没归类）` : ''}</summary>
       ${add}
       ${loose}
@@ -2235,6 +2327,7 @@ async function renderProjects({ refresh = false } = {}) {
       <p data-pj-tv-note hidden>日均访客是最近 ${PJ_TV_DAYS} 个完整日的，箭头和再往前 ${PJ_TV_DAYS} 天比；一个项目有几个站的加在一起，指上去看各站。域名按文件夹名对上项目。每个站的来源和走势在<a class="link" href="#/traffic">流量</a>。</p>`, '说明')}
   </div>`;
   tvIconBind();
+  pjGfsLoad();
   PA.list = d.projects;
   paListPaint(first);
   pjTvList();

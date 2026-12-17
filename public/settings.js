@@ -13,8 +13,8 @@ function stSelect(section) {
     if (a.dataset.stNav === section) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  const mount = $('[data-st-frame]');
-  if (section === 'workspace' && mount && !mount.firstChild) mountWorkspaceFrame(mount, '/workspace-settings.html', 'GFS 与自动化设置');
+  const mount = $('[data-st-workspace]');
+  if (section === 'workspace' && mount) mountNativeWorkspaceSettings(mount);
   if (section === 'system') stMountSystemUpdate($('[data-st-system-update]'));
   const save = $('[data-st-save-bar]');
   if (save) save.hidden = !['general', 'ai', 'sidebar', 'welcome'].includes(section);
@@ -251,7 +251,7 @@ async function renderSettings(q, { reload = false } = {}) {
     <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎用 jr-agent' : '设置'}</h1></div></div>
     ${welcome ? '' : `<nav class="module-nav" aria-label="设置模块">${Object.entries(ST_SECTIONS).map(([id, name]) =>
       `<a href="#/settings?section=${id}" data-st-nav="${id}">${name}</a>`).join('')}</nav>`}
-    ${welcome ? '' : block('workspace', '<div data-st-frame></div>')}
+    ${welcome ? '' : block('workspace', '<div data-st-workspace></div>')}
     ${block('data', stConnectCard(d))}
     ${block('general', `<section class="st-card">
       <h2>个人与项目</h2>

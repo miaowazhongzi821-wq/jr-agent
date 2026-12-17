@@ -1321,7 +1321,7 @@ const server = http.createServer(async (req, res) => {
   // script-src 的 'wasm-unsafe-eval'，解 meshopt / zstd 压过的模型（解码器是内嵌的 WebAssembly）。只许编译 WebAssembly，不放开 eval
   const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'";
   const workspaceRoute = LEGACY_WORKSPACE_PAGES.get(pathname);
-  if (workspaceRoute && url.searchParams.get('embedded') !== '1') {
+  if (workspaceRoute && (pathname === '/workspace-settings.html' || url.searchParams.get('embedded') !== '1')) {
     res.writeHead(302, { Location: workspaceRoute, 'Cache-Control': 'no-store' });
     return res.end();
   }
