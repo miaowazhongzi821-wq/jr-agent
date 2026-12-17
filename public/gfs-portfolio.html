@@ -4,21 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>GFS 站点总览</title>
-<link rel="stylesheet" href="/gfs-portfolio.css">
+<title>GFS 引擎</title>
+<link rel="stylesheet" href="/gfs-portfolio.css"><link rel="stylesheet" href="/workspace-panel.css">
 <script src="/gfs-portfolio.js" defer></script>
 </head>
 <body>
-<header class="top"><div class="shell bar"><a class="brand" href="/gfs-portfolio.html"><span aria-hidden="true">G</span> GFS 站点总览</a><nav aria-label="工作区"><a href="/workspace-settings.html">设置</a><a href="/ops-dashboard.html">运维台账</a><a href="/dot-ir-analytics.html">IRMAA 分析</a></nav></div></header>
 <main class="shell">
-<section class="hero" aria-labelledby="title"><div><p class="eyebrow">GFS · 站群工作台</p><h1 id="title">站点总览</h1><p>跨引擎查看站点、发布版本和访问概况，无需选择本地目录。</p></div><button id="reload" type="button">刷新列表</button></section>
+<section class="hero" aria-labelledby="title"><div><p class="eyebrow">GFS · 站群工作台</p><h1 id="title">GFS 引擎</h1><p>查看授权引擎的站点、发布版本和访问数据。</p></div><button id="reload" type="button">刷新列表</button></section>
 <div id="stats" class="stats" aria-label="站点统计" hidden></div>
 <section class="inventory" aria-labelledby="inventory-title">
 <div class="section-head"><div><p class="eyebrow">站点清单</p><h2 id="inventory-title">浏览站点</h2></div><div class="filters" id="filters" hidden><label>引擎<select id="engine" aria-label="引擎"></select></label><label>搜索站点<input id="query" type="search" placeholder="站名或域名"></label></div></div>
 <p id="notice" role="status" class="notice">正在加载站点…</p><div id="groups"></div>
 </section>
-<details id="connect" class="guide"><summary>连接 GFS 引擎</summary><p><a href="/workspace-settings.html">打开网页设置</a>，填写 GFS 网关与只读令牌；保存后刷新。一个网关可以发现多个已授权的引擎。</p></details>
-<p><a href="/?workspace=local#/home">高级 · 本地工作区</a></p>
+<details id="connect" class="guide"><summary>连接 GFS 引擎</summary><p><a href="/workspace-settings.html" data-workspace-route="settings">打开网页设置</a>，填写 GFS 网关与只读令牌；保存后刷新。一个网关可以发现多个已授权的引擎。</p></details>
 <dialog id="site-dialog" aria-labelledby="site-title">
 <div class="dialog-head"><div><p class="eyebrow">站点详情</p><h2 id="site-title"></h2></div><button id="site-close" type="button">关闭</button></div>
 <div id="site-detail" aria-live="polite"></div>

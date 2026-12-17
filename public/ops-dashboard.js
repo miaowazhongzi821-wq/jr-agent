@@ -1,5 +1,17 @@
 'use strict';
 (() => {
+  if (new URLSearchParams(window.location.search).get('embedded') === '1') {
+    document.documentElement.classList.add('workspace-embedded');
+    let sameOriginHost = false;
+    try { sameOriginHost = window.top !== window && window.top.location.origin === window.location.origin; }
+    catch { /* Do not navigate cross-origin frame hosts. */ }
+    if (sameOriginHost) {
+      for (const link of document.querySelectorAll('a[data-workspace-route]')) {
+        link.href = ({gfs: '/#/overview?source=gfs', ops: '/#/todos?section=ops', settings: '/#/settings?section=workspace'})[link.dataset.workspaceRoute];
+        link.target = '_top';
+      }
+    }
+  }
   const $ = id => document.getElementById(id);
   const str = x => typeof x === 'string' || typeof x === 'number' ? String(x) : '';
   const list = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' && !Array.isArray(v)) : [];

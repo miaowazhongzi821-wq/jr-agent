@@ -78,5 +78,5 @@ export function modules() {
   }
   for (const tab of hidden) if (!tabs[tab]) tabs[tab] = { on: true, show: false, needs: [] };
   const subs = Object.fromEntries(Object.entries(SUB_NEEDS).map(([k, s]) => [k, { on: src[s].on, show: src[s].on || c.showAll }]));
-  return { tabs, subs, sources: src, showAll: c.showAll };
+  return { tabs, subs, sources: src, showAll: c.showAll, keepVisible: process.env.JOT_WORKSPACE_MODE === 'gfs', hiddenTabs: [...hidden] };
 }

@@ -121,7 +121,12 @@ const pref = {
 
 function setTab(tab) {
   document.documentElement.dataset.page = tab;
-  document.querySelectorAll('#tabs a[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  document.querySelectorAll('#tabs a[data-tab]').forEach((a) => {
+    const active = a.dataset.tab === tab;
+    a.classList.toggle('on', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
   document.querySelector('#tabs a[data-tab].on')?.scrollIntoView({ block: 'nearest' });
   // 流量下面的三个子项：单站页看是哪种站页，总览看当前选的来源
   const rn = state.route?.name;
@@ -420,13 +425,13 @@ function applyModules(o) {
   if (!m) return;
   document.querySelectorAll('#tabs [data-tab]').forEach((a) => {
     const t = m.tabs[a.dataset.tab];
-    a.hidden = Boolean(t && !t.show);
+    a.hidden = Boolean(t && !t.show && (!m.keepVisible || m.hiddenTabs.includes(a.dataset.tab)));
     const sub = document.querySelector(`#tabs [data-sub="${a.dataset.tab}"]`);
     if (sub) sub.hidden = a.hidden;
   });
   document.querySelectorAll('#tabs [data-src]').forEach((a) => {
     const t = m.subs[a.dataset.src];
-    a.hidden = Boolean(t && !t.show);
+    a.hidden = Boolean(t && !t.show && !m.keepVisible);
   });
   const dot = $('#setupDot');
   if (dot) dot.textContent = o.setup && (!o.setup.done || o.setup.ai === 'none') ? '·' : '';
@@ -1790,7 +1795,7 @@ async function renderTodos() {
   state.route = { name: 'todos' };
   setTab('todos');
   const o = await renderOverview();
-  if (state.route?.name !== 'todos') return;
+  if (state.route?.name !== 'todos' || state.route.workspacePanel) return;
   state.td = state.td || { sec: 'all', pj: null, more: {} };
   // 从项目页点“还有几件”过来（?pj=项目&who=you）：只看那个项目的那一类，直接停在列表上
   const q = parseRoute().q;
@@ -1900,6 +1905,7 @@ function paintTodoPage(o = state.overview) {
   const lede = !all.length && !asks.length ? '都做完了。'
     : `<b>${kbN(all.length)}</b> 件没做完${t.overdue.length ? `，<b class="over">${t.overdue.length}</b> 件过期` : ''}${asks.length ? `，<b>${asks.length}</b> 件等你批` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>待办</h1></div><p class="lede">${lede}</p></div>
+    ${workspacePanelNav('todos')}
     <div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div>
     <div class="td-bar">${seg}${pjChip}${whoChip}</div>
     ${list || '<div class="kb-empty">这一组没有待办</div>'}`;
@@ -3176,7 +3182,7 @@ document.addEventListener('click', (ev) => {
   }
 });
 /** 流量页的标题：标题右边是来源开关 */
-const tvHead = (src, lede) => `<div class="page-head"><div class="ph-title"><h1>流量</h1><div class="seg tv-srcsw" role="group" aria-label="看哪个来源">${TV_SRCS.map(([k, label]) => `<button data-tv-src="${k}"${k === src ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div></div>${lede ? `<p class="lede">${lede}</p>` : ''}</div>`;
+const tvHead = (src, lede) => `<div class="page-head"><div class="ph-title"><h1>流量</h1><div class="seg tv-srcsw" role="group" aria-label="看哪个来源">${TV_SRCS.map(([k, label]) => `<button data-tv-src="${k}"${k === src ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div></div>${lede ? `<p class="lede">${lede}</p>` : ''}</div>${workspacePanelNav('traffic')}`;
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('[data-tv-src]');
   if (!b || b.classList.contains('on')) return;
@@ -3186,7 +3192,7 @@ document.addEventListener('click', (ev) => {
 });
 
 const TV_LIVE = { map: null, total: null, at: 0, timer: null, seq: 0 };
-const tvOnBoard = () => state.route?.name === 'traffic' && !state.route.arg && tvSrc() === 'plausible' && Boolean($('.tv-page'));
+const tvOnBoard = () => state.route?.name === 'traffic' && !state.route.workspacePanel && !state.route.arg && tvSrc() === 'plausible' && Boolean($('.tv-page'));
 function tvLiveStop() {
   clearInterval(TV_LIVE.timer);
   TV_LIVE.timer = null;
@@ -3247,10 +3253,10 @@ async function renderTraffic({ fresh = false } = {}) {
   try {
     d = await api(`/api/traffic?days=${days}${fresh ? '&fresh=1' : ''}`);
   } catch (e) {
-    if (state.route?.name === 'traffic' && !state.route.arg && tvSrc() === 'plausible') view.innerHTML = `${head('')}<div class="empty"><b>读不到流量</b>${esc(String(e.message).replace(/[。.\s]+$/, ''))}。去<a href="#/connect?to=plausible">接数据</a>页看看 Plausible 接好了没有。</div>`;
+    if (state.route?.name === 'traffic' && !state.route.workspacePanel && !state.route.arg && tvSrc() === 'plausible') view.innerHTML = `${head('')}<div class="empty"><b>读不到流量</b>${esc(String(e.message).replace(/[。.\s]+$/, ''))}。去<a href="#/connect?to=plausible">接数据</a>页看看 Plausible 接好了没有。</div>`;
     return;
   }
-  if (state.route?.name !== 'traffic' || state.route.arg || dvDays() !== d.days || tvSrc() !== 'plausible') return;
+  if (state.route?.name !== 'traffic' || state.route.workspacePanel || state.route.arg || dvDays() !== d.days || tvSrc() !== 'plausible') return;
   if (!d.sites.length) {
     view.innerHTML = `${head('还没有配置站点。')}<div class="empty"><b>还没有站点</b>到<a href="#/connect?to=plausible">接数据</a>页添上网站、填上 Plausible 的 Stats API 密钥，这里就会出现。</div>`;
     return;
@@ -4961,9 +4967,76 @@ function fadeView() {
   view.classList.add('in');
 }
 
+const WORKSPACE_PANELS = {
+  overview: { title: '总览', tabs: [['站点数据', '#/overview'], ['GFS 引擎', '#/overview?source=gfs']], frames: { gfs: ['/gfs-portfolio.html', 'GFS 引擎'] } },
+  todos: { title: '待办', tabs: [['任务卡', '#/todos'], ['站点运营', '#/todos?section=ops']], frames: { ops: ['/ops-dashboard.html', '站点运营'] } },
+  traffic: { title: '流量', tabs: [['搜索与访客', '#/traffic'], ['IRMAA 漏斗', '#/traffic?section=irmaa']], frames: { irmaa: ['/dot-ir-analytics.html', 'IRMAA 搜索与漏斗'] } },
+};
+function workspacePanelNav(name, active = 0) {
+  if (EMBED) return '';
+  const {title, tabs} = WORKSPACE_PANELS[name];
+  return `<nav class="module-nav" aria-label="${title}分类">${tabs.map(([label, url], i) =>
+    `<a href="${url}"${i === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+}
+
+function mountWorkspaceFrame(container, path, title) {
+  const protectedNote = document.createElement('p');
+  protectedNote.className = 'module-private-note muted';
+  protectedNote.textContent = '展示模式已开启。关闭展示模式后可查看此模块。';
+  const frame = document.createElement('iframe');
+  frame.className = 'module-frame';
+  frame.title = title;
+  const root = document.documentElement;
+  const syncPanel = () => {
+    const active = root.classList.contains('pv-on');
+    frame.hidden = active;
+    protectedNote.hidden = !active;
+    if (!active && !frame.hasAttribute('src')) frame.src = path + '?embedded=1';
+    if (frame.contentDocument?.documentElement) frame.contentDocument.documentElement.dataset.hostTheme = root.dataset.theme || 'dark';
+  };
+  const shellObserver = new MutationObserver(syncPanel);
+  shellObserver.observe(root, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+  let resize;
+  frame.addEventListener('load', () => {
+    syncPanel();
+    const panel = frame.contentDocument?.querySelector('main');
+    if (!panel) return;
+    resize?.disconnect();
+    function fit() { frame.style.height = Math.max(240, Math.ceil(panel.getBoundingClientRect().bottom + frame.contentWindow.scrollY + 12)) + 'px'; }
+    resize = new ResizeObserver(fit);
+    resize.observe(panel);
+    fit();
+  });
+  container.append(protectedNote, frame);
+  syncPanel();
+  // Route changes replace #view. Disconnect when this panel goes away.
+  const lifecycle = new MutationObserver(() => {
+    if (frame.isConnected) return;
+    shellObserver.disconnect();
+    resize?.disconnect();
+    lifecycle.disconnect();
+  });
+  lifecycle.observe(view, {childList: true});
+}
+
+function renderWorkspacePanel(name, selected) {
+  const panel = WORKSPACE_PANELS[name];
+  const [path, title] = panel.frames[selected];
+  state.route = { name, workspacePanel: selected };
+  setTab(name);
+  view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>${panel.title}</h1></div></div>
+    ${workspacePanelNav(name, 1)}<div class="module-content"></div>`;
+  mountWorkspaceFrame($('.module-content'), path, title);
+}
+
 async function navigate() {
   const r = parseRoute();
   if (EMBED && hubEmbedLeave(r)) return;
+  const alias = {gfs: '#/overview?source=gfs', ops: '#/todos?section=ops'};
+  if (Object.hasOwn(alias, r.name)) {
+    history.replaceState(null, '', alias[r.name]);
+    return navigate();
+  }
   const switched = state.route?.name !== r.name;
   try {
     if (r.name === 'entry' && r.arg) {
@@ -4987,7 +5060,10 @@ async function navigate() {
       }
       return await renderDay(date);
     }
-    if (r.name === 'home') await renderHome();
+    if (r.name === 'overview' && r.q.get('source') === 'gfs') renderWorkspacePanel('overview', 'gfs');
+    else if (r.name === 'todos' && r.q.get('section') === 'ops') renderWorkspacePanel('todos', 'ops');
+    else if (r.name === 'traffic' && r.q.get('section') === 'irmaa') renderWorkspacePanel('traffic', 'irmaa');
+    else if (r.name === 'home') await renderHome();
     else if (r.name === 'month') await renderMonth(r.arg || ymOf(today()));
     else if (r.name === 'todos') await renderTodos();
     else if (r.name === 'lessons') await renderLessons();
@@ -5039,6 +5115,7 @@ function refreshSoon() {
     try {
       if (r.name === 'home') await paintHome(); // 只刷新输入框下面的部分，正在写的字不动
       else refreshSide().catch(() => {});
+      if (r.workspacePanel) return; // The panel refreshes its own data, never replace it with the native tab.
       if (r.name === 'day') await Promise.all([loadDayBody(r.date), renderMini(r.date), renderOverview()]);
       else if (r.name === 'month') await renderMonth(r.ym);
       else if (r.name === 'todos') await renderTodos();
@@ -5107,7 +5184,7 @@ if (EMBED) {
   connectLive();
   // 第一次打开（还没设置、也没记过东西）：先去设置页填称呼、选 AI
   refreshSide().catch(() => {}).finally(() => {
-    if (new URLSearchParams(location.search).get('workspace') !== 'local' && state.overview?.setup && !state.overview.setup.done && parseRoute().name === 'home') location.hash = '#/settings?welcome=1';
+    if (state.overview?.setup && !state.overview.setup.gfsWorkspace && !state.overview.setup.done && new URLSearchParams(location.search).get('workspace') !== 'local' && parseRoute().name === 'home') location.hash = '#/settings?welcome=1';
     else navigate();
     globalThis.guideAuto?.(); // 示例里第一次打开：一步一步带着看（guide.js）
   });

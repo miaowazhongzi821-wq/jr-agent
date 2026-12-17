@@ -50,3 +50,15 @@
 @media (max-width: 640px) {
   .st-card { padding: 16px; }
 }
+
+.st-layout { max-width: 980px; }
+.module-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+.module-nav a { display: inline-flex; min-height: 40px; align-items: center; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-2); }
+.module-nav a:is(:hover,[aria-current="page"]) { background: var(--fill-2); color: var(--ink); }
+.module-nav a[aria-current="page"] { border-color: var(--ink-3); font-weight: 600; }
+.module-content, [data-st-frame] { min-width: 0; }
+.module-frame { display: block; width: 100%; min-width: 0; height: 520px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); }
+.module-frame[hidden], .st-save[hidden], .st-check[hidden] { display: none; }
+.module-private-note { margin: 12px 0; }
+.st .st-ais { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.st-card summary { cursor: pointer; margin-bottom: .7rem; }

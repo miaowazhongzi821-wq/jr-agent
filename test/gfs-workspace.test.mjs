@@ -15,7 +15,7 @@ async function freePort() {
   return port;
 }
 
-test('blank GFS workspace serves portfolio without a code folder, retains legacy and fences browser requests', async () => {
+test('blank GFS workspace serves the original shell and preserves integrated routes and request fences', async () => {
   const port = await freePort();
   const data = await mkdtemp(join(tmpdir(), 'jr-gfs-workspace-'));
   // Explicitly isolate test from inherited backend secrets and external sync.
@@ -35,8 +35,21 @@ test('blank GFS workspace serves portfolio without a code folder, retains legacy
     }
     assert.ok(home, output);
     assert.equal(home.status, 200);
-    assert.match(await home.text(), /<title>GFS 站点总览<\/title>/);
-    assert.match(await (await fetch(url + '/?workspace=local')).text(), /src="app\.js"/);
+    const shell = await home.text();
+    assert.match(shell, /src="app\.js"/);
+    for (const hash of ['#/overview', '#/todos', '#/settings']) assert.ok(shell.includes(hash), hash);
+    for (const dedicated of ['data-tab="gfs"', 'data-tab="ops"']) assert.ok(!shell.includes(dedicated), dedicated);
+    assert.equal(await (await fetch(url + '/?workspace=local')).text(), shell);
+    for (const [path, route] of [
+      ['/gfs-portfolio.html', '/#/overview?source=gfs'],
+      ['/ops-dashboard.html', '/#/todos?section=ops'],
+      ['/workspace-settings.html', '/#/settings?section=workspace'],
+    ]) {
+      const redirect = await fetch(url + path, { redirect: 'manual' });
+      assert.ok([301, 302, 303, 307, 308].includes(redirect.status), path);
+      assert.equal(redirect.headers.get('location'), route);
+      assert.equal((await fetch(url + path + '?embedded=1', { redirect: 'manual' })).status, 200);
+    }
     assert.equal((await fetch(url + '/gfs-portfolio.js')).status, 200);
     const catalog = await fetch(url + '/api/gfs/portfolio');
     assert.equal(catalog.headers.get('cache-control'), 'no-store');

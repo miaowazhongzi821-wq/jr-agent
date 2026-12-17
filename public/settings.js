@@ -2,7 +2,25 @@
 // 一页几块：怎么称呼你、项目、代码文件夹；去接数据（#/connect，见 connect.js）；用哪家 AI（Codex / Claude Code / Gemini CLI / API key / 先不接），
 // 能点“试一下”；侧栏显示哪些页（没接数据的写清要接什么，能接的带“去接数据”）；添加到桌面。密钥只进不出，页面上只显示最后 4 位。
 
-const ST = { data: null, installEvt: null, testing: false };
+const ST = { data: null, installEvt: null, testing: false, seq: 0 };
+const ST_SECTIONS = {
+  workspace: 'GFS 与自动化', data: '数据连接', general: '个人与项目',
+  ai: 'AI', sidebar: '侧栏', system: '应用与桌面',
+};
+function stSelect(section) {
+  view.querySelectorAll('[data-st-section]').forEach(node => { node.hidden = node.dataset.stSection !== section; });
+  view.querySelectorAll('[data-st-nav]').forEach(a => {
+    if (a.dataset.stNav === section) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  const mount = $('[data-st-frame]');
+  if (section === 'workspace' && mount && !mount.firstChild) mountWorkspaceFrame(mount, '/workspace-settings.html', 'GFS 与自动化设置');
+  const save = $('[data-st-save-bar]');
+  if (save) save.hidden = !['general', 'ai', 'sidebar', 'welcome'].includes(section);
+  const status = $('#stSaved');
+  if (status) status.textContent = '';
+}
+
 
 // Chrome、Edge 觉得能装时会给这个事件，留着给“添加到桌面”按钮用
 addEventListener('beforeinstallprompt', (ev) => {
@@ -14,7 +32,7 @@ addEventListener('beforeinstallprompt', (ev) => {
 addEventListener('appinstalled', () => {
   ST.installEvt = null;
   toast('已经添加到桌面了');
-  if (state.route?.name === 'settings') renderSettings(new URLSearchParams());
+  if (state.route?.name === 'settings') { const b = $('[data-st-install]'); if (b) b.hidden = true; }
 });
 
 const ST_AI = [
@@ -96,43 +114,51 @@ function stModulesCard(d) {
     <h2>侧栏显示哪些页</h2>
     <p class="st-sub">jr-agent 自己的页一直都能用，不想看的可以收起来：</p>
     <div class="st-always">${always}</div>
-    <p class="st-sub">下面这些是看网站数据的页，本机接上对应的数据才会出现在侧栏：</p>
+    <p class="st-sub">${m.keepVisible ? '站点数据菜单始终可见，未连接的模块会提示如何接入：' : '下面这些是看网站数据的页，接上对应的数据才会出现在侧栏：'}</p>
     <div class="st-mods">${rows}</div>
-    <label class="st-check"><input type="checkbox" id="stShowAll"${d.showAll ? ' checked' : ''}> 没接数据的页也显示在侧栏（点进去是空的）</label>
+    <label class="st-check"${m.keepVisible ? ' hidden' : ''}><input type="checkbox" id="stShowAll"${d.showAll ? ' checked' : ''}> 没接数据的页也显示在侧栏</label>
   </section>`;
 }
 
-async function renderSettings(q) {
+async function renderSettings(q, { reload = false } = {}) {
+  const welcome = q?.get('welcome') === '1';
+  const selected = q?.get('section') || 'workspace';
+  const section = welcome ? 'welcome' : Object.hasOwn(ST_SECTIONS, selected) ? selected : 'workspace';
+  setTab('settings');
+  state.route = { name: 'settings', section };
+  if (!reload && $('.st')?.dataset.welcome === String(welcome)) return stSelect(section);
+  const seq = ++ST.seq;
   const [d, auto] = await Promise.all([api('/api/settings'), api('/api/settings/autostart').catch(() => null)]);
+  if (seq !== ST.seq || parseRoute().name !== 'settings') return;
   d.autostart = auto;
   ST.data = d;
-  const welcome = q?.get('welcome') === '1';
   const installBtn = `<button type="button" class="btn small primary" data-st-install${ST.installEvt ? '' : ' hidden'}>添加到桌面</button>`;
-  view.innerHTML = `<div class="st">
-    <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎用 jr-agent' : '设置'}</h1></div>
-      <p class="lede">${welcome
-        ? '先花一分钟填几样东西。所有数据都存在这台电脑的 <code>data/</code> 文件夹里，不上传；以后在侧栏“设置”里随时能改。'
-        : '存在本机 <code>data/config.json</code>。改完点下面的“保存”。'}</p></div>
-    <section class="st-card">
-      <h2>你</h2>
+  const block = (id, content) => welcome ? content : `<div data-st-section="${id}"${section === id ? '' : ' hidden'}>${content}</div>`;
+  view.innerHTML = `<div class="st st-layout" data-welcome="${welcome}">
+    <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎用 jr-agent' : '设置'}</h1></div></div>
+    ${welcome ? '' : `<nav class="module-nav" aria-label="设置模块">${Object.entries(ST_SECTIONS).map(([id, name]) =>
+      `<a href="#/settings?section=${id}" data-st-nav="${id}">${name}</a>`).join('')}</nav>`}
+    ${welcome ? '' : block('workspace', '<div data-st-frame></div>')}
+    ${block('data', stConnectCard(d))}
+    ${block('general', `<section class="st-card">
+      <h2>个人与项目</h2>
       <label class="st-f">怎么称呼你<input id="stName" value="${esc(d.name)}" placeholder="首页问候用，比如：jr" maxlength="40" autocomplete="off"></label>
-      <label class="st-f">在做的项目<textarea id="stProjects" rows="3" placeholder="一行一个，或者用逗号隔开：官网、App、写书……记录会自动归到这些项目下">${esc((d.projects || []).join('\n'))}</textarea></label>
+      <label class="st-f">在做的项目<textarea id="stProjects" rows="3" placeholder="一行一个，或者用逗号隔开">${esc((d.projects || []).join('\n'))}</textarea></label>
+      <details><summary>本地代码目录（可选，与 GFS 无关）</summary>
       <label class="st-f">放代码的文件夹<input id="stRoot" value="${esc(d.codeRoot)}" placeholder="~/code" autocomplete="off" spellcheck="false"></label>
-      <p class="st-hint">${d.codeRootExists ? '项目页和日历会从这里找 git 仓库，数每天的提交；对话时 AI 也能查这里的代码（只读，密钥先遮掉）。' : '<b>这个文件夹不存在。</b>不写代码可以不管；写代码的话填你放仓库的地方，项目页会数每天的提交。'}</p>
-    </section>
-    ${welcome ? stDemoCard() : stConnectCard(d)}
-    ${stAiCard(d)}
-    ${stModulesCard(d)}
-    <section class="st-card">
+      <p class="st-hint">只用于读取本地 Git 仓库。使用 GFS 不需要填写。</p></details>
+    </section>`)}
+    ${block('ai', stAiCard(d))}
+    ${block('sidebar', stModulesCard(d))}
+    ${block('system', `<section class="st-card">
       <h2>添加到桌面</h2>
-      <p class="st-sub">jr-agent 是本机的网页，装到桌面（或者 Dock、开始菜单）以后点图标就开，像一个普通 App。服务只在这台电脑上开，手机和别的电脑连不上。${esc(stInstallHint())}</p>
+      <p class="st-sub">${esc(stInstallHint())}</p>
       <div class="st-row">${installBtn}</div>
-      <label class="st-check"><input type="checkbox" id="stAuto"${d.autostart?.on ? ' checked' : ''}> 开机自动在后台开 jr-agent（点桌面图标就能直接用）</label>
-      <p class="st-hint">没开“开机自动”的话，点图标前要先把本机的服务开起来（终端里 <code>jot open</code> 或 <code>npm start</code>），没开时图标会打开一页“怎么启动”。</p>
-    </section>
-    ${welcome ? '' : stDemoCard()}
-    <div class="st-save"><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存'}</button><span class="st-test" id="stSaved"></span></div>
+      ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 jr-agent</label>` : ''}
+    </section>${stDemoCard()}`)}
+    <div class="st-save" data-st-save-bar><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存此模块'}</button><span class="st-test" id="stSaved" role="status"></span></div>
   </div>`;
+  stSelect(section);
 }
 
 /** 去接数据：站点、访客、搜索数据在“接数据”页一步一步接 */
@@ -157,7 +183,7 @@ function stDemoCard() {
     </section>`;
 }
 
-function stCollect() {
+function stCollect(section) {
   const d = ST.data;
   const pick = document.querySelector('input[name="stAi"]:checked')?.value;
   const body = {
@@ -165,7 +191,7 @@ function stCollect() {
     projects: $('#stProjects').value.split(/[\n,，、]+/).map((s) => s.trim()).filter(Boolean),
     codeRoot: $('#stRoot').value,
     showAll: $('#stShowAll').checked,
-    hiddenTabs: [...document.querySelectorAll('[data-st-hide]')].filter((x) => !x.checked).map((x) => x.dataset.stHide),
+    hiddenTabs: [...new Set([...(d.hiddenTabs || []).filter(x => !Object.hasOwn(ST_ALWAYS, x)), ...[...document.querySelectorAll('[data-st-hide]')].filter((x) => !x.checked).map((x) => x.dataset.stHide)])],
     setupDone: true,
     ai: {},
   };
@@ -175,11 +201,13 @@ function stCollect() {
     const key = $('#stKey').value.trim();
     if (key) body.ai.openai.apiKey = key;
   }
-  return body;
+  const fields = {general: ['name', 'projects', 'codeRoot'], ai: ['ai'], sidebar: ['showAll', 'hiddenTabs']};
+  return section === 'welcome' ? body : Object.fromEntries((fields[section] || []).map(k => [k, body[k]]));
 }
 
 async function stSave({ quiet = false } = {}) {
-  const body = stCollect();
+  const section = quiet ? 'ai' : state.route?.section;
+  const body = stCollect(section);
   const welcome = parseRoute().q.get('welcome') === '1';
   const d = await api('/api/settings', { method: 'PATCH', body });
   ST.data = d;
@@ -192,7 +220,9 @@ async function stSave({ quiet = false } = {}) {
     return d;
   }
   toast('保存好了');
-  await renderSettings(new URLSearchParams());
+  if (section === 'ai' && $('#stKey')) $('#stKey').value = '';
+  const status = $('#stSaved');
+  if (status && state.route?.section === section) status.textContent = '已保存';
   return d;
 }
 
@@ -233,7 +263,7 @@ document.addEventListener('click', async (ev) => {
     try {
       await stSave();
     } catch (err) {
-      $('#stSaved').textContent = err.message;
+      const status = $('#stSaved'); if (status) status.textContent = err.message;
     } finally {
       t.disabled = false;
     }
@@ -268,6 +298,6 @@ document.addEventListener('click', async (ev) => {
   if ('stClearkey' in t.dataset) {
     await api('/api/settings', { method: 'PATCH', body: { ai: { openai: { clearKey: true } } } });
     toast('删掉了');
-    await renderSettings(parseRoute().q);
+    if (parseRoute().name === 'settings') await renderSettings(parseRoute().q, { reload: true });
   }
 });

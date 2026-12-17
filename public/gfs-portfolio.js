@@ -1,5 +1,17 @@
 'use strict';
 (() => {
+  if (new URLSearchParams(window.location.search).get('embedded') === '1') {
+    document.documentElement.classList.add('workspace-embedded');
+    let sameOriginHost = false;
+    try { sameOriginHost = window.top !== window && window.top.location.origin === window.location.origin; }
+    catch { /* Do not navigate cross-origin frame hosts. */ }
+    if (sameOriginHost) {
+      for (const link of document.querySelectorAll('a[data-workspace-route]')) {
+        link.href = ({gfs: '/#/overview?source=gfs', ops: '/#/todos?section=ops', settings: '/#/settings?section=workspace'})[link.dataset.workspaceRoute];
+        link.target = '_top';
+      }
+    }
+  }
 const $ = (id) => document.getElementById(id);
 const el = (tag, value, cls) => { const node = document.createElement(tag); node.textContent = value ?? ''; if (cls) node.className = cls; return node; };
 const value = (x) => (typeof x === 'string' || typeof x === 'number') ? String(x) : '';
@@ -113,7 +125,17 @@ const showSite = async (site) => {
   const panel = $('site-detail');
   $('site-title').textContent = title(site);
   panel.replaceChildren(el('p', '正在加载版本和访问数据…'));
-  if (!$('site-dialog').open) $('site-dialog').showModal();
+  const dialog = $('site-dialog');
+  // The shell grows the iframe with the full inventory. Its viewport center may be
+  // outside the visible browser window, so cap and reveal the native dialog there.
+  const frame = window.frameElement;
+  if (frame) dialog.style.maxHeight = Math.max(180, window.parent.innerHeight - 64) + 'px';
+  if (!dialog.open) dialog.showModal();
+  if (frame) requestAnimationFrame(() => {
+    if (!dialog.open || !frame.isConnected) return;
+    const rect = dialog.getBoundingClientRect();
+    window.parent.scrollBy(0, frame.getBoundingClientRect().top + rect.top - Math.max(18, (window.parent.innerHeight - rect.height) / 2));
+  });
   try {
     const qs = new URLSearchParams({id:value(site.id), engineId:value(site.engineId), period:'7d'});
     const result = await get('/api/gfs/portfolio/site?' + qs, request.signal);

@@ -78,6 +78,12 @@ const log = (m) => console.log(`[${new Date().toISOString()}] ${m}`);
 // 示例（src/demo.mjs 开的那份）：数据是编的，放在临时目录；不改开机启动，没人用 3 小时自己关
 const DEMO = process.env.JOT_DEMO === '1';
 const GFS_WORKSPACE = !DEMO && process.env.JOT_WORKSPACE_MODE === 'gfs';
+const LEGACY_WORKSPACE_PAGES = new Map([
+  ['/gfs-portfolio.html', '/#/overview?source=gfs'],
+  ['/ops-dashboard.html', '/#/todos?section=ops'],
+  ['/workspace-settings.html', '/#/settings?section=workspace'],
+  ['/dot-ir-analytics.html', '/#/traffic?section=irmaa'],
+]);
 let portfolioRequests = 0;
 const MAIN_PORT = Number(process.env.JOT_MAIN_PORT || 8766);
 let lastSeen = Date.now();
@@ -479,7 +485,7 @@ const routes = [
       mail: await mailCounts(),
       types: TYPES,
       projects: projectNames(),
-      setup: { done: config().setupDone || index.all().length > 0, ai: config().ai.provider, ...(DEMO ? { demo: { main: MAIN_PORT } } : {}) },
+      setup: { done: config().setupDone || index.all().length > 0, ai: config().ai.provider, gfsWorkspace: GFS_WORKSPACE, ...(DEMO ? { demo: { main: MAIN_PORT } } : {}) },
       modules: modules(),
     };
   }],
@@ -1294,8 +1300,12 @@ const server = http.createServer(async (req, res) => {
   // 3D 查看器（public/vendor/model-viewer.min.js）要的两处：connect-src 的 blob: data:，读模型里嵌的贴图、页面换好格式的模型；
   // script-src 的 'wasm-unsafe-eval'，解 meshopt / zstd 压过的模型（解码器是内嵌的 WebAssembly）。只许编译 WebAssembly，不放开 eval
   const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'";
-  const localWorkspace = url.searchParams.get('workspace') === 'local';
-  const file = pathname === '/' ? (GFS_WORKSPACE && !localWorkspace ? 'gfs-portfolio.html' : 'index.html') : pathname.slice(1);
+  const workspaceRoute = LEGACY_WORKSPACE_PAGES.get(pathname);
+  if (workspaceRoute && url.searchParams.get('embedded') !== '1') {
+    res.writeHead(302, { Location: workspaceRoute, 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  const file = pathname === '/' ? 'index.html' : pathname.slice(1);
   return serveFile(res, PUBLIC, file, { 'Content-Security-Policy': csp });
 });
 

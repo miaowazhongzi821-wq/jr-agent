@@ -80,6 +80,7 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   if (!$('.ov-page')) {
     view.innerHTML = `<div class="ov-page">
       <div class="page-head"><div class="ph-title"><h1>总览</h1></div><p class="lede ov-lede">正在读取站点名单…</p></div>
+      ${workspacePanelNav('overview')}
       <div class="dv-bar tv-tbar">
         <div class="tv-left"></div>
         <div class="tv-tools"><span class="ov-state" aria-live="polite"></span>${tvHideBtn()}<button class="text-btn" data-ov-refresh>刷新</button></div>
@@ -98,13 +99,13 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   try {
     list = await api('/api/overview/sites');
   } catch (e) {
-    if (seq === OV.seq) {
+    if (seq === OV.seq && $('.ov-page')) {
       $('.ov-board').innerHTML = '';
       $('.ov-wrap').innerHTML = `<div class="empty ov-empty"><b>读不到站点名单</b>${esc(e.message)}</div>`;
     }
     return;
   }
-  if (seq !== OV.seq || state.route?.name !== 'overview') return;
+  if (seq !== OV.seq || state.route?.name !== 'overview' || state.route.workspacePanel) return;
   OV.sites = list.sites;
   OV.parts = {};
   if (!OV.sites.length) {
@@ -119,7 +120,7 @@ async function renderOverviewBoard({ fresh = false } = {}) {
     api(`/api/overview/part?src=${src}${fresh ? '&fresh=1' : ''}`)
       .then((p) => p, (e) => ({ src, status: 'error', why: e.message }))
       .then((p) => {
-        if (seq !== OV.seq || state.route?.name !== 'overview') return;
+        if (seq !== OV.seq || state.route?.name !== 'overview' || state.route.workspacePanel) return;
         OV.parts[src] = p;
         ovPaint();
       });

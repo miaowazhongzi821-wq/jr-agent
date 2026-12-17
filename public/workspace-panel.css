@@ -1,0 +1,15 @@
+/* Match the original shell when mounted as a same-origin panel. */
+:root[data-host-theme] .hero { padding: clamp(.9rem, 3vw, 1.6rem); margin-top: 1rem; border-radius: .8rem; }
+:root[data-host-theme] .hero h1 { font-size: clamp(1.35rem, 5vw, 2rem); }
+:root[data-host-theme] .shell { padding-inline: clamp(.72rem, 3vw, 1.65rem); }
+:root[data-host-theme="dark"] {
+  color-scheme: dark; background: #211f1d; color: #f0ede7;
+  --line: #423e38; --muted: #b6b2a9; --quiet: #b6b2a9; --accent: #94d7b9;
+}
+:root[data-host-theme="dark"] :is(section:not(.hero):not(.inventory):not(.selector),.metric,.card,.tile,.entry,dialog,.guide,.notice,.empty,.section-nav button,.site-option) {
+  background: #2a2825; color: #f0ede7;
+}
+:root[data-host-theme="dark"] :is(button,input:not([type="checkbox"]),select) {background: #33312d; color: #f0ede7; border-color: #58534b;}
+:root[data-host-theme="dark"] :is(button:hover:not(:disabled),.section-nav button[aria-selected=true]) {background:#414b43;border-color:#83bda3;}
+:root[data-host-theme="dark"] :is(a,.eyebrow) {color:#94d7b9;}
+:root[data-host-theme="dark"] :is(.hint,.intro p) {color:#b6b2a9;}

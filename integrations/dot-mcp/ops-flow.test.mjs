@@ -71,7 +71,9 @@ test('blank-volume MCP plus opt-in scheduled work: scopes, write-back, reload an
     assert.equal((await recordVerifiedOpsRelease({...release,summary:'冲突内容'},{env,readSite:readRelease})).reason,'ops_entry_conflict');
     start('src/server.mjs');
     await waitFor(async()=> (await fetch(ui)).ok);
-    assert.match(await (await fetch(ui+'/ops-dashboard.html')).text(), /站点运营工作台/);
+    const legacy = await fetch(ui+'/ops-dashboard.html', {redirect:'manual'});
+    assert.equal(legacy.headers.get('location'), '/#/todos?section=ops');
+    assert.match(await (await fetch(ui+'/ops-dashboard.html?embedded=1')).text(), /站点进展/);
     const r=await fetch(ui+'/api/ops/dashboard');
     assert.equal(r.headers.get('cache-control'),'no-store');
     const read=await r.json();

@@ -1,6 +1,6 @@
 # GFS 多引擎工作台：自托管
 
-Docker 默认打开 GFS 工作台，不要求本地代码目录。原来的记录、项目和设置在 `/?workspace=local#/home`，不会迁移或覆盖。非 Docker 环境可设置 `JOT_WORKSPACE_MODE=gfs`，或者直接打开 `/gfs-portfolio.html`。Google Search Console 和 Bing 保持独立授权；PVUV 访问数据不是搜索排名、点击或支付数据。
+Docker 默认打开带原侧栏的工作台首页，无需设置本地代码目录。所有原有记录、项目和设置保留，不迁移、不覆盖。从左侧栏「总览」打开 GFS 站点标签（`/#/overview?source=gfs`），从「待办」打开站点运营标签（`/#/todos?section=ops`），在「设置」管理工作区连接（`/#/settings?section=workspace`）。Google Search Console 和 Bing 保持独立授权；PVUV 访问数据不是搜索排名、点击或支付数据。
 
 ## 连接引擎
 
@@ -23,7 +23,7 @@ Docker 默认打开 GFS 工作台，不要求本地代码目录。原来的记�
 
 ## 验收
 
-- 空卷打开 `/` 即见 GFS 面板。没配凭据时显示未配置，不显示虚假的零访客；仍可用旧工作区。
+- 空卷打开 `/` 即见原版首页和侧栏，不跳转设置、不要求选择目录。打开「总览」里的 GFS 标签后，没有凭据时显示未配置，不显示虚假的零访客。
 - 按引擎筛选，确认同域名跨引擎分别显示。打开单站才请求该站 GFS 发布信息和 PVUV 概览；访问统计以 PVUV 自身口径为准。
 - 只调用 `list_engines`、`list_sites`、`list_versions`、`pvuv_report`。不读取订单身份、修改站点、提交索引或调用 GFS 发布。
 - 两引擎、部分失败和重复 ID 用模拟响应测试；实际 VPS 与真实凭据仍需部署后验证。

@@ -1,6 +1,31 @@
 'use strict';
 (() => {
 const $ = id => document.getElementById(id);
+const tabs = [...document.querySelectorAll('[role=tab]')];
+const modules = tabs.map(tab => tab.getAttribute('aria-controls'));
+function activate(key) {
+  for (const [i, tab] of tabs.entries()) {
+    const active = modules[i] === key;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $(modules[i]).hidden = !active;
+  }
+}
+const activateHash = () => activate(modules.includes(location.hash.slice(1)) ? location.hash.slice(1) : modules[0]);
+for (const [i, tab] of tabs.entries()) {
+  tab.addEventListener('click', () => {
+    history.replaceState(null, '', '#' + modules[i]);
+    activate(modules[i]);
+  });
+  tab.addEventListener('keydown', e => {
+    const target = ({ ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 })[e.key];
+    if (target == null) return;
+    e.preventDefault(); tabs[target].focus(); tabs[target].click();
+  });
+}
+window.addEventListener('hashchange', activateHash);
+activateHash();
 const str = x => typeof x === 'string' ? x : typeof x === 'number' ? String(x) : '';
 const trim = id => $(id).value.trim();
 const rows = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' && !Array.isArray(v)) : [];
@@ -43,14 +68,21 @@ function renderSites() {
     label.append(cb,info); picker.append(label);
   }
 }
-function hydrate(r) {
+function hydrate(r, module = 'all') {
+  const use = key => module === 'all' || module === key;
   const gfs = r.gfs || {}, ops = r.ops || {}, pilot = r.pilot || {};
+  if (use('gfs')) {
   $('gfs-url').value = '';
   say('gfs-endpoint-status',gfs.endpointConfigured ? '已配置站群地址：'+(str(gfs.host)||'地址已隐藏') : '尚未配置站群地址。');
+  }
+  if (use('pilot')) {
   $('pilot-property').value = str(pilot.gscProperty);
   $('pilot-url').value = '';
   say('pilot-endpoint-status',pilot.gfsEndpointConfigured ? '已配置单站地址：'+(str(pilot.gfsHost)||'地址已隐藏') : '尚未配置单站地址。');
-  for (const [id,value] of [['ops-enabled',ops.enabled],['ops-keyword',ops.keyword],['ops-writes',ops.allowWrites],['ops-search',ops.searchSync]]) $(id).checked = value === true;
+  }
+  if (use('mcp')) $('ops-writes').checked = ops.allowWrites === true;
+  if (use('schedule')) {
+  for (const [id,value] of [['ops-enabled',ops.enabled],['ops-keyword',ops.keyword],['ops-search',ops.searchSync]]) $(id).checked = value === true;
   const week = [['Mon','一'],['Tue','二'],['Wed','三'],['Thu','四'],['Fri','五'],['Sat','六'],['Sun','日']];
   $('ops-time').value=ops.time||'18:00';
   $('ops-keyword-day').value=ops.keywordDay||1;
@@ -60,13 +92,17 @@ function hydrate(r) {
   const searchAvailable = ops.searchProviderConfigured === true || ops.searchSyncAvailable === true || ops.searchConfigured === true || (ops.searchSync === true && ops.searchProviderConfigured !== false && ops.searchSyncAvailable !== false && ops.searchConfigured !== false);
   $('ops-search').disabled = !searchAvailable;
   say('ops-search-status',(searchAvailable ? '' : '请先连接 Google Search Console 或 Bing。')+'搜索同步与 GFS 的 PVUV 分开。关闭后，已开始的同步仍可能完成。');
+  }
   for (const [prefix,configured] of [['gfs',gfs.tokenConfigured],['pilot',pilot.gfsTokenConfigured],['mcp',r.mcp?.tokenConfigured]]) {
+    if (!use(prefix)) continue;
     say(prefix+'-token-status',configured === true ? '令牌已配置，不显示原值。' : '尚未配置令牌。');
     $(prefix+'-action').value = 'keep'; credentials(prefix);
   }
+  if (use('scope')) {
   selected.clear();
   for (const s of rows(ops.sites).map(normalize).filter(validSite)) selected.set(key(s),s);
   renderSites();
+  }
 }
 async function call(path,options) {
   const r = await fetch(path,{cache:'no-store',credentials:'same-origin',...options,
@@ -109,40 +145,61 @@ $('discover').addEventListener('click', async () => {
   } catch {say('discovery-status','无法读取授权站点，请检查地址和令牌后重试。');}
   finally {$('discover').disabled = false;}
 });
-$('settings').addEventListener('submit', async e => {
-  e.preventDefault();
-  if ($('save').disabled) return;
-  const gfs={url:trim('gfs-url')},pilot={gscProperty:trim('pilot-property'),gfsUrl:trim('pilot-url')};
-  if ((gfs.url && $('gfs-action').value === 'keep') || (pilot.gfsUrl && $('pilot-action').value === 'keep')) {
-    say('save-status','填写新地址时，请同时设置新令牌或选择清除旧令牌。'); return;
+function modulePayload(module) {
+  if (module === 'scope') return { ops: { sites:[...selected.values()] } };
+  if (module === 'schedule') {
+    const ops = { enabled:$('ops-enabled').checked, keyword:$('ops-keyword').checked,
+      time:$('ops-time').value, competitorDay:$('ops-competitor-day').value,
+      backlinkDay:$('ops-backlink-day').value, keywordDay:Number($('ops-keyword-day').value) };
+    if (!$('ops-search').disabled) ops.searchSync = $('ops-search').checked;
+    return { ops };
   }
-  if (!validEndpoint(gfs.url) || !validEndpoint(pilot.gfsUrl)) {say('save-status','请输入 HTTPS MCP 地址，不含用户名、密码、查询参数或片段。'); return;}
-  for (const [prefix,data,field,remove] of [['gfs',gfs,'token','clearToken'],['pilot',pilot,'gfsToken','clearGfsToken']]) {
-    if ($(prefix+'-action').value === 'replace') {
-      const secret = trim(prefix+'-secret');
-      if (!secret) {say('save-status','请输入新令牌，或将令牌操作改回「不更改」。'); return;}
-      data[field] = secret;
+  const action = $(module+'-action').value;
+  const secret = action === 'replace' ? trim(module+'-secret') : '';
+  if (module === 'mcp') {
+    const mcp = {};
+    if (action === 'replace') {
+      if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret)) throw Error('MCP 访问令牌必须为 32–128 个网址安全字符。');
+      mcp.token = secret;
     }
-    if ($(prefix+'-action').value === 'clear') data[remove] = true;
+    if (action === 'clear') mcp.clearToken = true;
+    return { mcp, ops:{allowWrites:$('ops-writes').checked} };
   }
-  const mcp={};
-  if ($('mcp-action').value === 'replace') {
-    const token=trim('mcp-secret');
-    if (!/^[A-Za-z0-9_-]{32,128}$/.test(token)) {say('save-status','MCP 访问令牌必须为 32–128 个网址安全字符。');return;}
-    mcp.token=token;
-  }
-  if ($('mcp-action').value === 'clear') mcp.clearToken=true;
-  const ops={enabled:$('ops-enabled').checked,allowWrites:$('ops-writes').checked,keyword:$('ops-keyword').checked,time:$('ops-time').value,competitorDay:$('ops-competitor-day').value,backlinkDay:$('ops-backlink-day').value,keywordDay:Number($('ops-keyword-day').value),searchSync:$('ops-search').checked,sites:[...selected.values()]};
-  $('save').disabled=true; say('save-status','正在保存…');
-  for (const prefix of ['gfs','pilot','mcp']) {$(prefix+'-secret').value='';}
+  const url = trim(module+'-url');
+  if (url && action === 'keep') throw Error('填写新地址时，请同时设置新令牌或选择清除旧令牌。');
+  if (!validEndpoint(url)) throw Error('请输入 HTTPS MCP 地址，不含用户名、密码、查询参数或片段。');
+  if (action === 'replace' && !secret) throw Error('请输入新令牌，或将令牌操作改回「不更改」。');
+  const data = module === 'gfs' ? { url } : { gscProperty:trim('pilot-property'), gfsUrl:url };
+  if (secret) data[module === 'gfs' ? 'token' : 'gfsToken'] = secret;
+  if (action === 'clear') data[module === 'gfs' ? 'clearToken' : 'clearGfsToken'] = true;
+  return { [module]:data };
+}
+let saving = false;
+for (const module of modules) $('form-'+module).addEventListener('submit', async e => {
+  e.preventDefault();
+  const status = 'status-'+module;
+  if (saving) { say(status,'正在保存另一个分类，请稍后重试。'); return; }
+  let payload;
+  try { payload = modulePayload(module); }
+  catch (error) { say(status,error.message); return; }
+  saving = true;
+  const form = e.currentTarget;
+  const disabled = [...form.elements].filter(input => !input.disabled);
+  disabled.forEach(input => { input.disabled = true; });
+  say(status,'正在保存…');
+  if (['gfs','pilot','mcp'].includes(module)) $(module+'-secret').value='';
+  let saved;
   try {
-    const r = await call(settings,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gfs,ops,pilot,mcp})});
+    const r = await call(settings,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     if (!['ready','ok','saved'].includes(r.status)) throw Error();
-    const saved = r.gfs && r.ops && r.pilot ? r : await call(settings);
-    if (!saved.gfs || !saved.ops || !saved.pilot) throw Error();
-    hydrate(saved); say('save-status','设置已保存。要验证 GFS 连接，请点击「测试 GFS 并读取授权站点」。');
-  } catch {say('save-status','未能确认保存。请刷新核对设置；若需重试替换令牌，请重新输入。');}
-  finally {$('save').disabled=false;}
+    saved = r.gfs && r.ops && r.pilot ? r : await call(settings);
+    if (!saved.gfs || !saved.ops || !saved.pilot) { saved = null; throw Error(); }
+  } catch {say(status,'未能确认保存。可重试；如需替换令牌，请重新输入。');}
+  finally { disabled.forEach(input => { input.disabled = false; }); saving = false; }
+  if (saved) {
+    hydrate(saved,module);
+    say(status,module === 'gfs' ? 'GFS 已保存。请在「站点范围」读取授权站点。' : '本分类已保存。');
+  }
 });
 (async () => {
   try {

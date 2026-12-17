@@ -265,10 +265,10 @@ async function renderSearchOverview(src, { fresh = false } = {}) {
   try {
     d = await api(cfg.api(range, fresh));
   } catch (e) {
-    if (state.route?.name === 'traffic' && tvSrc() === src) view.innerHTML = `${tvHead(src, '')}<div class="empty"><b>${cfg.failed || '读不到搜索数据'}</b>${esc(e.message)}</div>`;
+    if (state.route?.name === 'traffic' && !state.route.workspacePanel && tvSrc() === src) view.innerHTML = `${tvHead(src, '')}<div class="empty"><b>${cfg.failed || '读不到搜索数据'}</b>${esc(e.message)}</div>`;
     return;
   }
-  if (state.route?.name !== 'traffic' || state.route.arg || tvSrc() !== src || gsRange(cfg) !== range) return;
+  if (state.route?.name !== 'traffic' || state.route.workspacePanel || state.route.arg || tvSrc() !== src || gsRange(cfg) !== range) return;
   if (!d.available) {
     view.innerHTML = `${tvHead(src, '还没有搜索数据。')}<div class="empty">${cfg.empty(d.reason)}</div>`;
     return;
