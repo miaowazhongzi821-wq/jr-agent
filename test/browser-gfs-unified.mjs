@@ -128,7 +128,6 @@ try {
   const sideGfs = page.locator('#tabs a[data-src=gfs]');
   await sideGfs.waitFor();
   assert.equal(await sideGfs.getAttribute('aria-current'),'page');
-  await sideGfs.click();
   const rows=page.locator('[data-tv-gfs]');
   await rows.getByText('站点甲').waitFor();
   await rows.getByRole('link',{name:'查看访客与版本'}).nth(1).waitFor();

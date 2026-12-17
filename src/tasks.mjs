@@ -21,7 +21,7 @@ export const EXECUTOR_CN = { agent: 'agent', human: '只有你能做', either: '
 export const STATE_CN = { proposed: '等你批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources', 'site_ref', 'site_request_id', 'site_review',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into', 'log'];
 const LOG_MAX = 60;
 
@@ -171,6 +171,27 @@ export function createSiteTask({ requestId, site, title }) {
     const t = createTask({ title, executor: 'human', site_ref: site, site_request_id: requestId }, { what: '从站点总表手动记下' });
     return { id: t.id, site };
   });
+}
+
+/** A local, manually evidenced follow-up, separate from task completion and from GFS writes. */
+export function saveSiteReview(id, input, now = new Date()) {
+  const text = (s, max) => typeof s === 'string' && s.trim().length > 0 && s.length <= max && !/[\u0000-\u0008\u000b-\u001f]/.test(s);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad('复查内容无效');
+  const plan = input.action === 'plan', verify = input.action === 'verify';
+  const allowed = plan ? ['action','doneAt','revision','date','metric'] : ['action','doneAt','revision','evidence'];
+  if ((!plan && !verify) || Object.keys(input).some(k => !allowed.includes(k)) ||
+      (plan && (!isDate(input.date) || !text(input.metric,160))) ||
+      (verify && !text(input.evidence,600))) throw bad('请填写有效的复查日期和指标，或实际看到的证据。');
+  return updateTask(id, t => {
+    if (!t.site_ref || t.status !== 'done' || !t.done_at || input.doneAt !== t.done_at) throw bad('待办状态已变，请回到原卡重新查看。',409);
+    const prev = t.site_review?.doneAt === t.done_at && !t.site_review?.superseded ? t.site_review : null;
+    // Lost response/retry returns the existing value, but a stale editor cannot overwrite newer evidence.
+    if (plan && prev?.status === 'pending' && prev.date === input.date && prev.metric === input.metric.trim()) return false;
+    if (verify && prev?.status === 'verified' && prev.evidence === input.evidence.trim()) return false;
+    if (input.revision !== (prev?.revision || null) || prev?.status === 'verified' || (verify && !prev)) throw bad('复查状态已变，请重新打开。',409);
+    t.site_review = plan ? {status:'pending', date:input.date, metric:input.metric.trim(), doneAt:t.done_at, revision:crypto.randomUUID()} :
+      {...prev, status:'verified', evidence:input.evidence.trim(), checkedAt:localIso(now), revision:crypto.randomUUID()};
+  }, {now, what:plan ? '安排站点复查' : '手动记录复查证据'});
 }
 
 // ---------- 能不能交出去 ----------
@@ -342,6 +363,7 @@ export function blockTask(id, { reason, by = '我', now = new Date() } = {}) {
 export function reopenTask(id, { by = '我', now = new Date() } = {}) {
   return updateTask(id, (t) => {
     t.status = 'open';
+    if (t.site_review) t.site_review.superseded = true;
     for (const k of ['done_at', 'done_by', 'evidence', 'blocked_reason', 'claimed_by', 'claim_until']) delete t[k];
   }, { by, what: '重新打开', now });
 }

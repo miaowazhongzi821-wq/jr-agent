@@ -50,7 +50,7 @@ import { addSticky, listStickies, orderStickies, removeSticky, restoreSticky, up
 import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, saveImage, sniffExt, trashEntry, TYPES, updateEntry } from './store.mjs';
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
-import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, setTask } from './tasks.mjs';
+import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, saveSiteReview, setTask } from './tasks.mjs';
 
 ensureDirs();
 const PUBLIC = path.join(ROOT, 'public');
@@ -1307,8 +1307,27 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (pathname === '/api/site/task-review' && req.method === 'GET') {
+    const skip = Number(url.searchParams.get('skip') || '0');
+    if (!Number.isSafeInteger(skip) || skip < 0) return send(res,400,{error:'页码无效'});
+    index.refresh();
+    const rows = [...index.tasks.values()].filter(t => t.site_ref && t.status === 'done').map(t => {
+      const r = t.site_review;
+      return {id:t.id,title:t.title,site:t.site_ref,doneAt:t.done_at,
+        review:r && r.doneAt === t.done_at && !r.superseded ? r : null};
+    });
+    rows.sort((a,b) => {
+      const pending = x => x.review?.status === 'pending';
+      if (pending(a) !== pending(b)) return Number(pending(b)) - Number(pending(a));
+      return (pending(a) ? a.review.date.localeCompare(b.review.date) : 0) ||
+        String(b.doneAt).localeCompare(String(a.doneAt)) || b.id.localeCompare(a.id);
+    });
+    const focus = rows.find(x => x.id === url.searchParams.get('focus'));
+    return send(res,200,{rows:rows.slice(skip,skip+12),total:rows.length,focused:focus || null});
+  }
+  const reviewId = /^\/api\/site\/task-review\/(T-\d{4,})$/.exec(pathname);
   // Keep local task writes behind the same browser CSRF/origin fence as settings.
-  if (pathname === '/api/site/task' && req.method === 'POST') {
+  if ((pathname === '/api/site/task' || reviewId) && req.method === 'POST') {
     const origin = req.headers.origin;
     const fetchSite = req.headers['sec-fetch-site'];
     if (!origin || !ALLOWED_ORIGINS.has(origin) || (fetchSite && fetchSite !== 'same-origin') ||
@@ -1316,9 +1335,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 403, { error: '仅允许在本站页面保存待办。' });
     }
     try {
-      const t = await saveHubTask(await readJson(req, 4096));
+      const input = await readJson(req, 4096);
+      const t = reviewId ? saveSiteReview(reviewId[1], input) : await saveHubTask(input);
       if (index.refresh()) broadcast('change');
-      return send(res, 200, t);
+      return send(res, 200, reviewId ? {ok:true} : t);
     } catch (e) {
       if (!e.status || e.status >= 500) log(`error site task: ${e.stack || e}`);
       return send(res, e.status || 500, { error: e.status && e.status < 500 ? e.message : '未确认保存，请重试。' });

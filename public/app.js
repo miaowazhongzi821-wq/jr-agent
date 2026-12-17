@@ -1816,10 +1816,76 @@ const tdWho = (x) => {
 };
 const TD_SECS = [['ask', '等你批', 'now'], ['maybe', '可能做完了，等你确认', 'over'], ['over', '已过期', 'over'], ['today', '今天', 'now'], ['upcoming', '接下来', ''], ['undated', '没定日期', '']];
 
+// 工作做完 ≠ 站点指标变好。只存本人所见，不触发采集或写 GFS。
+let siteReviewPage = 0, siteReviewSeq = 0, siteReviews = null;
+function siteReviewsHtml() {
+  if (siteReviews?.failed) return '<p role="status">暂时读不到站点复查。<button class="text-btn" type="button" data-sr-page="0">重试</button></p>';
+  if (!siteReviews?.total) return '';
+  const data = siteReviews, rows = [...data.rows];
+  if(data.focused && !rows.some(x => x.id === data.focused.id)) rows.unshift(data.focused);
+  return `<section class="sr-panel" aria-label="已完成站点任务的复查"><h2>站点复查</h2><p>这里的任务已经做完。需要观察效果的，可以约个日期回来核对。</p>
+    ${rows.map(x => {
+      const r=x.review, ref=x.site;
+      const siteUrl='#/site/'+encodeURIComponent(ref.domain)+(ref.engineId?'?'+new URLSearchParams({gfsEngine:ref.engineId,gfsSite:ref.siteId}):'');
+      return `<article class="sr-row" id="td-${esc(x.id)}"><div><strong>${esc(x.title)}</strong>
+      <small><a class="gfs-project-private" href="${esc(siteUrl)}">${esc(ref.domain)}${ref.engineLabel?' · '+esc(ref.engineLabel):''}</a> · ${esc(x.id)}</small>
+      <span>${!r?'未安排复查':r.status==='verified'?'已核实（手动记录）':'待验证 · '+esc(r.date)+' · '+esc(r.metric)}</span></div>
+      <button type="button" class="btn small" data-sr-open="${esc(x.id)}">${!r?'安排复查':r.status==='verified'?'看复查证据':'记录核查结果'}</button></article>`;
+    }).join('')}
+    ${data.total>12?`<nav>${siteReviewPage>0?`<button type="button" data-sr-page="${siteReviewPage-1}">上一页</button>`:''}
+    <span>${siteReviewPage+1} / ${Math.ceil(data.total/12)}</span>
+    ${(siteReviewPage+1)*12<data.total?`<button type="button" data-sr-page="${siteReviewPage+1}">下一页</button>`:''}</nav>`:''}</section>`;
+}
+function openSiteReview(x) {
+  if (document.documentElement.classList.contains('pv-on')) return;
+  const r=x.review, verified=r?.status==='verified';
+  const d=document.createElement('dialog'); d.className='sr-dialog'; d.setAttribute('aria-labelledby','sr-heading');
+  d.innerHTML=`<h2 id="sr-heading">${verified?'复查证据':r?'记录核查结果':'安排站点复查'}</h2>
+    <p><strong>${esc(x.title)}</strong><br><small class="gfs-project-private">${esc(x.site.domain)} · ${esc(x.id)}</small></p>
+    ${verified?`<p>计划：${esc(r.date)} · ${esc(r.metric)}</p><p>手动核实于 ${esc(r.checkedAt)}</p><blockquote>${esc(r.evidence)}</blockquote>`:
+    `<form><label>复查日期<input required type="date" name="date" value="${esc(r?.date || '')}"></label>
+    <label>要核对的指标或动作<input required name="metric" maxlength="160" placeholder="例如：对比更新前后 7 天的自然搜索点击" value="${esc(r?.metric || '')}"></label>
+    ${r?`<label>实际观察到的证据<textarea name="evidence" maxlength="600" rows="3" placeholder="来源、时间段和结果；没有足够数据就保留待验证"></textarea></label>`:''}
+    <p class="sr-hint">只记录在本地任务卡，不会改动网站。核实不代表排名或流量提升。</p>
+    <p role="status"></p><footer><button class="btn small" type="submit" value="plan">${r?'更新复查安排':'保存复查安排'}</button>
+    ${r?'<button type="submit" class="btn primary" value="verify">保存证据并核实</button>':''}</footer></form>`}
+    <button type="button" class="btn small" data-close>关闭</button>`;
+  document.body.append(d);
+  const privacyWatch = new MutationObserver(() => { if (document.documentElement.classList.contains('pv-on') && d.open) d.close(); });
+  privacyWatch.observe(document.documentElement, {attributes:true, attributeFilter:['class']});
+  d.addEventListener('close',()=>{privacyWatch.disconnect(); d.remove();},{once:true});
+  d.querySelector('[data-close]').onclick=()=>d.close();
+  d.querySelector('form')?.addEventListener('submit',async ev=>{
+    ev.preventDefault(); const f=ev.currentTarget, status=f.querySelector('[role=status]');
+    if (f.dataset.saving) return;
+    const action=ev.submitter?.value || 'plan', data=new FormData(f);
+    const evidence=String(data.get('evidence')||'').trim(), metric=String(data.get('metric')||'').trim(), date=data.get('date');
+    if(action==='verify' && (metric!==r.metric || date!==r.date)) {status.textContent='请先保存修改后的日期或指标，再核实。';return;}
+    if(action==='verify'&&!evidence){status.textContent='没有观察证据时请保留待验证。';return;}
+    if(action==='plan'&&evidence){status.textContent='保存安排不会保存证据；要核实请用“保存证据并核实”，仅改安排请先移走证据。';return;}
+    f.dataset.saving='true'; const buttons=[...f.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
+    try {
+      await api('/api/site/task-review/'+x.id,{method:'POST',body:{action,doneAt:x.doneAt,revision:r?.revision||null,
+        ...(action==='verify'?{evidence}:{date,metric})}});
+      d.close(); refreshSoon(); toast(action==='verify'?'已记录复查证据':'已保存复查安排');
+    } catch(e) {status.textContent=e.message;}
+    finally {delete f.dataset.saving;buttons.forEach(b=>b.disabled=false);}
+  });
+  d.showModal();
+}
+document.addEventListener('click',ev=>{
+  const open=ev.target.closest?.('[data-sr-open]'), pager=ev.target.closest?.('[data-sr-page]');
+  if(open){const x=[...(siteReviews?.rows||[]),siteReviews?.focused].find(x=>x?.id===open.dataset.srOpen); if(x) openSiteReview(x);}
+  if(pager){siteReviewPage=Number(pager.dataset.srPage)||0; renderTodos().catch(e=>toast(e.message));}
+});
+
 async function renderTodos() {
   state.route = { name: 'todos' };
   setTab('todos');
-  const o = await renderOverview();
+  const seq=++siteReviewSeq, focus=parseRoute().q.get('task')||'';
+  const [o,reviews] = await Promise.all([renderOverview(), api('/api/site/task-review?'+new URLSearchParams({skip:String(siteReviewPage*12),focus})).catch(()=>({failed:true}))]);
+  if(seq!==siteReviewSeq) return;
+  siteReviews=reviews;
   if (state.route?.name !== 'todos' || state.route.workspacePanel) return;
   state.td = state.td || { sec: 'all', pj: null, more: {} };
   // 从项目页点“还有几件”过来（?pj=项目&who=you）：只看那个项目的那一类，直接停在列表上
@@ -1936,9 +2002,11 @@ function paintTodoPage(o = state.overview) {
     : `<b>${kbN(all.length)}</b> 件没做完${t.overdue.length ? `，<b class="over">${t.overdue.length}</b> 件过期` : ''}${asks.length ? `，<b>${asks.length}</b> 件等你批` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>待办</h1></div><p class="lede">${lede}</p></div>
     ${workspacePanelNav('todos')}
+    ${siteReviews?.focused ? siteReviewsHtml() : ''}
     <div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div>
     <div class="td-bar">${seg}${pjChip}${whoChip}</div>
-    ${list || '<div class="kb-empty">这一组没有待办</div>'}`;
+    ${list || '<div class="kb-empty">这一组没有待办</div>'}
+    ${siteReviews?.focused ? '' : siteReviewsHtml()}`;
 }
 
 // ---------- 经验 ----------

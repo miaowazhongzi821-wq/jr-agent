@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { siteTaskFixture } from './helpers/site-task-app.mjs';
+
+test('a completed exact-site card can schedule and verify a manual observation without another task or GFS action', async t => {
+  const f=await siteTaskFixture(); t.after(f.close);
+  const req=async(path,body,method='POST',extra={})=>fetch(f.origin+path,{method,headers:{Origin:f.origin,'Content-Type':'application/json',...extra},body:JSON.stringify(body)});
+  const make=async(i)=>{const r=await req('/api/site/task',{...f.sites[i],title:'观察合成站点',requestId:String(i+1).repeat(32)});assert.equal(r.status,200);return (await r.json()).id;};
+  const [id,other]=await Promise.all([make(0),make(1)]);
+  const url='/api/site/task-review/'+id,task='/api/task/'+id;
+  const schedule={action:'plan',date:'2027-01-03',metric:'比较搜索点击',revision:null,doneAt:''};
+  assert.equal((await req(url,schedule)).status,409);
+  const done=await (await req(task,{done:true},'PATCH')).json();
+  schedule.doneAt=done.done_at;
+  assert.equal((await req(url,schedule,'POST',{Origin:'https://outside.example'})).status,403);
+  assert.equal((await req(url,{...schedule,date:'2027-02-30'})).status,400);
+  assert.equal((await req(url,schedule)).status,200);
+  const read=async()=> (await fetch(f.origin+task)).json();
+  const plan=(await read()).site_review;
+  assert.equal(plan.status,'pending');
+  assert.equal((await req(url,schedule)).status,200); assert.equal((await read()).site_review.revision,plan.revision);
+  assert.equal((await req(url,{...schedule,metric:'过期编辑'})).status,409);
+  const verify={action:'verify',doneAt:done.done_at,revision:plan.revision,evidence:'只读合成归档：前后均为 1 次点击，没有增长。'};
+  assert.equal((await req(url,{...verify,evidence:'  '})).status,400);
+  assert.equal((await req(url,verify)).status,200); assert.equal((await req(url,verify)).status,200);
+  assert.equal((await req(url,{...verify,evidence:'冲突结论'})).status,409);
+  const over=await (await fetch(f.origin+'/api/site/task-review?focus='+id)).json();
+  assert.equal(over.total,1);assert.equal(over.focused.review.evidence,verify.evidence);
+  assert.equal(over.rows[0].site.engineId,'eng_a'); assert.ok(!(await (await fetch(f.origin+'/api/task/'+other)).json()).site_review);
+  assert.equal((await req(task,{done:false},'PATCH')).status,200);
+  assert.equal((await req(url,verify)).status,409);
+  await req(task,{done:true},'PATCH');
+  assert.equal((await (await fetch(f.origin+'/api/site/task-review?focus='+id)).json()).focused.review,null);
+});
