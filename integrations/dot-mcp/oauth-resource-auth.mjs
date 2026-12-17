@@ -38,9 +38,13 @@ export function createOAuthResourceAuth({env=process.env,fetcher=globalThis.fetc
   const jwks = https(env.JR_OAUTH_JWKS_URL);
   const subject = env.JR_OAUTH_SUBJECT;
   const clientId = env.JR_OAUTH_CLIENT_ID;
+  // Both profiles require the same RFC9068 tokens. Only the pinned URL layout changes.
+  const profile = env.JR_OAUTH_PROVIDER_PROFILE ?? 'standard';
+  const paths = profile === 'standard' ? ['/', '/.well-known/jwks.json'] :
+    profile === 'logto' ? ['/oidc', '/oidc/jwks'] : null;
   const identity = x => typeof x === 'string' && /^[\x21-\x7e]{1,256}$/.test(x);
-  if (resource.pathname !== '/mcp' || issuer.pathname !== '/' || jwks.origin !== issuer.origin ||
-      jwks.pathname !== '/.well-known/jwks.json' || !identity(subject) || !identity(clientId))
+  if (resource.pathname !== '/mcp' || !paths || issuer.pathname !== paths[0] || jwks.origin !== issuer.origin ||
+      jwks.pathname !== paths[1] || !identity(subject) || !identity(clientId))
     throw Error('Invalid OAuth configuration.');
   const metadataPath = '/.well-known/oauth-protected-resource/mcp';
   const metadataUrl = resource.origin + metadataPath;

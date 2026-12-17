@@ -60,3 +60,33 @@ test('claims are not enough during invalid configuration, unavailable or ambiguo
     assert.doesNotMatch(JSON.stringify(denied),/private failure/);
   }
 });
+
+
+test('self-hosted Logto profile pins same-origin issuer and JWKS without relaxing token claims', async () => {
+  const host = 'https://auth.example.com';
+  const cfg = {...env, JR_OAUTH_PROVIDER_PROFILE:'logto', JR_OAUTH_ISSUER:host+'/oidc',
+    JR_OAUTH_JWKS_URL:host+'/oidc/jwks', JR_OAUTH_SUBJECT:'owner-fixture'};
+  const seen=[];
+  const auth=createOAuthResourceAuth({env:cfg,now,fetcher:async (url,opts)=>{
+    seen.push(url); assert.equal(opts.redirect,'error'); assert.equal(opts.headers.authorization,undefined);
+    return new Response(JSON.stringify({keys:[key]}),{status:200,headers:{'content-type':'application/json'}});
+  }});
+  const issue=(extra={},typ='at+jwt')=>{
+    const header=encode({alg:'RS256',kid:'good-key',typ});
+    const payload=encode({...claims,iss:cfg.JR_OAUTH_ISSUER,sub:cfg.JR_OAUTH_SUBJECT,...extra});
+    const signingInput=header+'.'+payload;
+    return 'Bearer '+signingInput+'.'+sign('RSA-SHA256',Buffer.from(signingInput),privateKey).toString('base64url');
+  };
+  assert.deepEqual(auth.metadata().authorization_servers,[host+'/oidc']);
+  assert.equal((await auth.authorize(issue())).subject,'owner-fixture');
+  assert.deepEqual(seen,[host+'/oidc/jwks']);
+  for (const bad of [issue({aud:[env.JR_OAUTH_RESOURCE_URL,'https://another.example.com/']}),
+    issue({sub:'different-owner'}),issue({client_id:'arbitrary-client'}),issue({},'JWT')]) {
+    assert.equal((await auth.authorize(bad)).status,401);
+  }
+  assert.equal((await auth.authorize(issue({scope:'other:read'}))).status,403);
+  for (const bad of [{JR_OAUTH_PROVIDER_PROFILE:'auto'},{JR_OAUTH_JWKS_URL:'https://other.example.com/oidc/jwks'},
+    {JR_OAUTH_ISSUER:host+'/oidc/'},{JR_OAUTH_JWKS_URL:host+'/oidc/jwks?other=true'}]) {
+    assert.throws(()=>createOAuthResourceAuth({env:{...cfg,...bad}}),/Invalid OAuth configuration/);
+  }
+});
