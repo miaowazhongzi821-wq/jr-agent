@@ -35,6 +35,7 @@
 <link rel="stylesheet" href="styleguide.css">
 <link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="workspace-settings.css">
+<link rel="stylesheet" href="workspace-panel.css">
 <link rel="stylesheet" href="connect.css">
 <link rel="stylesheet" href="connect-mail.css">
 <link rel="stylesheet" href="guide.css">
@@ -203,7 +204,7 @@
 <p id="ws-status" role="status">正在读取设置…</p>
 <div id="ws-settings" hidden>
 <nav class="section-nav" role="tablist" aria-label="设置分类">
-<button type="button" id="ws-tab-gfs" role="tab" aria-controls="ws-gfs" aria-selected="false" tabindex="-1">GFS 连接</button><button type="button" id="ws-tab-scope" role="tab" aria-controls="ws-scope" aria-selected="false" tabindex="-1">站点范围</button><button type="button" id="ws-tab-schedule" role="tab" aria-controls="ws-schedule" aria-selected="false" tabindex="-1">运营计划</button><button type="button" id="ws-tab-pilot" role="tab" aria-controls="ws-pilot" aria-selected="false" tabindex="-1">IRMAA</button><button type="button" id="ws-tab-mcp" role="tab" aria-controls="ws-mcp" aria-selected="false" tabindex="-1">MCP 访问</button>
+<button type="button" id="ws-tab-gfs" role="tab" aria-controls="ws-gfs" aria-selected="false" tabindex="-1">GFS 连接</button><button type="button" id="ws-tab-scope" role="tab" aria-controls="ws-scope" aria-selected="false" tabindex="-1">站点范围</button><button type="button" id="ws-tab-schedule" role="tab" aria-controls="ws-schedule" aria-selected="false" tabindex="-1">运营计划</button><button type="button" id="ws-tab-mcp" role="tab" aria-controls="ws-mcp" aria-selected="false" tabindex="-1">MCP 访问</button>
 </nav>
 <section id="ws-gfs" role="tabpanel" aria-labelledby="ws-tab-gfs" hidden><h2>GFS 站群连接</h2><form id="ws-form-gfs">
 
@@ -229,9 +230,9 @@
 </form></section>
 <section id="ws-schedule" role="tabpanel" aria-labelledby="ws-tab-schedule" hidden><h2>运营计划</h2><form id="ws-form-schedule">
 
-<label class="check"><input type="checkbox" id="ws-ops-enabled">启用运营计划</label>
-<label class="check"><input type="checkbox" id="ws-ops-search">后台同步 Google / Bing</label><p id="ws-ops-search-status" class="hint">需要先连接搜索数据来源，与 GFS 的 PVUV 分开。关闭后，已开始的同步仍可能完成。</p>
-<label class="check"><input type="checkbox" id="ws-ops-keyword">包含每月关键词观察</label>
+<label class="ws-check-row"><input type="checkbox" id="ws-ops-enabled"><span>启用运营计划</span></label>
+<label class="ws-check-row"><input type="checkbox" id="ws-ops-search"><span>后台同步 Google / Bing</span></label><p id="ws-ops-search-status" class="hint">需要先连接搜索数据来源，与 GFS 的 PVUV 分开。关闭后，已开始的同步仍可能完成。</p>
+<label class="ws-check-row"><input type="checkbox" id="ws-ops-keyword"><span>包含每月关键词观察</span></label>
 <div class="grid"><label>执行时间（北京时间） <input id="ws-ops-time" type="time" value="18:00" required></label>
 <label>竞品任务 <select id="ws-ops-competitor-day"></select></label>
 <label>外链任务 <select id="ws-ops-backlink-day"></select></label>
@@ -239,19 +240,9 @@
 
 <div class="save"><button type="submit">保存本分类</button><p role="status" id="ws-status-schedule"></p></div>
 </form></section>
-<section id="ws-pilot" role="tabpanel" aria-labelledby="ws-tab-pilot" hidden><h2>IRMAA 单站连接（可选）</h2><form id="ws-form-pilot">
-
-<label>Search Console 属性<input id="ws-pilot-property" placeholder="sc-domain:irmaacalc.xyz" autocomplete="off" spellcheck="false"></label>
-<label>单站 GFS MCP 地址<input id="ws-pilot-url" type="url" placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false"></label>
-<p id="ws-pilot-endpoint-status" class="hint"></p><p id="ws-pilot-token-status" class="hint"></p>
-<label>单站令牌操作<select id="ws-pilot-action"><option value="keep">不更改</option><option value="replace">设置 / 替换</option><option value="clear">清除已保存令牌</option></select></label>
-<label id="ws-pilot-secret-row" hidden>新令牌<input id="ws-pilot-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
-<p class="hint">单站地址留空保留原连接；填写新地址时，请设置新令牌或显式清除旧令牌。</p>
-<div class="save"><button type="submit">保存本分类</button><p role="status" id="ws-status-pilot"></p></div>
-</form></section>
 <section id="ws-mcp" role="tabpanel" aria-labelledby="ws-tab-mcp" hidden><h2>外部 MCP 访问</h2><form id="ws-form-mcp">
 
-<label class="check"><input type="checkbox" id="ws-ops-writes">允许 MCP 写入运营台账（不会修改网站或发布）</label>
+<label class="ws-check-row"><input type="checkbox" id="ws-ops-writes"><span>允许 MCP 写入运营台账（不会修改网站或发布）</span></label>
 <p id="ws-mcp-token-status" class="hint"></p>
 <label>MCP 访问令牌操作<select id="ws-mcp-action"><option value="keep">不更改</option><option value="replace">设置 / 替换</option><option value="clear">清除令牌并断开现有客户端访问</option></select></label>
 <label id="ws-mcp-secret-row" hidden>新令牌<input id="ws-mcp-secret" type="password" autocomplete="new-password" spellcheck="false" minlength="32" maxlength="128" pattern="[A-Za-z0-9_\-]{32,128}"></label>
@@ -262,6 +253,31 @@
 </div>
 </template>
 
+<template id="gfs-portfolio-template">
+<section class="hero" aria-labelledby="gfp-title"><div><p class="eyebrow">GFS · 站群工作台</p><h2 id="gfp-title">GFS 引擎</h2><p>查看授权引擎的站点、发布版本和访问数据。</p></div><button id="gfp-reload" type="button">刷新列表</button></section>
+<div id="gfp-stats" class="stats" aria-label="站点统计" hidden></div>
+<section class="inventory" aria-labelledby="gfp-inventory-title">
+<div class="section-head"><div><p class="eyebrow">站点清单</p><h2 id="gfp-inventory-title">浏览站点</h2></div><div class="filters" id="gfp-filters" hidden><label>引擎<select id="gfp-engine" aria-label="引擎"></select></label><label>搜索站点<input id="gfp-query" type="search" placeholder="站名或域名"></label></div></div>
+<p id="gfp-notice" role="status" class="notice">正在加载站点…</p><div id="gfp-groups"></div>
+</section>
+<details id="gfp-connect" class="guide"><summary>连接 GFS 引擎</summary><p><a href="#/settings?section=workspace">打开网页设置</a>，填写 GFS 网关与只读令牌；保存后刷新。一个网关可以发现多个已授权的引擎。</p></details>
+<dialog id="gfp-site-dialog" aria-labelledby="gfp-site-title">
+<div class="dialog-head"><div><p class="eyebrow">站点详情</p><h2 id="gfp-site-title"></h2></div><button id="gfp-site-close" type="button">关闭</button></div>
+<div id="gfp-site-detail" aria-live="polite"></div>
+</dialog>
+</template>
+<template id="ops-dashboard-template">
+<section class="hero" aria-labelledby="opsv-title"><div><p class="eyebrow">只读运营视图</p><h2 id="opsv-title">站点进展</h2><p>看最近做了什么、采集到了什么，以及哪些任务仍待运行。</p></div><button id="opsv-reload" type="button">刷新</button></section>
+  <section class="selector" aria-label="站点筛选" hidden><label for="opsv-site">按站点查看</label><select id="opsv-site"><option value="">全部站点</option></select></section>
+  <p id="opsv-notice" role="status" class="notice">正在加载运营数据…</p>
+  <div id="opsv-sections" hidden>
+    <section aria-labelledby="opsv-highlights-title"><h2 id="opsv-highlights-title">最近动态</h2><div class="cards" id="opsv-highlights"></div></section>
+    <section aria-labelledby="opsv-history-title"><h2 id="opsv-history-title">优化与发布记录</h2><div id="opsv-history"></div></section>
+    <section aria-labelledby="opsv-jobs-title"><h2 id="opsv-jobs-title">任务计划</h2><p class="hint">计划时间不等于已执行。已运行或已采集的结果须以实际记录为准。</p><div id="opsv-jobs" class="cards"></div></section>
+  </div>
+</template>
+<script src="gfs-portfolio.js"></script>
+<script src="ops-dashboard.js"></script>
 <script src="app.js"></script>
 <script src="board.js"></script>
 <script src="traffic-site.js"></script>

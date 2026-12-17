@@ -26,6 +26,10 @@ const sites = [
   {engineId:'eng_alpha',id:'s_same',name:'Alpha Portal',domain:'example.com'},
   {engineId:'eng_beta',id:'s_same',name:'Beta Portal',domain:'example.com'},
   {engineId:'eng_beta',id:'s_third',name:'Beta News',domain:'example.org'},
+  {engineId:'eng_beta',id:'s_irmaa',name:'IRMAA Calc',domain:'irmaacalc.xyz',liveVersion:11},
+  ...Array.from({length:15},(_,i)=>({engineId:'eng_alpha',id:'s_long_'+i,
+    name:'长名称回归验证 '+i+' · A genuinely wide GFS website title with long fragments that must wrap normally',
+    domain:'project-with-a-very-long-domain-identifier-'+i+'.example.net'})),
 ];
 const token = 'browser-test-secret-ABCDEF_1234567890';
 const endpointPath = '/hidden-endpoint-path';
@@ -37,18 +41,31 @@ const app = spawn(process.execPath,['src/server.mjs'],{env,cwd:root,stdio:['igno
 let stderr='', discoveries=0, catalog=sites;
 app.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-5000);});
 const deny = {'x-frame-options':'DENY','content-security-policy':"frame-ancestors 'none'"};
+const json = (res,value) => { res.writeHead(200,{...deny,'content-type':'application/json'}); res.end(JSON.stringify(value)); };
 const proxy = createServer((req,res)=>{
   if (req.method==='GET' && req.url==='/api/gfs/portfolio') {
     discoveries++;
     res.writeHead(200,{...deny,'content-type':'application/json'});
     res.end(JSON.stringify({status:'ready',engines,sites:catalog})); return;
   }
+  if (req.method==='GET' && req.url.startsWith('/api/gfs/portfolio/site?')) {
+    const q=new URL(req.url,upstream).searchParams;
+    assert.equal(q.get('period'),'7d');
+    json(res,{status:'ready',site:{liveVersion:11},release:{status:'ready',liveVersion:11},
+      pvuv:{status:'ready',pv:1456,uv:95,uvClean:83,sessions:99}});
+    return;
+  }
+  if (req.method==='GET' && req.url==='/api/system-update') {
+    json(res,{enabled:true,canUpgrade:false,state:'current',current:'v1.0.1',latest:{version:'v1.0.1'}});
+    return;
+  }
   // Normalize the same-origin loopback fixture only; all settings data/API
   // responses and storage are real. Keep the browser's Sec-Fetch-Site.
   const headers={...req.headers,host:'127.0.0.1:'+port};
   if(headers.origin==='http://127.0.0.1:'+proxy.address().port) headers.origin=upstream;
   const client=request(upstream+req.url,{method:req.method,headers},remote=>{
-    res.writeHead(remote.statusCode,{...remote.headers,...deny}); remote.pipe(res);
+    const csp=[remote.headers['content-security-policy'],deny['content-security-policy']].filter(Boolean).join('; ');
+    res.writeHead(remote.statusCode,{...remote.headers,...deny,'content-security-policy':csp}); remote.pipe(res);
   });
   client.on('error',()=>{res.writeHead(502); res.end();});
   req.pipe(client);
@@ -139,7 +156,102 @@ try {
   await phone.getByRole('tab',{name:'GFS 连接',exact:true}).waitFor({state:'visible'});
   assert.equal(await phone.locator('iframe').count(),0);
   assert.ok(await phone.getByRole('button',{name:'保存本分类',exact:true}).isVisible());
-  console.log('Native settings, selected Projects, credentials, and mobile validated under DENY.');
+  await phone.close();
+
+  // Select all authorized sites once in the isolated fixture so both the
+  // scope page and the original Projects page carry the full real-world load.
+  catalog=sites;
+  await page.goto(address+'/#/settings?section=workspace');
+  await page.getByRole('tab',{name:'站点范围',exact:true}).click();
+  await page.locator('#ws-discover').click();
+  const checks=page.locator('#ws-site-picker input[type=checkbox]');
+  await checks.last().waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelectorAll('#ws-site-picker input').length===19);
+  for (const checkbox of await checks.all()) await checkbox.check();
+  const scopeSaved=page.waitForResponse(r=>r.url().endsWith('/api/workspace/settings') && r.request().method()==='POST');
+  await page.locator('#ws-form-scope button[type=submit]').click();
+  assert.equal((await scopeSaved).status(),200);
+
+  for (const width of [1440,390]) for (const theme of ['light','dark']) {
+    const layout=await browser.newPage({viewport:{width,height:860},isMobile:width===390,hasTouch:width===390});
+    await layout.addInitScript(t=>localStorage.setItem('jot-theme-v3',t),theme);
+    await layout.goto(address+'/#/settings?section=workspace');
+    await layout.getByRole('tab',{name:'站点范围',exact:true}).click();
+    assert.equal(await layout.locator('html').getAttribute('data-theme'),theme);
+    const geometry=await layout.locator('#ws-site-picker label').evaluateAll(rows=>rows.map(row=>{
+      const r=row.getBoundingClientRect(), t=row.querySelector('span').getBoundingClientRect();
+      const cb=row.querySelector('input'), c=cb.getBoundingClientRect();
+      return {labelTop:r.top,labelBottom:r.bottom,right:r.right,textWidth:t.width,textLeft:t.left,
+        textRight:t.right,textBottom:t.bottom,controlRight:c.right,checked:cb.checked,
+        native: getComputedStyle(row,'::after').content==='none' && getComputedStyle(cb).appearance==='auto'};
+    }));
+    assert.equal(geometry.length,19,`site row count ${width}/${theme}`);
+    const collisions=geometry.filter((row,i)=>row.textWidth<130 || row.textLeft<row.controlRight ||
+      row.textRight>row.right+1 || row.textBottom>row.labelBottom+1 ||
+      (i>0 && geometry[i-1].textBottom>row.labelTop+1) || !row.native || !row.checked);
+    assert.deepEqual(collisions,[],`site layout overlap ${width}/${theme}`);
+    await layout.getByRole('tab',{name:'运营计划',exact:true}).click();
+    assert.ok(await layout.locator('#ws-ops-time').isVisible());
+    await layout.getByRole('tab',{name:'MCP 访问',exact:true}).click();
+    assert.ok(await layout.locator('#ws-mcp-action').isVisible());
+    const mcp=await layout.locator('#ws-ops-writes').evaluate(input=>{
+      const label=input.closest('label'), box=label.getBoundingClientRect();
+      const text=label.querySelector('span').getBoundingClientRect();
+      const later=['ws-mcp-token-status','ws-mcp-action','ws-mcp-notice','ws-status-mcp'].map(id=>document.getElementById(id).getBoundingClientRect());
+      return {width:text.width, overlap:Math.max(...later.map(rect=>box.bottom-rect.top)),
+        contained:text.bottom<=box.bottom+1 && text.left>=input.getBoundingClientRect().right,
+        native:getComputedStyle(label,'::after').content==='none' && getComputedStyle(input).appearance==='auto'};
+    });
+    assert.ok(mcp.width>130 && mcp.overlap<=1 && mcp.contained && mcp.native,`MCP layout ${width}/${theme}: ${JSON.stringify(mcp)}`);
+    assert.equal(await layout.getByRole('tab',{name:'IRMAA',exact:true}).count(),0);
+    assert.equal(await layout.locator('iframe').count(),0);
+    assert.ok(await layout.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+
+    await layout.goto(address+'/#/overview?source=gfs');
+    await layout.getByRole('button',{name:'查看 IRMAA Calc 的详情',exact:true}).waitFor({state:'visible'});
+    assert.equal(await layout.locator('#gfp-groups article').count(),19);
+    await layout.getByRole('button',{name:'查看 IRMAA Calc 的详情',exact:true}).click();
+    const detail=layout.getByRole('dialog',{name:'IRMAA Calc',exact:true});
+    await detail.getByText('1,456',{exact:true}).waitFor({state:'visible'});
+    const dialog=await detail.boundingBox();
+    assert.ok(dialog.x>=0 && dialog.y>=0 && dialog.x+dialog.width<=width+1 && dialog.y+dialog.height<=861);
+    await detail.getByRole('button',{name:'关闭',exact:true}).click();
+    await layout.locator('#gfp-query').fill('IRMAA');
+    assert.equal(await layout.locator('#gfp-groups article').count(),1);
+    await layout.locator('#gfp-engine').selectOption('eng_alpha');
+    assert.match(await layout.locator('#gfp-notice').innerText(),/没有符合/);
+    assert.equal(await layout.locator('iframe').count(),0);
+
+    await layout.goto(address+'/#/todos?section=ops');
+    await layout.getByText('任务计划',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await layout.locator('#opsv-site option').count(),20);
+    await layout.locator('#opsv-site').selectOption(JSON.stringify(['eng_beta','s_irmaa']));
+    await layout.getByText('优化与发布记录',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await layout.locator('iframe').count(),0);
+
+    await layout.goto(address+'/#/traffic?section=irmaa');
+    await layout.getByRole('heading',{name:'流量',exact:true}).waitFor({state:'visible'});
+    assert.equal(new URL(layout.url()).hash,'#/traffic');
+    assert.equal(await layout.getByRole('link',{name:/IRMAA 漏斗/}).count(),0);
+    assert.equal(await layout.locator('iframe[src*="dot-ir-analytics"]').count(),0);
+
+    await layout.goto(address+'/#/projects');
+    const group=layout.locator('[data-pj-gfs]');
+    await group.getByText('IRMAA Calc',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await group.locator('[data-gfs-project]').count(),19);
+
+    await layout.goto(address+'/#/settings?section=system');
+    await layout.getByRole('heading',{name:'系统更新',exact:true}).waitFor({state:'visible'});
+    await layout.getByText('当前已是最新版本。',{exact:true}).waitFor({state:'visible'});
+    await layout.getByRole('button',{name:'检查更新',exact:true}).click();
+    await layout.getByText('当前已是最新版本。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await layout.getByRole('button',{name:'申请更新',exact:true}).count(),0);
+    assert.equal(await layout.locator('#sideNav').count(),1);
+    for(const tab of ['overview','todos','traffic','projects','settings'])
+      assert.equal(await layout.locator(`#sideNav a[data-tab="${tab}"]`).count(),1);
+    await layout.close();
+  }
+  console.log('Passed native settings (four modules), 19-site geometry, GFS detail/filter, operations, ordinary traffic, projects and system update at 1440/390 light/dark under DENY.');
 } finally {
   await browser?.close();
   if(proxy.listening) await new Promise(resolve=>proxy.close(resolve));

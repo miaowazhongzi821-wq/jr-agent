@@ -1,18 +1,6 @@
 'use strict';
-(() => {
-  if (new URLSearchParams(window.location.search).get('embedded') === '1') {
-    document.documentElement.classList.add('workspace-embedded');
-    let sameOriginHost = false;
-    try { sameOriginHost = window.top !== window && window.top.location.origin === window.location.origin; }
-    catch { /* Do not navigate cross-origin frame hosts. */ }
-    if (sameOriginHost) {
-      for (const link of document.querySelectorAll('a[data-workspace-route]')) {
-        link.href = ({gfs: '/#/overview?source=gfs', ops: '/#/todos?section=ops', settings: '/#/settings?section=workspace'})[link.dataset.workspaceRoute];
-        link.target = '_top';
-      }
-    }
-  }
-const $ = (id) => document.getElementById(id);
+function initGfsPortfolio(root, lifetime) {
+const $ = id => root.querySelector('#gfp-' + id);
 const el = (tag, value, cls) => { const node = document.createElement(tag); node.textContent = value ?? ''; if (cls) node.className = cls; return node; };
 const value = (x) => (typeof x === 'string' || typeof x === 'number') ? String(x) : '';
 const record = (x) => x && typeof x === 'object' && !Array.isArray(x);
@@ -38,8 +26,9 @@ const msg = (state) => ({
   partial:'部分引擎未能返回站点。下方为已加载的结果。'
 }[state] || '');
 const get = async (path, signal) => {
-  const r = await fetch(path, {signal, headers:{Accept:'application/json'}});
+  const r = await fetch(path, {signal:AbortSignal.any([signal,lifetime]), cache:'no-store', credentials:'same-origin', headers:{Accept:'application/json'}});
   const result = await r.json();
+  lifetime.throwIfAborted();
   if (!record(result) || (!r.ok && !['not_configured','partial'].includes(result.status))) throw Error();
   return result;
 };
@@ -126,16 +115,8 @@ const showSite = async (site) => {
   $('site-title').textContent = title(site);
   panel.replaceChildren(el('p', '正在加载版本和访问数据…'));
   const dialog = $('site-dialog');
-  // The shell grows the iframe with the full inventory. Its viewport center may be
-  // outside the visible browser window, so cap and reveal the native dialog there.
-  const frame = window.frameElement;
-  if (frame) dialog.style.maxHeight = Math.max(180, window.parent.innerHeight - 64) + 'px';
   if (!dialog.open) dialog.showModal();
-  if (frame) requestAnimationFrame(() => {
-    if (!dialog.open || !frame.isConnected) return;
-    const rect = dialog.getBoundingClientRect();
-    window.parent.scrollBy(0, frame.getBoundingClientRect().top + rect.top - Math.max(18, (window.parent.innerHeight - rect.height) / 2));
-  });
+
   try {
     const qs = new URLSearchParams({id:value(site.id), engineId:value(site.engineId), period:'7d'});
     const result = await get('/api/gfs/portfolio/site?' + qs, request.signal);
@@ -171,5 +152,10 @@ $('site-dialog').addEventListener('close', () => detailRequest?.abort());
 $('engine').addEventListener('change', render);
 $('query').addEventListener('input', render);
 $('reload').addEventListener('click', reload);
+lifetime.addEventListener('abort', () => {
+  inventoryRequest?.abort();
+  detailRequest?.abort();
+  if ($('site-dialog').open) $('site-dialog').close();
+}, {once:true});
 reload();
-})();
+}

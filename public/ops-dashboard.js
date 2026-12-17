@@ -1,18 +1,6 @@
 'use strict';
-(() => {
-  if (new URLSearchParams(window.location.search).get('embedded') === '1') {
-    document.documentElement.classList.add('workspace-embedded');
-    let sameOriginHost = false;
-    try { sameOriginHost = window.top !== window && window.top.location.origin === window.location.origin; }
-    catch { /* Do not navigate cross-origin frame hosts. */ }
-    if (sameOriginHost) {
-      for (const link of document.querySelectorAll('a[data-workspace-route]')) {
-        link.href = ({gfs: '/#/overview?source=gfs', ops: '/#/todos?section=ops', settings: '/#/settings?section=workspace'})[link.dataset.workspaceRoute];
-        link.target = '_top';
-      }
-    }
-  }
-  const $ = id => document.getElementById(id);
+function initOpsDashboard(root, lifetime) {
+const $ = id => root.querySelector('#opsv-' + id);
   const str = x => typeof x === 'string' || typeof x === 'number' ? String(x) : '';
   const list = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' && !Array.isArray(v)) : [];
   const node = (tag, text, cls) => { const v = document.createElement(tag); v.textContent = str(text); if (cls) v.className = cls; return v; };
@@ -106,21 +94,22 @@
     const query = chosen ? '?' + new URLSearchParams({engineId:str(chosen.engineId),siteId:str(chosen.siteId)}) : '';
     $('reload').disabled = true; $('sections').hidden = true; notice('正在加载运营数据…');
     try {
-      const response = await fetch('/api/ops/dashboard' + query,{signal:current.signal,headers:{Accept:'application/json'}});
+      const response = await fetch('/api/ops/dashboard' + query,{signal:AbortSignal.any([current.signal,lifetime]),cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
       const result = await response.json();
-      if (current.signal.aborted) return;
+      if (current.signal.aborted || lifetime.aborted) return;
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error();
       if (!response.ok && !['partial','not_configured'].includes(result.status)) throw Error();
       if (!chosen) setSites(list(result.sites));
       notice(noticeLabels.get(result.status) || '');
       if (result.status !== 'error') render(result);
     } catch {
-      if (!current.signal.aborted) notice(noticeLabels.get('error'));
+      if (!current.signal.aborted && !lifetime.aborted) notice(noticeLabels.get('error'));
     } finally {
       if (active === current) $('reload').disabled = false;
     }
   }
   siteSelector.addEventListener('change', load);
   $('reload').addEventListener('click', load);
+  lifetime.addEventListener('abort', () => active?.abort(), {once:true});
   load();
-})();
+}

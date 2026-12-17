@@ -8,7 +8,7 @@ html:not(.pv-on) [data-st-workspace]>.module-private-note { display:none; }
 .native-workspace-settings .section-nav,.native-workspace-settings .actions { display:flex; flex-wrap:wrap; gap:.45rem; margin-block:.85rem; }
 .native-workspace-settings section { padding:clamp(.9rem,3vw,1.5rem); border:1px solid var(--line); background:var(--raise); margin-block:.85rem; border-radius:12px; }
 .native-workspace-settings h2 { font-size:1.15rem; margin:0 0 .7rem; }
-.native-workspace-settings label:not(.check) { display:grid; gap:.3rem; margin-block:.65rem; }
+.native-workspace-settings label:not(.ws-check-row) { display:grid; gap:.3rem; margin-block:.65rem; }
 .native-workspace-settings :is(input,select,button) { font:inherit; color:var(--ink); }
 .native-workspace-settings :is(input:not([type=checkbox]),select,button) { border:1px solid var(--line); border-radius:.55rem; background:var(--fill); padding:.55rem .7rem; }
 .native-workspace-settings :is(input:not([type=checkbox]),select) { inline-size:min(100%,31rem); min-inline-size:0; }
@@ -17,8 +17,9 @@ html:not(.pv-on) [data-st-workspace]>.module-private-note { display:none; }
 .native-workspace-settings .section-nav button[aria-selected=true] { border-color:var(--ink-3); background:var(--fill-2); font-weight:700; }
 .native-workspace-settings .save { margin-top:1rem; }
 .native-workspace-settings .save button { background:var(--fill-2); font-weight:650; }
-.native-workspace-settings .check { display:flex; gap:.55rem; align-items:flex-start; margin-block:.7rem; }
-.native-workspace-settings input[type=checkbox] { inline-size:1.12rem; block-size:1.12rem; flex:none; }
+.native-workspace-settings .ws-check-row { display:grid; grid-template-columns:1.12rem minmax(0,1fr); gap:.55rem; align-items:start; min-width:0; margin-block:.7rem; line-height:1.5; }
+.native-workspace-settings .ws-check-row > span { min-width:0; overflow-wrap:anywhere; }
+.native-workspace-settings input[type=checkbox] { inline-size:1.12rem; block-size:1.12rem; margin:.15em 0 0; accent-color:var(--ink); }
 .native-workspace-settings .site-option { border:1px solid var(--line); border-radius:.55rem; padding:.6rem; overflow-wrap:anywhere; }
 .native-workspace-settings .site-option small { display:block; color:var(--ink-3); }
 .native-workspace-settings details { border-top:1px solid var(--line); padding-top:.7rem; margin-top:.85rem; }

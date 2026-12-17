@@ -1,15 +1,52 @@
-/* Match the original shell when mounted as a same-origin panel. */
-:root[data-host-theme] .hero { padding: clamp(.9rem, 3vw, 1.6rem); margin-top: 1rem; border-radius: .8rem; }
-:root[data-host-theme] .hero h1 { font-size: clamp(1.35rem, 5vw, 2rem); }
-:root[data-host-theme] .shell { padding-inline: clamp(.72rem, 3vw, 1.65rem); }
-:root[data-host-theme="dark"] {
-  color-scheme: dark; background: #211f1d; color: #f0ede7;
-  --line: #423e38; --muted: #b6b2a9; --quiet: #b6b2a9; --accent: #94d7b9;
+/* Native GFS and operations panels inherit the workspace theme. */
+html.pv-on .native-workspace-panel,
+.native-workspace-panel[hidden], .native-workspace-panel [hidden] { display:none!important; }
+html:not(.pv-on) .module-content > .module-private-note { display:none; }
+.native-workspace-panel { min-width:0; }
+.native-workspace-panel :is(h2,h3,h4,p) { margin:0; }
+.native-workspace-panel :is(h2,h3,h4,.domain,.hint,.summary,.refs) { overflow-wrap:anywhere; }
+.native-workspace-panel a { text-decoration:underline; text-underline-offset:.15em; }
+.native-workspace-panel :is(button,input,select) { font:inherit; color:var(--ink); border:1px solid var(--line); background:var(--fill); border-radius:.55rem; padding:.5rem .65rem; min-width:0; max-width:100%; }
+.native-workspace-panel button { cursor:pointer; font-weight:600; min-height:2.5rem; }
+.native-workspace-panel button:hover:not(:disabled) { background:var(--fill-2); }
+.native-workspace-panel button:disabled { cursor:wait; opacity:.55; }
+.native-workspace-panel :is(a,button,input,select,summary):focus-visible { outline:2px solid var(--now); outline-offset:2px; }
+.native-workspace-panel :is(.hero,.section-head,.card-head,.card-foot,.dialog-head,.selector) { display:flex; justify-content:space-between; align-items:center; gap:.65rem; flex-wrap:wrap; min-width:0; }
+.native-workspace-panel :is(.hero,.notice,.guide,.empty,.metric,.card,.tile,.entry) { background:var(--raise); border:1px solid var(--line); border-radius:.75rem; padding:clamp(.7rem,2vw,1rem); }
+.native-workspace-panel .hero { margin-block:.85rem 1rem; }
+.native-workspace-panel .hero h2 { font-size:clamp(1.2rem,3vw,1.55rem); margin-block:.15rem .25rem; }
+.native-workspace-panel :is(.eyebrow,.hint,.muted,.group h3 span,.metric span,.notice,.empty) { color:var(--ink-3); font-size:.875rem; }
+.native-workspace-panel .eyebrow { font-weight:650; letter-spacing:.08em; }
+.native-workspace-panel :is(.stats,.cards) { display:grid; gap:.65rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); margin-block:.7rem; }
+.native-workspace-panel .stats { grid-template-columns:repeat(auto-fit,minmax(min(100%,7.75rem),1fr)); }
+.native-workspace-panel :is(.metric,.card) { display:grid; gap:.4rem; min-width:0; }
+.native-workspace-panel .metric strong { font-size:1.35rem; }
+.native-workspace-panel .inventory { margin-block:1.1rem; }
+.native-workspace-panel .filters { display:flex; flex-wrap:wrap; gap:.6rem; min-width:0; }
+.native-workspace-panel .filters label { display:grid; gap:.2rem; color:var(--ink-3); font-size:.85rem; grid-template-columns:minmax(0,1fr); }
+.native-workspace-panel .filters :is(input,select) { width:100%; }
+.native-workspace-panel .group h3 { display:flex; gap:.55rem; align-items:baseline; margin:.9rem 0 .3rem; }
+.native-workspace-panel .badge { color:var(--ink-2); background:var(--fill-2); font-size:.8rem; padding:.2rem .45rem; border-radius:2rem; }
+.native-workspace-panel .card-foot { border-top:1px solid var(--line); padding-top:.45rem; }
+.native-workspace-panel .guide summary { cursor:pointer; font-weight:650; }
+.native-workspace-panel :is(.guide p,.notice,.empty) { margin-top:.45rem; }
+.native-workspace-panel dialog { position:fixed; width:min(36rem,calc(100% - 1.25rem)); max-height:calc(100dvh - 1.25rem); margin:auto; overflow:auto; border:1px solid var(--line); border-radius:.85rem; padding:1rem; background:var(--raise); color:var(--ink); }
+.native-workspace-panel dialog::backdrop { background:#0009; }
+.native-workspace-panel dialog :is(h3,.dialog-head) { margin-bottom:.7rem; }
+.native-workspace-panel dialog button { white-space:nowrap; }
+.native-workspace-panel .selector { justify-content:flex-start; margin-bottom:.6rem; }
+.native-workspace-panel .selector select { min-width:min(100%,12rem); }
+.native-workspace-panel #opsv-sections > section { margin-block:1.2rem; }
+.native-workspace-panel :is(.entry,.tile) { min-width:0; overflow-wrap:anywhere; }
+.native-workspace-panel .entry + .entry { margin-top:.55rem; }
+.native-workspace-panel .entry > p + :is(p,h3),.native-workspace-panel .entry h3 + p { margin-top:.35rem; }
+.native-workspace-panel .tile > * + * { margin-top:.35rem; }
+.native-workspace-panel .summary { white-space:pre-wrap; }
+.native-workspace-panel .warning { color:var(--now); font-size:.875rem; }
+.native-workspace-panel .needs-attention { border-color:var(--now); }
+.native-workspace-panel .refs { padding-left:1.3rem; margin:.5rem 0 0; font-size:.875rem; }
+.native-workspace-panel .refs li + li { margin-top:.3rem; }
+@media (max-width:540px) {
+  .native-workspace-panel .filters { width:100%; }
+  .native-workspace-panel .filters label { flex:1 1 8rem; min-width:0; }
 }
-:root[data-host-theme="dark"] :is(section:not(.hero):not(.inventory):not(.selector),.metric,.card,.tile,.entry,dialog,.guide,.notice,.empty,.section-nav button,.site-option) {
-  background: #2a2825; color: #f0ede7;
-}
-:root[data-host-theme="dark"] :is(button,input:not([type="checkbox"]),select) {background: #33312d; color: #f0ede7; border-color: #58534b;}
-:root[data-host-theme="dark"] :is(button:hover:not(:disabled),.section-nav button[aria-selected=true]) {background:#414b43;border-color:#83bda3;}
-:root[data-host-theme="dark"] :is(a,.eyebrow) {color:#94d7b9;}
-:root[data-host-theme="dark"] :is(.hint,.intro p) {color:#b6b2a9;}

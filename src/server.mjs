@@ -83,7 +83,7 @@ const LEGACY_WORKSPACE_PAGES = new Map([
   ['/gfs-portfolio.html', '/#/overview?source=gfs'],
   ['/ops-dashboard.html', '/#/todos?section=ops'],
   ['/workspace-settings.html', '/#/settings?section=workspace'],
-  ['/dot-ir-analytics.html', '/#/traffic?section=irmaa'],
+  ['/dot-ir-analytics.html', '/#/traffic'],
 ]);
 let portfolioRequests = 0;
 const MAIN_PORT = Number(process.env.JOT_MAIN_PORT || 8766);
@@ -1321,7 +1321,7 @@ const server = http.createServer(async (req, res) => {
   // script-src 的 'wasm-unsafe-eval'，解 meshopt / zstd 压过的模型（解码器是内嵌的 WebAssembly）。只许编译 WebAssembly，不放开 eval
   const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'";
   const workspaceRoute = LEGACY_WORKSPACE_PAGES.get(pathname);
-  if (workspaceRoute && (pathname === '/workspace-settings.html' || url.searchParams.get('embedded') !== '1')) {
+  if (workspaceRoute) {
     res.writeHead(302, { Location: workspaceRoute, 'Cache-Control': 'no-store' });
     return res.end();
   }

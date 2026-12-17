@@ -94,7 +94,7 @@ function renderSites() {
   picker.replaceChildren();
   for (const [id,site] of items) {
     const label = el('label');
-    label.className='check site-option';
+    label.className='ws-check-row site-option';
     const cb = el('input'); cb.type='checkbox'; cb.checked=selected.has(id);
     cb.addEventListener('change',() => {
       if (cb.checked) selected.set(id,site); else selected.delete(id);
@@ -107,15 +107,10 @@ function renderSites() {
 }
 function hydrate(r, module = 'all') {
   const use = key => module === 'all' || module === key;
-  const gfs = r.gfs || {}, ops = r.ops || {}, pilot = r.pilot || {};
+  const gfs = r.gfs || {}, ops = r.ops || {};
   if (use('gfs')) {
   $('gfs-url').value = '';
   say('gfs-endpoint-status',gfs.endpointConfigured ? '已配置站群地址：'+(str(gfs.host)||'地址已隐藏') : '尚未配置站群地址。');
-  }
-  if (use('pilot')) {
-  $('pilot-property').value = str(pilot.gscProperty);
-  $('pilot-url').value = '';
-  say('pilot-endpoint-status',pilot.gfsEndpointConfigured ? '已配置单站地址：'+(str(pilot.gfsHost)||'地址已隐藏') : '尚未配置单站地址。');
   }
   if (use('mcp')) $('ops-writes').checked = ops.allowWrites === true;
   if (use('schedule')) {
@@ -130,7 +125,7 @@ function hydrate(r, module = 'all') {
   $('ops-search').disabled = !searchAvailable;
   say('ops-search-status',(searchAvailable ? '' : '请先连接 Google Search Console 或 Bing。')+'搜索同步与 GFS 的 PVUV 分开。关闭后，已开始的同步仍可能完成。');
   }
-  for (const [prefix,configured] of [['gfs',gfs.tokenConfigured],['pilot',pilot.gfsTokenConfigured],['mcp',r.mcp?.tokenConfigured]]) {
+  for (const [prefix,configured] of [['gfs',gfs.tokenConfigured],['mcp',r.mcp?.tokenConfigured]]) {
     if (!use(prefix)) continue;
     say(prefix+'-token-status',configured === true ? '令牌已配置，不显示原值。' : '尚未配置令牌。');
     $(prefix+'-action').value = 'keep'; credentials(prefix);
@@ -151,7 +146,6 @@ async function call(path,options) {
   return data;
 }
 $('gfs-action').addEventListener('change',() => credentials('gfs'));
-$('pilot-action').addEventListener('change',() => credentials('pilot'));
 $('mcp-action').addEventListener('change',() => credentials('mcp'));
 $('generate-token').addEventListener('click',() => {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -208,10 +202,7 @@ function modulePayload(module) {
   if (url && action === 'keep') throw Error('填写新地址时，请同时设置新令牌或选择清除旧令牌。');
   if (!validEndpoint(url)) throw Error('请输入 HTTPS MCP 地址，不含用户名、密码、查询参数或片段。');
   if (action === 'replace' && !secret) throw Error('请输入新令牌，或将令牌操作改回「不更改」。');
-  const data = module === 'gfs' ? { url } : { gscProperty:trim('pilot-property'), gfsUrl:url };
-  if (secret) data[module === 'gfs' ? 'token' : 'gfsToken'] = secret;
-  if (action === 'clear') data[module === 'gfs' ? 'clearToken' : 'clearGfsToken'] = true;
-  return { [module]:data };
+  return { gfs: { url, ...(secret ? { token:secret } : {}), ...(action === 'clear' ? { clearToken:true } : {}) } };
 }
 let saving = false;
 for (const module of modules) $('form-'+module).addEventListener('submit', async e => {
@@ -226,13 +217,13 @@ for (const module of modules) $('form-'+module).addEventListener('submit', async
   const disabled = [...form.elements].filter(input => !input.disabled);
   disabled.forEach(input => { input.disabled = true; });
   say(status,'正在保存…');
-  if (['gfs','pilot','mcp'].includes(module)) $(module+'-secret').value='';
+  if (['gfs','mcp'].includes(module)) $(module+'-secret').value='';
   let saved;
   try {
     const r = await call(settings,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     if (!['ready','ok','saved'].includes(r.status)) throw Error();
-    saved = r.gfs && r.ops && r.pilot ? r : await call(settings);
-    if (!saved.gfs || !saved.ops || !saved.pilot) { saved = null; throw Error(); }
+    saved = r.gfs && r.ops && r.mcp ? r : await call(settings);
+    if (!saved.gfs || !saved.ops || !saved.mcp) { saved = null; throw Error(); }
   } catch {say(status,'未能确认保存。可重试；如需替换令牌，请重新输入。');}
   finally { disabled.forEach(input => { input.disabled = false; }); saving = false; }
   if (saved) {
@@ -243,7 +234,7 @@ for (const module of modules) $('form-'+module).addEventListener('submit', async
 (async () => {
   try {
     const r = await call(settings);
-    if (!r.gfs || !r.ops || !r.pilot) throw Error();
+    if (!r.gfs || !r.ops || !r.mcp) throw Error();
     hydrate(r); $('settings').hidden = false; $('status').hidden = true;
   } catch {say('status','暂时无法读取设置，请刷新重试。');}
 })();

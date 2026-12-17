@@ -44,17 +44,19 @@ test('blank GFS workspace serves the original shell and preserves integrated rou
       ['/gfs-portfolio.html', '/#/overview?source=gfs'],
       ['/ops-dashboard.html', '/#/todos?section=ops'],
       ['/workspace-settings.html', '/#/settings?section=workspace'],
+      ['/dot-ir-analytics.html', '/#/traffic'],
     ]) {
       const redirect = await fetch(url + path, { redirect: 'manual' });
       assert.ok([301, 302, 303, 307, 308].includes(redirect.status), path);
       assert.equal(redirect.headers.get('location'), route);
       const embedded = await fetch(url + path + '?embedded=1', { redirect: 'manual' });
-      if (path === '/workspace-settings.html') {
-        assert.equal(embedded.status, 302);
-        assert.equal(embedded.headers.get('location'), route);
-      } else assert.equal(embedded.status, 200);
+      assert.equal(embedded.status, 302, path);
+      assert.equal(embedded.headers.get('location'), route);
     }
-    assert.equal((await fetch(url + '/gfs-portfolio.js')).status, 200);
+    for (const file of ['/gfs-portfolio.js', '/ops-dashboard.js']) assert.equal((await fetch(url + file)).status, 200);
+    assert.match(shell, /id="gfs-portfolio-template"/);
+    assert.match(shell, /id="ops-dashboard-template"/);
+    assert.doesNotMatch(shell, /ws-tab-pilot|IRMAA 单站连接/);
     const catalog = await fetch(url + '/api/gfs/portfolio');
     assert.equal(catalog.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await catalog.json(), { status: 'not_configured', reason: 'portfolio_read_access_required', engines: [], sites: [] });

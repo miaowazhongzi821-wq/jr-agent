@@ -3275,7 +3275,7 @@ document.addEventListener('click', (ev) => {
   }
 });
 /** 流量页的标题：标题右边是来源开关 */
-const tvHead = (src, lede) => `<div class="page-head"><div class="ph-title"><h1>流量</h1><div class="seg tv-srcsw" role="group" aria-label="看哪个来源">${TV_SRCS.map(([k, label]) => `<button data-tv-src="${k}"${k === src ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div></div>${lede ? `<p class="lede">${lede}</p>` : ''}</div>${workspacePanelNav('traffic')}`;
+const tvHead = (src, lede) => `<div class="page-head"><div class="ph-title"><h1>流量</h1><div class="seg tv-srcsw" role="group" aria-label="看哪个来源">${TV_SRCS.map(([k, label]) => `<button data-tv-src="${k}"${k === src ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div></div>${lede ? `<p class="lede">${lede}</p>` : ''}</div>`;
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('[data-tv-src]');
   if (!b || b.classList.contains('on')) return;
@@ -5061,9 +5061,8 @@ function fadeView() {
 }
 
 const WORKSPACE_PANELS = {
-  overview: { title: '总览', tabs: [['站点数据', '#/overview'], ['GFS 引擎', '#/overview?source=gfs']], frames: { gfs: ['/gfs-portfolio.html', 'GFS 引擎'] } },
-  todos: { title: '待办', tabs: [['任务卡', '#/todos'], ['站点运营', '#/todos?section=ops']], frames: { ops: ['/ops-dashboard.html', '站点运营'] } },
-  traffic: { title: '流量', tabs: [['搜索与访客', '#/traffic'], ['IRMAA 漏斗', '#/traffic?section=irmaa']], frames: { irmaa: ['/dot-ir-analytics.html', 'IRMAA 搜索与漏斗'] } },
+  overview: { title: '总览', tabs: [['站点数据', '#/overview'], ['GFS 引擎', '#/overview?source=gfs']], modules: { gfs: ['gfs-portfolio-template', initGfsPortfolio] } },
+  todos: { title: '待办', tabs: [['任务卡', '#/todos'], ['站点运营', '#/todos?section=ops']], modules: { ops: ['ops-dashboard-template', initOpsDashboard] } },
 };
 function workspacePanelNav(name, active = 0) {
   if (EMBED) return '';
@@ -5072,54 +5071,52 @@ function workspacePanelNav(name, active = 0) {
     `<a href="${url}"${i === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
 }
 
-function mountWorkspaceFrame(container, path, title) {
-  const protectedNote = document.createElement('p');
-  protectedNote.className = 'module-private-note muted';
-  protectedNote.textContent = '展示模式已开启。关闭展示模式后可查看此模块。';
-  const frame = document.createElement('iframe');
-  frame.className = 'module-frame';
-  frame.title = title;
-  const root = document.documentElement;
-  const syncPanel = () => {
-    const active = root.classList.contains('pv-on');
-    frame.hidden = active;
-    protectedNote.hidden = !active;
-    if (!active && !frame.hasAttribute('src')) frame.src = path + '?embedded=1';
-    if (frame.contentDocument?.documentElement) frame.contentDocument.documentElement.dataset.hostTheme = root.dataset.theme || 'dark';
+function mountWorkspacePanel(container, templateId, init) {
+  const template = document.getElementById(templateId);
+  if (!template) return;
+  const shell = document.documentElement;
+  const note = document.createElement('p');
+  note.className = 'module-private-note muted';
+  note.textContent = '展示模式已开启。关闭展示模式后可查看此模块。';
+  const panel = document.createElement('div');
+  panel.className = 'native-workspace-panel';
+  container.append(note, panel);
+  let controller;
+  const clear = () => {
+    controller?.abort();
+    controller = undefined;
+    panel.replaceChildren();
   };
-  const shellObserver = new MutationObserver(syncPanel);
-  shellObserver.observe(root, { attributes: true, attributeFilter: ['class', 'data-theme'] });
-  let resize;
-  frame.addEventListener('load', () => {
-    syncPanel();
-    const panel = frame.contentDocument?.querySelector('main');
-    if (!panel) return;
-    resize?.disconnect();
-    function fit() { frame.style.height = Math.max(240, Math.ceil(panel.getBoundingClientRect().bottom + frame.contentWindow.scrollY + 12)) + 'px'; }
-    resize = new ResizeObserver(fit);
-    resize.observe(panel);
-    fit();
-  });
-  container.append(protectedNote, frame);
-  syncPanel();
-  // Route changes replace #view. Disconnect when this panel goes away.
-  const lifecycle = new MutationObserver(() => {
-    if (frame.isConnected) return;
-    shellObserver.disconnect();
-    resize?.disconnect();
-    lifecycle.disconnect();
-  });
-  lifecycle.observe(view, {childList: true});
+  const sync = () => {
+    if (!container.isConnected) {
+      clear();
+      observer.disconnect();
+      return;
+    }
+    const privacy = shell.classList.contains('pv-on');
+    note.hidden = !privacy;
+    panel.hidden = privacy;
+    if (privacy) clear();
+    else if (!controller) {
+      panel.append(template.content.cloneNode(true));
+      controller = new AbortController();
+      init(panel, controller.signal);
+    }
+  };
+  const observer = new MutationObserver(sync);
+  observer.observe(shell, {attributes:true,attributeFilter:['class']});
+  observer.observe(view, {childList:true});
+  sync();
 }
 
 function renderWorkspacePanel(name, selected) {
   const panel = WORKSPACE_PANELS[name];
-  const [path, title] = panel.frames[selected];
+  const [templateId, init] = panel.modules[selected];
   state.route = { name, workspacePanel: selected };
   setTab(name);
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>${panel.title}</h1></div></div>
     ${workspacePanelNav(name, 1)}<div class="module-content"></div>`;
-  mountWorkspaceFrame($('.module-content'), path, title);
+  mountWorkspacePanel($('.module-content'), templateId, init);
 }
 
 async function navigate() {
@@ -5128,6 +5125,10 @@ async function navigate() {
   const alias = {gfs: '#/overview?source=gfs', ops: '#/todos?section=ops'};
   if (Object.hasOwn(alias, r.name)) {
     history.replaceState(null, '', alias[r.name]);
+    return navigate();
+  }
+  if (r.name === 'traffic' && r.q.get('section') === 'irmaa') {
+    history.replaceState(null, '', '#/traffic');
     return navigate();
   }
   const switched = state.route?.name !== r.name;
@@ -5155,7 +5156,6 @@ async function navigate() {
     }
     if (r.name === 'overview' && r.q.get('source') === 'gfs') renderWorkspacePanel('overview', 'gfs');
     else if (r.name === 'todos' && r.q.get('section') === 'ops') renderWorkspacePanel('todos', 'ops');
-    else if (r.name === 'traffic' && r.q.get('section') === 'irmaa') renderWorkspacePanel('traffic', 'irmaa');
     else if (r.name === 'home') await renderHome();
     else if (r.name === 'month') await renderMonth(r.arg || ymOf(today()));
     else if (r.name === 'todos') await renderTodos();
