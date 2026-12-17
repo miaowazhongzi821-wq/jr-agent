@@ -329,7 +329,7 @@ const DM_MARK = '<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path 
 
 function dmShell(site) {
   return `<div class="dm" data-site="${esc(site)}">
-    <a class="ts-home" href="#/data" title="回到全部站点，换一个站看">${DM_MARK}<span><b>无限♾️Agent</b><small>${chev(-1)}全部站点</small></span></a>
+    <a class="ts-home" href="#/data" title="回到全部站点，换一个站看">${DM_MARK}<span><b>inf-agent</b><small>${chev(-1)}全部站点</small></span></a>
     <header class="ts-top">
       <div class="ts-who">
         <div class="ts-dd">
@@ -636,7 +636,7 @@ function dmFails() {
   // 作品页能看失败任务的站（shipany，接了作品），给个入口直接看那些失败的任务
   const go = dmTasks(d) && !d.works_off ? `<a class="ts-btn dm-fgo" href="${wkHref(d.site, 'failed')}">在作品页看失败的任务</a>` : '';
   const how = '<details class="dm-how"><summary>怎么算的</summary></details>';
-  const why = `<p class="dm-howp" hidden>原因是任务表里记的原话（shipany 的站从 task_info 里挑 errorMessage、failure_reason 这类，mksaas 的站是 error_message），地址只留域名，任务 id 换成 …。无限♾️Agent 按意思归成几类：内容审核、超时、积分不足、免费账号限制、输入不合要求、上游忙、上游没说原因，“站点配置没配好”是站点自己要修的；归不进的原话单独一行。时间是${d.days === 1 ? '今天' : `这 ${d.days} 天加今天`}（UTC），${dmTasks(d) ? '失败和取消都算' : '只算失败的'}，不含排除名单里的用户${f?.excluded ? `（他们另有 ${pjNum(f.excluded)} 个失败）` : ''}。</p>`;
+  const why = `<p class="dm-howp" hidden>原因是任务表里记的原话（shipany 的站从 task_info 里挑 errorMessage、failure_reason 这类，mksaas 的站是 error_message），地址只留域名，任务 id 换成 …。inf-agent 按意思归成几类：内容审核、超时、积分不足、免费账号限制、输入不合要求、上游忙、上游没说原因，“站点配置没配好”是站点自己要修的；归不进的原话单独一行。时间是${d.days === 1 ? '今天' : `这 ${d.days} 天加今天`}（UTC），${dmTasks(d) ? '失败和取消都算' : '只算失败的'}，不含排除名单里的用户${f?.excluded ? `（他们另有 ${pjNum(f.excluded)} 个失败）` : ''}。</p>`;
   const head = (n) => `<div class="ts-ph"><h3>失败原因${n ? `<b>${tvN(pjNum(n))}</b>` : ''}</h3><span class="dm-fph">${how}${go}</span></div>${why}`;
   if (!f || f.error) {
     el.innerHTML = `${head(0)}<div class="ts-empty">${f?.needs_sql ? '这个站的库里还没装失败原因的函数：照仓库 docs/ 下的 supabase-fail-reasons.sql 装上（shipany 模板用 -shipany.sql，里面的占位按站替换好）' : `读不到：${esc(f?.error || '没有数据')}`}</div>`;

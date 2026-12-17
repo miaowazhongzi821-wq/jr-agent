@@ -42,7 +42,7 @@ GS_OV.bing = {
   engine: 'Bing 搜索',
   topLabel: '主要关键词',
   noTop: '这几周 Bing 没给关键词',
-  empty: (reason) => `<b>还没有 Bing 归档</b>${esc(reason || '')}。在<a href="#/connect?to=bing">接数据</a>页填上 Bing Webmaster Tools 的 API Key，无限♾️Agent 会把数据存到本机，每 6 小时更新一次。`,
+  empty: (reason) => `<b>还没有 Bing 归档</b>${esc(reason || '')}。在<a href="#/connect?to=bing">接数据</a>页填上 Bing Webmaster Tools 的 API Key，inf-agent 会把数据存到本机，每 6 小时更新一次。`,
   missing: (list) => {
     const waiting = list.filter((s) => s.waiting).map((s) => esc(s.site));
     const missing = list.filter((s) => !s.waiting).map((s) => esc(s.site));
@@ -104,7 +104,7 @@ function bgShell(site) {
   return `<div class="bg" data-site="${esc(site)}">
     <a class="ts-home" href="#/traffic?src=bing" title="回到全部站点，换一个站看">
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>
-      <span><b>无限♾️Agent</b><small>${chev(-1)}全部站点</small></span>
+      <span><b>inf-agent</b><small>${chev(-1)}全部站点</small></span>
     </a>
     <header class="bg-top">
       <h1 class="bg-h">搜索效果</h1>

@@ -1,0 +1,25 @@
+/* First-run and navigation additions; private data and other views keep their original styling. */
+.inf-main-nav,.inf-nav-extra { display:grid; gap:1px; }
+#tabs .inf-nav-more>summary { cursor:pointer; list-style:none; }
+#tabs .inf-nav-more>summary::-webkit-details-marker { display:none; }
+#tabs .inf-nav-more[open]>summary { color:var(--ink); background:var(--fill); }
+.inf-nav-more>.inf-nav-extra { padding-inline-start:7px; }
+.inf-nav-manage { margin-top:4px; }
+.inf-nav-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr)); gap:.48rem; margin-block:.75rem; }
+.inf-nav-controls .st-check,.inf-nav-fixed { box-sizing:border-box; display:flex; align-items:center; min-width:0; margin:0; padding:.5rem .6rem; border:1px solid var(--line); border-radius:8px; }
+.inf-nav-fixed { color:var(--ink-3); font-size:13px; }
+.inf-start { margin:0 auto 16px; width:100%; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--raise); }
+.inf-start>summary { cursor:pointer; font-weight:600; }
+.inf-start>p,.inf-start-grid p { margin:.45rem 0; color:var(--ink-2); font-size:13px; line-height:1.5; }
+.inf-start-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:.55rem; margin-top:.7rem; }
+.inf-start-grid section { border:1px solid var(--line); border-radius:8px; padding:.6rem .75rem; min-width:0; overflow-wrap:anywhere; }
+.inf-start-grid h2 { font-size:14px; margin:0; }
+.inf-start-grid a { font-size:12px; text-decoration:underline; text-underline-offset:.18em; }
+@media(max-width:860px) {
+  :root[data-side="rail"] { --side:66px; }
+  :root[data-side="rail"] #tabs :is(a,summary).sn-item { min-height:44px; height:auto; flex-direction:column; gap:2px; padding:3px 0; text-align:center; }
+  :root[data-side="rail"] #tabs :is(a,summary)>.sn-l { display:block; font-size:10px; line-height:1.15; white-space:normal; overflow-wrap:anywhere; }
+  :root[data-side="rail"] #tabs a.sn-subitem { gap:3px; padding-inline:1px; flex-direction:column; height:auto; min-height:36px; }
+  :root[data-side="rail"] .inf-nav-more>.inf-nav-extra { padding-inline-start:0; }
+  .inf-start { padding:10px; }
+}

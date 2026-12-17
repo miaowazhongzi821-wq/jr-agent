@@ -115,6 +115,9 @@ test('接口：加站、存密钥、试一下、同步、删；响应里从不�
   assert.equal(st.demo, false);
   assert.equal(st.sites.status, 'off');
   assert.equal(st.sites.writable, true);
+  assert.deepEqual(st.gfs, { status: 'not_configured', selected: 0, usable: 0, unavailable: 0 });
+  assert.equal(st.gsc.stage, 'not_configured');
+  assert.equal(st.bing.stage, 'not_configured');
   for (const s of ['plausible', 'gsc', 'bing']) assert.equal(st[s].status, 'off', s);
   assert.equal(st.gsc.sync.auto, false, '测试里不自动同步');
 
@@ -154,9 +157,12 @@ test('接口：加站、存密钥、试一下、同步、删；响应里从不�
   r = await call('POST', '/api/connect/gsc', { json: SA });
   assert.equal(r.status, 200);
   assert.equal(r.body.status.gsc.client_email, EMAIL);
+  assert.equal(r.body.status.gsc.stage, 'configured');
   r = await call('POST', '/api/connect/gsc/test');
   assert.equal(r.body.result.ok, true);
   assert.deepEqual(r.body.result.sites.map((s) => [s.domain, s.state]), [['alpha.com', 'ok']]);
+  assert.equal(r.body.status.gsc.stage, 'waiting_archive');
+  assert.equal(r.body.status.gsc.archive.latest_data_date ?? null, null);
   assert.equal(r.body.status.sites.sites[0].gsc, 'sc-domain:alpha.com', '对上的资源写进档案');
   r = await call('POST', '/api/connect/gsc/sync');
   assert.equal(r.body.started, true);
@@ -168,14 +174,21 @@ test('接口：加站、存密钥、试一下、同步、删；响应里从不�
   assert.equal(st.gsc.sync.ok, true, JSON.stringify(st.gsc.sync));
   assert.equal(st.gsc.sync.first, true);
   assert.equal(st.gsc.archive.available, true);
+  assert.equal(st.gsc.stage, 'archive_ready');
+  assert.deepEqual(st.gsc.archive.coverage, [{ site: 'alpha.com', latest_data_date: day(-2) }]);
   const gsc = await call('GET', '/api/gsc/overview?range=7d');
   assert.deepEqual(gsc.body.sites.map((s) => s.site), ['alpha.com']);
 
-  // Bing
+  // Bing: a provider-confirmed bad key is not mistaken for an unverified site.
+  await call('POST', '/api/connect/bing', { api_key: 'ThisIncorrectExampleKey' });
+  r = await call('POST', '/api/connect/bing/test');
+  assert.equal(r.body.status.bing.stage, 'authorization_failed');
   r = await call('POST', '/api/connect/bing', { api_key: BING_KEY });
   assert.equal(r.body.status.bing.key_tail, BING_KEY.slice(-4));
+  assert.equal(r.body.status.bing.stage, 'configured');
   r = await call('POST', '/api/connect/bing/test');
   assert.equal(r.body.result.ok, true);
+  assert.equal(r.body.status.bing.stage, 'waiting_archive');
   r = await call('POST', '/api/connect/bing/sync');
   assert.equal(r.body.started, true);
   for (let i = 0; i < 100; i++) {
@@ -184,6 +197,8 @@ test('接口：加站、存密钥、试一下、同步、删；响应里从不�
     await new Promise((res) => setTimeout(res, 100));
   }
   assert.equal(st.bing.sync.ok, true, JSON.stringify(st.bing.sync));
+  assert.equal(st.bing.stage, 'archive_ready');
+  assert.equal(st.bing.archive.latest_data_date, day(-2));
   const bing = await call('GET', '/api/bing/overview?range=7d');
   assert.deepEqual(bing.body.sites.map((s) => s.site), ['alpha.com']);
   assert.equal((await call('POST', '/api/connect/plausible/sync')).status, 404);
@@ -207,6 +222,9 @@ test('示例里：数据是编的，不能存密钥、不能改站点、不同�
   const st = (await call('GET', '/api/connect')).body;
   assert.equal(st.demo, true);
   assert.equal(st.sites.writable, false);
+  assert.equal(st.gfs.status, 'demo');
+  assert.equal(st.bing.stage, 'demo');
+  assert.equal(st.gsc.stage, 'demo');
   assert.equal((await call('POST', '/api/connect/plausible', { api_key: PLAUSIBLE_KEY })).status, 409);
   assert.equal((await call('POST', '/api/connect/bing', { api_key: BING_KEY })).status, 409);
   assert.equal((await call('POST', '/api/connect/site', { site: { domain: 'new.example' } })).status, 409);

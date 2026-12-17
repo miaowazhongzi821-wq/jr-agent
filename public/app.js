@@ -127,7 +127,10 @@ function setTab(tab) {
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  document.querySelector('#tabs a[data-tab].on')?.scrollIntoView({ block: 'nearest' });
+  const activeLink = document.querySelector('#tabs a[data-tab].on');
+  const extra = activeLink?.closest('.inf-nav-more');
+  if (extra && !activeLink.hidden) extra.open = true;
+  activeLink?.scrollIntoView({ block: 'nearest' });
   // 流量下面的三个子项：单站页看是哪种站页，总览看当前选的来源
   const rn = state.route?.name;
   const src = tab !== 'traffic' ? null : rn === 'gsc' || rn === 'bing' || rn === 'ga4' ? rn : state.route?.arg ? 'plausible' : tvSrc();
@@ -419,19 +422,17 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
-// 侧栏只显示接上数据的页（没接的在设置里能看到要接什么，也能改成全显示）；第一次用还没设置完时，设置旁边亮个点
+// Sidebar visibility is a user preference, not proof of a data source connection.
 function applyModules(o) {
   const m = o.modules;
   if (!m) return;
+  tvGfsDefault = m.sources?.gfsPVUV?.on === true;
+  const hidden = new Set(m.hiddenTabs || []);
   document.querySelectorAll('#tabs [data-tab]').forEach((a) => {
-    const t = m.tabs[a.dataset.tab];
-    a.hidden = Boolean(t && !t.show && (!m.keepVisible || m.hiddenTabs.includes(a.dataset.tab)));
-    const sub = document.querySelector(`#tabs [data-sub="${a.dataset.tab}"]`);
+    const key = a.dataset.tab;
+    a.hidden = !['home','settings'].includes(key) && hidden.has(key);
+    const sub = document.querySelector(`#tabs [data-sub="${key}"]`);
     if (sub) sub.hidden = a.hidden;
-  });
-  document.querySelectorAll('#tabs [data-src]').forEach((a) => {
-    const t = m.subs[a.dataset.src];
-    a.hidden = Boolean(t && !t.show && !m.keepVisible);
   });
   const dot = $('#setupDot');
   if (dot) dot.textContent = o.setup && (!o.setup.done || o.setup.ai === 'none') ? '·' : '';
@@ -472,6 +473,7 @@ function homeFrame() {
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>
       <span id="homeHi">${esc(greeting())}</span>
     </h1>
+    <div id="infStart"></div>
     <div class="composer hero" id="composer">
       <div class="thumbs" id="attach" hidden></div>
       <textarea id="input" rows="2" placeholder="随手记点什么？文字、链接、截图都行" aria-label="记录内容"></textarea>
@@ -501,6 +503,28 @@ function homeFrame() {
   if (!state.openEntryId) $('#input').focus({ preventScroll: true });
 }
 
+function paintInfStart(o) {
+  const node = $('#infStart');
+  if (!node) return;
+  const sources = o?.modules?.sources || {};
+  const gfs = sources.gfsPVUV;
+  const gfsSelected = gfs?.on === true && gfs.selected > 0;
+  const primary = gfsSelected ? ['#/traffic?src=gfs','打开 GFS 流量']
+    : ['#/settings?section=workspace',gfs?.on ? '选择 GFS 站点' : '配置 GFS 只读连接'];
+  const independent = key => !sources[key] ? '状态未确认'
+    : sources[key].on ? '检测到配置或归档，未在此处核验' : '未检测到配置';
+  const expanded = node.querySelector('details')?.open ?? !o?.setup?.done;
+  node.innerHTML = `<details class="inf-start"${expanded ? ' open' : ''}>
+    <summary>开始使用 inf-agent</summary>
+    <p>先在流量页找到站点数据；也可以直接在下面记第一条。各种来源分别核验。</p>
+    <a class="btn small primary inf-start-cta" href="${primary[0]}">${primary[1]}</a>
+    <div class="inf-start-grid">
+      <section><h2>GFS PVUV</h2><p>${gfsSelected ? '已有站点范围，流量以读取结果为准。' : gfs?.on ? '检测到只读连接，待选择站点。' : gfs ? '未检测到只读连接。' : '连接状态未确认。'}</p></section>
+      <section><h2>Google / Bing 搜索</h2><p>Google：${independent('gsc')}。<br>Bing：${independent('bing')}。</p><a href="#/connect?to=gsc">查看连接设置</a></section>
+      <section><h2>MCP</h2><p>外部工具连接不在此处核验；不影响网页使用。</p><a href="#/settings?section=workspace">查看 MCP 访问设置</a></section>
+    </div></details>`;
+}
+
 async function paintHome() {
   const date = today();
   const [, day, sop] = await Promise.all([refreshSide(), api(`/api/day?date=${date}`), api(`/api/sop?date=${date}`)]);
@@ -510,6 +534,7 @@ async function paintHome() {
   const g = o.organizer;
   const sopDone = sop.daily.filter((x) => x.done_at).length;
   $('#homeHi').textContent = greeting();
+  paintInfStart(o);
   meta.innerHTML = `<div class="home-stats">
       <a href="#/day">今天记了 <b>${day.entries.length}</b> 条</a>
       <a href="#/todos">待办 <b>${todoTotal(o)}</b> 件${o.todos.overdue.length ? `<span class="over">，${o.todos.overdue.length} 件过期</span>` : ''}${o.todos.proposed?.length ? `<span class="over">，${o.todos.proposed.length} 件等你批</span>` : ''}</a>
@@ -2222,8 +2247,7 @@ function pjGfsPaint(panel, snapshot) {
 }
 
 let pjGfsMount;
-function pjGfsLoad() {
-  const panel = $('[data-pj-gfs]');
+function pjGfsLoad(panel = $('[data-pj-gfs]'), render = pjGfsPaint, paintEmpty = false) {
   pjGfsMount?.();
   if (!panel) return;
   const root = document.documentElement;
@@ -2248,15 +2272,18 @@ function pjGfsLoad() {
     if (controller) return;
     controller = new AbortController();
     const { signal } = controller;
-    const paint = (snapshot) => { if (allowed() && !signal.aborted) pjGfsPaint(panel, snapshot); };
+    const paint = (snapshot) => { if (allowed() && !signal.aborted) render(panel, snapshot); };
     try {
       const settings = await get('/api/workspace/settings', signal);
       const selection = selectedGfsProjects(settings, null);
-      if (!selection.unavailable) { paint(selection); return; }
-      try { paint(selectedGfsProjects(settings, await get('/api/gfs/portfolio', signal))); }
-      catch { paint(selection); }
+      if (!selection.unavailable) { paint({ ...selection, configured: settings.gfs?.endpointConfigured === true && settings.gfs?.tokenConfigured === true }); return; }
+      try {
+        const inventory = await get('/api/gfs/portfolio', signal);
+        paint({ ...selectedGfsProjects(settings, inventory), configured: true,
+          ...(paintEmpty && !['ready','partial'].includes(inventory.status) ? { failed:true } : {}) });
+      } catch { paint({ ...selection, ...(paintEmpty ? {failed:true} : {}) }); }
     } catch (error) {
-      paint({ rows: [], unavailable: 0, failed: error?.status !== 403 });
+      paint({ rows: [], unavailable: 0, failed: error?.status !== 403, denied: error?.status === 403 });
     }
   };
   const observer = new MutationObserver(sync);
@@ -3166,15 +3193,20 @@ function tvFilter() {
 }
 
 /** 流量页看哪个来源：Plausible 的访客、GA4，或 GSC / Bing 的搜索。记在本机，链接里带 ?src= 的以链接为准 */
-const TV_SRCS = [['plausible', 'Plausible 访客'], ['ga4', 'GA4 分析'], ['gsc', 'GSC 搜索'], ['bing', 'Bing 搜索']];
-const tvSrc = () => {
+const TV_SRCS = [['gfs', 'GFS PVUV'], ['plausible', 'Plausible 访客'], ['ga4', 'GA4 分析'], ['gsc', 'GSC 搜索'], ['bing', 'Bing 搜索']];
+let tvGfsDefault;
+const tvRememberedSrc = () => {
   try {
     const v = localStorage.getItem('jot.tvSrc');
-    return TV_SRCS.some(([k]) => k === v) ? v : 'plausible';
-  } catch {
-    return 'plausible';
-  }
+    return TV_SRCS.some(([k]) => k === v) ? v : null;
+  } catch { return null; }
 };
+const tvSrc = () => tvRememberedSrc() || (tvGfsDefault ? 'gfs' : 'plausible');
+async function tvLoadDefault() {
+  if (tvRememberedSrc() || typeof tvGfsDefault === 'boolean') return;
+  try { tvGfsDefault = (await api('/api/settings'))?.modules?.sources?.gfsPVUV?.on === true; }
+  catch { /* Temporary status failure does not prevent explicitly selecting GFS. */ }
+}
 const tvSetSrc = (src) => {
   try {
     localStorage.setItem('jot.tvSrc', src);
@@ -3333,7 +3365,47 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && TV_LIVE.timer && tvOnBoard() && Date.now() - TV_LIVE.at >= 60_000) tvLiveTick();
 });
 
+function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
+  panel.hidden = false;
+  const withDomain = rows.filter(row => row.domain);
+  panel.innerHTML = `<h2 class="pj-g">GFS PVUV<small>只读</small></h2>
+    <p class="pj-hidden">这是 GFS 的浏览与访客统计，不计入 Google、Bing、Plausible 或 GA4。站点清单经授权核对；是否有统计，以站点页读取结果为准。</p>
+    ${withDomain.map(row => `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc([row.domain,row.engineLabel].join(' · '))}</span></div>
+    <a class="link" href="#/site/${encodeURIComponent(row.domain)}?gfsEngine=${encodeURIComponent(row.engineId)}&amp;gfsSite=${encodeURIComponent(row.siteId)}">查看访客与版本</a></div>`).join('')}
+    ${failed || denied || unavailable || !withDomain.length || rows.length !== withDomain.length ? `<p role="status" class="pj-hidden">${denied ? '当前没有读取 GFS 设置的权限。' : failed ? '暂时无法确认 GFS 站点，不代表流量为零。' : unavailable ? `${unavailable} 个已选站点暂不可读。` : rows.length !== withDomain.length ? '缺少可核对域名的站点不能打开流量详情。' : configured ? '还没有选中可读的 GFS 站点。' : '尚未配置 GFS 只读连接。'}</p>` : ''}
+    <a href="#/settings?section=workspace">管理 GFS 连接和站点范围</a>`;
+}
+function renderGfsTraffic() {
+  state.route = { name:'traffic' };
+  setTab('traffic');
+  view.innerHTML = `${tvHead('gfs', '从已选站点打开 GFS 访问数据。不同来源各自配置，不合并口径。')}
+    <section class="pj-table kb-list gfs-project-private" data-tv-gfs hidden></section>
+    <section class="pj-table kb-list" data-tv-source-status aria-label="其他流量来源">
+      <h2 class="pj-g">其他流量来源</h2><p class="pj-hidden" role="status">正在读取来源配置…</p>
+    </section>`;
+  pjGfsLoad($('[data-tv-gfs]'), tvPaintGfs, true);
+  const status = $('[data-tv-source-status]');
+  api('/api/settings').then(d => {
+    if (!status.isConnected) return;
+    const config = d?.modules?.sources || {};
+    $('.pj-hidden',status).remove();
+    for (const [key,label] of TV_SRCS.filter(([key]) => key !== 'gfs')) {
+      const row = document.createElement('p'); row.className = 'pj-hidden';
+      const link = document.createElement('a'); link.href = '#/connect?to=' + key;
+      const source = config[key]; link.textContent = source?.on ? '核对' : '查看配置';
+      row.append(label + '：' + (!source ? '状态未确认' : source.on ? '检测到配置或归档，数据需单独核对' : '未检测到独立配置') + '。',link);
+      status.append(row);
+    }
+  }).catch(() => {
+    if (status.isConnected) $('.pj-hidden',status).textContent = '暂时无法读取其他来源配置。';
+  });
+}
+
 async function renderTraffic({ fresh = false } = {}) {
+  const startingHash = location.hash;
+  await tvLoadDefault();
+  if (location.hash !== startingHash) return;
+  if (tvSrc() === 'gfs') return renderGfsTraffic();
   if (tvSrc() === 'gsc') return renderGscOverview();
   if (tvSrc() === 'bing') return renderBingOverview();
   if (tvSrc() === 'ga4') return renderGa4Overview({ fresh });

@@ -89,3 +89,17 @@
   .cn-site { flex-wrap: wrap; }
   .cn-sql-row { flex-wrap: wrap; }
 }
+
+/* Search archive evidence is visibly separate from credential status. */
+.cn-head { flex-wrap: wrap; }
+.cn-gfs { border-color: var(--line); }
+.cn-gfs-actions { margin-top: 12px; flex-wrap: wrap; }
+.cn-source-note { margin-bottom: 12px; }
+.cn-coverage { background: var(--fill); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; margin: 12px 0; overflow-wrap: anywhere; }
+.cn-coverage > b { font-size: 13px; }
+.cn-coverage .st-hint { margin: 5px 0 0; }
+.cn-coverage details { font-size: 12px; margin-top: 8px; }
+.cn-coverage summary { cursor: pointer; }
+.cn-coverage ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.cn-coverage li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 4px 0; }
+.cn-coverage time { white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -127,7 +127,7 @@ function gaShell(site) {
   return `<div class="ga" data-site="${esc(site)}">
     <a class="ts-home" href="#/traffic?src=ga4" title="回到全部站点，换一个站看">
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>
-      <span><b>无限♾️Agent</b><small>${chev(-1)}全部站点</small></span>
+      <span><b>inf-agent</b><small>${chev(-1)}全部站点</small></span>
     </a>
     <header class="ga-top">
       <div class="ga-prop">

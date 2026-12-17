@@ -36,7 +36,7 @@ test('blank GFS workspace serves the original shell and preserves integrated rou
     assert.ok(home, output);
     assert.equal(home.status, 200);
     const shell = await home.text();
-    const brand = '无限♾️Agent';
+    const brand = 'inf-agent';
     assert.ok(shell.includes(`<title>${brand}</title>`));
     assert.ok(shell.includes(`name="apple-mobile-web-app-title" content="${brand}"`));
     assert.ok(shell.includes(`aria-label="${brand} 首页"`));

@@ -53,7 +53,6 @@ const ST_PRESETS = [
 const ST_TABS = {
   overview: '总览', audit: '审查', traffic: '流量', data: '数据', works: '作品', users: '用户', orders: '订单', mail: '客服邮件', links: '外链', sop: 'SOP',
 };
-const ST_ALWAYS = { chat: '对话', day: '今天', projects: '项目', month: '日历', todos: '待办', lessons: '经验', styles: '样式', archive: '归档', review: '复盘' };
 
 const stInstalled = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: window-controls-overlay)').matches || navigator.standalone === true;
 
@@ -196,7 +195,7 @@ function stAiCard(d) {
   const keyPh = o.hasKey ? `已存，结尾是 …${o.keyTail}（不改就留空）` : 'sk-…';
   return `<section class="st-card">
     <h2>AI</h2>
-    <p class="st-sub">自动整理记录、对话、复盘、起草回信都用它。无限♾️Agent 先在本机把密钥、密码遮掉再发出去。现在用的是 <b>${esc(d.providers[ai.provider] || ai.provider)}</b>${ai.chosen === 'auto' ? '（自动挑的）' : ''}。</p>
+    <p class="st-sub">自动整理记录、对话、复盘、起草回信都用它。inf-agent 先在本机把密钥、密码遮掉再发出去。现在用的是 <b>${esc(d.providers[ai.provider] || ai.provider)}</b>${ai.chosen === 'auto' ? '（自动挑的）' : ''}。</p>
     <div class="st-ais">${opts}</div>
     <div class="st-openai"${cur === 'openai' ? '' : ' hidden'}>
       <div class="st-presets">${presets}</div>
@@ -215,23 +214,36 @@ function stModulesCard(d) {
   const rows = Object.entries(ST_TABS).map(([tab, name]) => {
     const t = m.tabs[tab] || { on: false, needs: [] };
     const needs = t.needs.map((k) => m.sources[k]).filter(Boolean);
-    const how = t.on ? '' : needs.map((s) => `<li><b>${esc(s.name)}</b>：${esc(s.how)}${s.link ? ` <a class="st-go" href="${esc(s.link)}">去接</a>` : ''}</li>`).join('');
-    const go = t.on ? null : needs.find((s) => s.link)?.link;
-    return `<div class="st-mod${t.on ? ' on' : ''}"><span class="st-mod-n">${esc(name)}</span>
-      <span class="${t.on ? 'st-ok' : 'st-no'}">${t.on ? '接上了' : '没接'}</span>
-      ${go ? `<a class="st-go" href="${esc(go)}">去接数据</a>` : ''}
-      ${how ? `<details><summary>要接什么</summary><ul>${how}</ul></details>` : ''}</div>`;
+    const gfs = m.sources.gfsPVUV;
+    const status = tab === 'traffic' && gfs?.on
+      ? (gfs.selected ? '已配置 GFS PVUV' : 'GFS 已配置，待选站点')
+      : t.on ? (['overview','audit'].includes(tab) ? '已有站点' : '检测到配置，待读取核对') : '未检测到配置';
+    const how = needs.filter(s=>!s.on).map((s) => `<li><b>${esc(s.name)}</b>：${esc(s.how)}${s.link ? ` <a class="st-go" href="${esc(s.link)}">去接</a>` : ''}</li>`).join('');
+    const go = tab === 'traffic' ? '#/traffic?src=gfs' : (!t.on ? needs.find((s) => s.link)?.link : null);
+    const on = t.on || (tab === 'traffic' && gfs?.on);
+    return `<div class="st-mod${on ? ' on' : ''}"><span class="st-mod-n">${esc(name)}</span>
+      <span class="${on ? 'st-ok' : 'st-no'}">${status}</span>
+      ${go ? `<a class="st-go" href="${esc(go)}">${tab === 'traffic' ? '打开 GFS 流量' : '去接数据'}</a>` : ''}
+      ${['data','works','users','orders'].includes(tab) && t.on ? '<span class="st-hint">按站点核对只读视图，配置不代表本页有数据。</span>' : ''}
+      ${how ? `<details><summary>独立来源与接入说明</summary><ul>${how}</ul></details>` : ''}</div>`;
   }).join('');
   const hidden = new Set(d.hiddenTabs || []);
-  const always = Object.entries(ST_ALWAYS).map(([tab, name]) => `<label class="st-check"><input type="checkbox" data-st-hide="${tab}"${hidden.has(tab) ? '' : ' checked'}> ${esc(name)}</label>`).join('');
+  const fixed = new Set(['home','settings']);
+  const nav = [...document.querySelectorAll('#tabs a[data-tab]')];
+  const controls = nav.map(link => {
+    const key = link.dataset.tab;
+    const label = link.querySelector('.sn-l')?.textContent || key;
+    return fixed.has(key) ? `<span class="inf-nav-fixed">${esc(label)} · 固定</span>`
+      : `<label class="st-check"><input type="checkbox" data-st-hide="${esc(key)}"${hidden.has(key) ? '' : ' checked'}> ${esc(label)}</label>`;
+  }).join('');
   return `<section class="st-card">
-    <h2>侧栏显示哪些页</h2>
-    <p class="st-sub">无限♾️Agent 自己的页一直都能用，不想看的可以收起来：</p>
-    <div class="st-always">${always}</div>
-    <p class="st-sub">${m.keepVisible ? '站点数据菜单始终可见，未连接的模块会提示如何接入：' : '下面这些是看网站数据的页，接上对应的数据才会出现在侧栏：'}</p>
-    <div class="st-mods">${rows}</div>
-    <label class="st-check"${m.keepVisible ? ' hidden' : ''}><input type="checkbox" id="stShowAll"${d.showAll ? ' checked' : ''}> 没接数据的页也显示在侧栏</label>
-  </section>`;
+    <h2>管理侧栏</h2>
+    <p class="st-sub">取消勾选可隐藏单个入口，重新勾选可恢复。首页和设置始终可用。隐藏不影响已有数据和连接。</p>
+    <div class="inf-nav-controls">${controls}</div>
+    <div class="st-row"><button type="button" class="btn small" data-st-sidebar-reset>恢复默认布局</button><span class="st-hint">默认常用： 首页、项目、待办、流量、设置；其他页面收在「更多」。</span></div>
+  </section>
+  <details class="st-card"><summary>查看数据接入状态</summary><div class="st-mods">${rows}</div></details>
+  <input type="checkbox" id="stShowAll"${d.showAll ? ' checked' : ''} hidden>`;
 }
 
 async function renderSettings(q, { reload = false } = {}) {
@@ -249,7 +261,7 @@ async function renderSettings(q, { reload = false } = {}) {
   const installBtn = `<button type="button" class="btn small primary" data-st-install${ST.installEvt ? '' : ' hidden'}>添加到桌面</button>`;
   const block = (id, content) => welcome ? content : `<div data-st-section="${id}"${section === id ? '' : ' hidden'}>${content}</div>`;
   view.innerHTML = `<div class="st st-layout" data-welcome="${welcome}">
-    <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎使用 无限♾️Agent' : '设置'}</h1></div></div>
+    <div class="page-head"><div class="ph-title"><h1>${welcome ? '欢迎使用 inf-agent' : '设置'}</h1></div></div>
     ${welcome ? '' : `<nav class="module-nav" aria-label="设置模块">${Object.entries(ST_SECTIONS).map(([id, name]) =>
       `<a href="#/settings?section=${id}" data-st-nav="${id}">${name}</a>`).join('')}</nav>`}
     ${welcome ? '' : block('workspace', '<div data-st-workspace></div>')}
@@ -268,7 +280,7 @@ async function renderSettings(q, { reload = false } = {}) {
       <h2>添加到桌面</h2>
       <p class="st-sub">${esc(stInstallHint())}</p>
       <div class="st-row">${installBtn}</div>
-      ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 无限♾️Agent</label>` : ''}
+      ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 inf-agent</label>` : ''}
     </section>${welcome ? '' : '<section class="st-card st-system-update" data-st-system-update aria-labelledby="stSystemUpdateHeading"></section>'}${stDemoCard()}`)}
     <div class="st-save" data-st-save-bar><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存此模块'}</button><span class="st-test" id="stSaved" role="status"></span></div>
   </div>`;
@@ -300,12 +312,14 @@ function stDemoCard() {
 function stCollect(section) {
   const d = ST.data;
   const pick = document.querySelector('input[name="stAi"]:checked')?.value;
+  const navChoices = [...document.querySelectorAll('[data-st-hide]')];
+  const managed = new Set(['home','settings', ...navChoices.map(x=>x.dataset.stHide)]);
   const body = {
     name: $('#stName').value,
     projects: $('#stProjects').value.split(/[\n,，、]+/).map((s) => s.trim()).filter(Boolean),
     codeRoot: $('#stRoot').value,
     showAll: $('#stShowAll').checked,
-    hiddenTabs: [...new Set([...(d.hiddenTabs || []).filter(x => !Object.hasOwn(ST_ALWAYS, x)), ...[...document.querySelectorAll('[data-st-hide]')].filter((x) => !x.checked).map((x) => x.dataset.stHide)])],
+    hiddenTabs: [...new Set([...(d.hiddenTabs || []).filter(x => !managed.has(x)), ...navChoices.filter(x => !x.checked).map(x => x.dataset.stHide)])],
     setupDone: true,
     ai: {},
   };
@@ -347,7 +361,7 @@ document.addEventListener('change', async (ev) => {
     ev.target.disabled = true;
     try {
       const r = await api('/api/settings/autostart', { method: 'POST', body: { on } });
-      toast(r.on ? '开机会自动开 无限♾️Agent 了' : '关掉了开机自动');
+      toast(r.on ? '开机会自动开 inf-agent 了' : '关掉了开机自动');
       ev.target.checked = r.on;
     } catch (err) {
       toast(err.message);
@@ -365,6 +379,13 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('click', async (ev) => {
+  const reset = ev.target.closest?.('[data-st-sidebar-reset]');
+  if (reset) {
+    document.querySelectorAll('[data-st-hide]').forEach(input => { input.checked = true; });
+    const msg = $('#stSaved');
+    if (msg) msg.textContent = '已恢复默认选项，点击「保存此模块」应用。';
+    return;
+  }
   const t = ev.target.closest?.('.st [data-st-preset], .st [data-st-save], .st [data-st-test], .st [data-st-install], .st [data-st-clearkey]');
   if (!t) return;
   if (t.dataset.stPreset) {

@@ -166,7 +166,7 @@ function checkSite(a, raw) {
  * 流量页的 Bing 总览：每个在运营的站一张卡。range 只有 7d / 30d / 3m。
  * { available, range, from, to, prev_from, prev_to, updated_at, sites: [{ site, project, now, prev, series, top, first_date }], missing: [{ site, project, waiting? }] }
  */
-export async function bingOverview({ range = '7d' } = {}) {
+export async function bingOverview({ range = '7d', coverage = false } = {}) {
   const r = ['7d', '30d', '3m'].includes(range) ? range : '7d';
   return withArchive((a) => {
     const w = windowOf(a, r);
@@ -190,6 +190,8 @@ export async function bingOverview({ range = '7d' } = {}) {
         if (!t || x.clicks > t.clicks || (x.clicks === t.clicks && x.impressions > t.impressions)) tops.set(x.site, x);
       }
     }
+    // Don't use window end or padded graph series: coverage is from stored provider rows.
+    const latestBySite = coverage ? new Map(a.db.prepare('select site, max(date) as last from site_daily group by site').all().map(row => [row.site, row.last])) : null;
     const sites = [];
     const missing = [];
     for (const site of live) {
@@ -205,6 +207,7 @@ export async function bingOverview({ range = '7d' } = {}) {
       sites.push({
         site,
         project: owner[site] || null,
+        ...(latestBySite ? { latest_data_date: latestBySite.get(site) || null } : {}),
         now: sum(series),
         prev: sum(fill(w.prev_keys, prev.get(site) || [], first.get(site))),
         series,

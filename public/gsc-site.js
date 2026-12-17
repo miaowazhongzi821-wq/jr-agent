@@ -106,7 +106,7 @@ const GS_OV = {
     engine: 'Google 搜索',
     topLabel: '主要查询词',
     noTop: '没有带点击的查询词',
-    empty: (reason) => `<b>还没有 GSC 归档</b>${esc(reason || '')}。在<a href="#/connect?to=gsc">接数据</a>页上传 Google 服务账号的 JSON 密钥，无限♾️Agent 会把数据存到本机，第一次往回补 16 个月，要几分钟。`,
+    empty: (reason) => `<b>还没有 GSC 归档</b>${esc(reason || '')}。在<a href="#/connect?to=gsc">接数据</a>页上传 Google 服务账号的 JSON 密钥，inf-agent 会把数据存到本机，第一次往回补 16 个月，要几分钟。`,
     missing: (list) => `GSC 里读不到、没有归档的 ${list.length} 个站：${list.map((s) => esc(s.site)).join('、')}。要在这些站的 Search Console → 设置 → 用户和权限，把服务账号的邮箱加成“受限”用户（邮箱在<a href="#/connect?to=gsc">接数据</a>页能复制），下一次同步就有了。`,
     note: () => GS_NOTE,
   },
@@ -417,7 +417,7 @@ function gsShell(site) {
   return `<div class="gs" data-site="${esc(site)}">
     <a class="ts-home" href="#/traffic?src=gsc" title="回到全部站点，换一个站看">
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>
-      <span><b>无限♾️Agent</b><small>${chev(-1)}全部站点</small></span>
+      <span><b>inf-agent</b><small>${chev(-1)}全部站点</small></span>
     </a>
     <header class="gs-top">
       <div class="gs-dd">

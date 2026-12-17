@@ -11,6 +11,7 @@ import { ga4Source, KEYS, plausibleSource, siteStatsSource } from './connect-fil
 import { gscFile } from './gsc.mjs';
 import { mailArchiveScript, mailFile, zohoArchiveScript } from './mail.mjs';
 import { cardsFile } from './orders.mjs';
+import { readWorkspaceSettings } from '../integrations/dot-mcp/workspace-settings.mjs';
 import { registrySites } from './registry.mjs';
 
 const home = os.homedir();
@@ -36,7 +37,10 @@ export function sources() {
     sites = registrySites().length;
   } catch {}
   const plausible = plausibleSource().file;
+  const workspace = readWorkspaceSettings();
+  const gfsConfigured = workspace?.status === 'ready' && workspace.gfs?.endpointConfigured && workspace.gfs?.tokenConfigured;
   return {
+    gfsPVUV: { on: !!gfsConfigured, selected: gfsConfigured ? (workspace.ops?.sites?.length || 0) : 0, name: 'GFS PVUV', how: '在 GFS 与自动化里保存只读连接和站点范围', link: '#/settings?section=workspace' },
     registry: { on: sites > 0, name: '站点', how: '在“接数据”页加上你的网站（填域名就行）', link: `${CONNECT}?to=sites` },
     siteStats: { on: exists(siteStats()), name: '业务库（注册、付费、生成）', how: '在“接数据”页给各站的 Supabase 建一个只读账号，填上连接串', link: `${CONNECT}?to=db` },
     plausible: { on: exists(plausible), name: 'Plausible 访客', how: '在“接数据”页填上 Plausible 的 Stats API 密钥', link: `${CONNECT}?to=plausible` },
@@ -54,7 +58,7 @@ export function sources() {
 const TAB_NEEDS = {
   overview: ['registry'],
   audit: ['registry'],
-  traffic: ['plausible', 'ga4', 'gsc', 'bing'],
+  traffic: ['gfsPVUV', 'plausible', 'ga4', 'gsc', 'bing'],
   data: ['siteStats'],
   works: ['siteStats'],
   users: ['siteStats'],
@@ -64,7 +68,7 @@ const TAB_NEEDS = {
   sop: ['butler'],
 };
 // 流量下面的四个小项
-const SUB_NEEDS = { plausible: 'plausible', ga4: 'ga4', gsc: 'gsc', bing: 'bing' };
+const SUB_NEEDS = { gfs: 'gfsPVUV', plausible: 'plausible', ga4: 'ga4', gsc: 'gsc', bing: 'bing' };
 
 /** 给页面用：每一页显不显示、为什么；设置里选了“全显示”就都显示 */
 export function modules() {

@@ -86,7 +86,7 @@ try {
   page.setDefaultTimeout(7000);
   const doc=await page.goto(address+'/#/settings?section=workspace');
   assert.equal(doc.headers()['x-frame-options'],'DENY');
-  const branded = '无限♾️Agent';
+  const branded = 'inf-agent';
   assert.equal(await page.title(),branded);
   const corner = page.locator('.brand');
   assert.equal(await corner.getAttribute('aria-label'), branded+' 首页');
@@ -97,7 +97,7 @@ try {
   assert.equal(manifest.short_name,branded);
   assert.equal(manifest.id,'/');
   await page.getByRole('link',{name:'AI',exact:true}).click();
-  await page.getByText(/无限♾️Agent 先在本机把密钥/).waitFor({state:'visible'});
+  await page.getByText(/inf-agent 先在本机把密钥/).waitFor({state:'visible'});
   await page.getByRole('link',{name:'GFS 与自动化',exact:true}).click();
   await page.locator('a[data-tab="settings"]').waitFor({state:'visible'});
   await page.locator('a[data-tab="settings"]').click();

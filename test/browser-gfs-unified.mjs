@@ -29,6 +29,20 @@ const server=createServer(async(req,res)=>{
     return json(res,{status:'ready',site:{engineId,id},pvuv:{status:'ready',pv:0,uv:null,uvClean:3,sessions:null},
       release:{status:'ready',liveVersion:engineId==='eng_alpha'?null:12,history:[]}});
   }
+  if(url.pathname==='/api/workspace/settings') return json(res,{
+    gfs:{endpointConfigured:true,tokenConfigured:true},
+    ops:{sites:[{engineId:'eng_alpha',siteId:'s_alpha',label:'站点甲'},{engineId:'eng_beta',siteId:'s_beta',label:'未验证站'},{engineId:'eng_gamma',siteId:'s_gamma',label:'站点丙'}]}
+  });
+  if(url.pathname==='/api/gfs/portfolio') return json(res,{status:'partial',
+    engines:[{id:'eng_alpha',name:'Alpha'},{id:'eng_gamma',name:'Gamma'}],sites:[
+      {engineId:'eng_alpha',id:'s_alpha',domain:'selected.example'},
+      {engineId:'eng_gamma',id:'s_gamma',domain:'collision.example'},
+      {engineId:'eng_delta',id:'s_delta',domain:'unselected.example'},
+    ]});
+  if(url.pathname==='/api/settings') return json(res,{modules:{sources:{
+    gfsPVUV:{on:true,selected:3},plausible:{on:false},ga4:{on:false},gsc:{on:false},bing:{on:true}
+  }}});
+  if(url.pathname==='/api/traffic') return json(res,{days:Number(url.searchParams.get('days')),sites:[]});
   if(url.pathname==='/api/privacy') return json(res,{terms:[]});
   if(url.pathname.startsWith('/api/')) return json(res,{});
   try {
@@ -80,6 +94,35 @@ try {
   await page.getByRole('link',{name:'打开Google 搜索',exact:true}).waitFor();
   json(delayed,{error:'denied'},403); delayed=null;
   assert.deepEqual(errors,[]);
+
+  const dataBefore=requested.length;
+  await page.locator('a[data-tab=traffic]').click();
+  const gfsTab = page.getByRole('button',{name:'GFS PVUV',exact:true});
+  await gfsTab.waitFor();
+  assert.equal(await gfsTab.getAttribute('aria-pressed'),'true','GFS default is selected without browser preference');
+  const sideGfs = page.locator('#tabs a[data-src=gfs]');
+  await sideGfs.waitFor();
+  assert.equal(await sideGfs.getAttribute('aria-current'),'page');
+  await sideGfs.click();
+  const rows=page.locator('[data-tv-gfs]');
+  await rows.getByText('站点甲').waitFor();
+  assert.equal(await rows.getByRole('link',{name:'查看访客与版本'}).count(),2);
+  assert.equal(await rows.getByText('未验证站').count(),0);
+  await rows.getByText('1 个已选站点暂不可读。').waitFor();
+  const sources=page.getByRole('region',{name:'其他流量来源'});
+  await sources.getByText(/GSC 搜索：未检测到独立配置/).waitFor();
+  await sources.getByText(/Bing 搜索：检测到配置或归档，数据需单独核对/).waitFor();
+  assert.equal(requested.length,dataBefore,'GFS source inventory alone must not fetch every site detail');
+  await rows.getByRole('link',{name:'查看访客与版本'}).first().click();
+  await gfs.getByText('未读到发布版本').waitFor();
+
+  const prior=await browser.newPage();
+  await prior.addInitScript(()=>localStorage.setItem('jot.tvSrc','plausible'));
+  await prior.goto(origin+'/#/traffic');
+  await prior.getByRole('button',{name:'Plausible 访客',exact:true}).waitFor();
+  assert.equal(await prior.getByRole('button',{name:'Plausible 访客',exact:true}).getAttribute('aria-pressed'),'true');
+  await prior.locator('#tabs a[data-src=gfs]').click();
+  await prior.locator('[data-tv-gfs]').getByText('站点甲').waitFor();
 
   const privatePage=await browser.newPage();
   const before=requested.length;

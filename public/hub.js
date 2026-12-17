@@ -23,7 +23,7 @@ const hubSec = (key) => document.querySelector(`.hub-sec[data-hub="${key}"]`);
 
 function hubShell(domain) {
   return `<div class="hub" data-domain="${esc(domain)}">
-    <a class="ts-home" href="#/overview" title="回到总览：所有站一张表">${DM_MARK}<span><b>无限♾️Agent</b><small>${chev(-1)}总览</small></span></a>
+    <a class="ts-home" href="#/overview" title="回到总览：所有站一张表">${DM_MARK}<span><b>inf-agent</b><small>${chev(-1)}总览</small></span></a>
     <header class="ts-top hub-top">
       <div class="ts-who">
         <div class="ts-dd">
