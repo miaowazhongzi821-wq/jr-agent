@@ -367,14 +367,14 @@ function serveFile(res, base, rel, extraHeaders = {}) {
   });
 }
 
-function readJson(req) {
+function readJson(req, maxBody = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) {
-        reject(Object.assign(new Error('内容太大（上限 60MB）'), { status: 413 }));
+      if (size > maxBody) {
+        reject(Object.assign(new Error('内容太大'), { status: 413 }));
         req.destroy();
         return;
       }
@@ -1146,6 +1146,17 @@ const server = http.createServer(async (req, res) => {
       clients.delete(res);
     });
     return;
+  }
+
+  if (pathname === '/api/dot/site-snapshot' && req.method === 'POST') {
+    try {
+      const input = await readJson(req, 2048);
+      const { buildSnapshot, IRMAA } = await import('../integrations/dot-mcp/snapshot.mjs');
+      const { startDate, endDate } = input || {};
+      return send(res, 200, await buildSnapshot({ ...IRMAA, startDate, endDate }));
+    } catch (e) {
+      return send(res, [400,413].includes(e.status) ? e.status : 500, { error: e.status === 400 ? '填写真实日期，范围为 1 至 90 天。' : '数据总览暂不可用。' });
+    }
   }
 
   // 站点图标、来源图标是图片不是 JSON，单独处理。拿不到回 404，页面就显示首字母或不显示

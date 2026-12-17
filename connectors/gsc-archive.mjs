@@ -141,10 +141,12 @@ async function readBody(res) {
 /**
  * 一个只读的 GSC 客户端。tries 是网络出错、限流、5xx 时一共试几次（定时归档多试几次，“试一下”只试两次）
  */
-export function createClient(key, { tries = 6 } = {}) {
+export function createClient(key, { tries = 6, signal } = {}) {
+  const timebox = ms => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
   let token = null;
   let tokenAt = 0;
   async function getToken() {
+    signal?.throwIfAborted();
     if (token && Date.now() - tokenAt < 50 * 60_000) return token;
     let res;
     try {
@@ -153,7 +155,7 @@ export function createClient(key, { tries = 6 } = {}) {
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: makeJwt(key) }),
         redirect: 'error',
-        signal: AbortSignal.timeout(30_000),
+        signal: timebox(30_000),
       });
     } catch (e) {
       fail(`连不上 Google（${e.cause?.code || e.name || '网络出错'}）`);
@@ -168,6 +170,7 @@ export function createClient(key, { tries = 6 } = {}) {
 
   async function api(pathname, payload) {
     for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
       let res;
       try {
         res = await fetch(`${apiBase()}${pathname}`, {
@@ -175,7 +178,7 @@ export function createClient(key, { tries = 6 } = {}) {
           headers: { authorization: `Bearer ${await getToken()}`, ...(payload && { 'content-type': 'application/json' }) },
           ...(payload && { body: JSON.stringify(payload) }),
           redirect: 'error',
-          signal: AbortSignal.timeout(60_000),
+          signal: timebox(60_000),
         });
       } catch (e) {
         if (e instanceof GscSyncError) throw e;

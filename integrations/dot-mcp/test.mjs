@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+test('IRMAA pilot: real calls, persistence, approval and site boundaries', async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'jr-irmaa-mcp-test-'));
+  const token=crypto.randomBytes(36).toString('base64url');
+  const sock=net.createServer();
+  await new Promise((resolve,reject)=>{sock.once('error',reject);sock.listen(0,'127.0.0.1',resolve);});
+  const {port}=sock.address();
+  await new Promise(resolve=>sock.close(resolve));
+  const endpoint=new URL('http://127.0.0.1:'+port+'/mcp');
+  process.env.JOT_DATA=dir;
+  process.env.JOT_AI='none';
+  process.env.JOT_CONNECT_SYNC='0';
+  const {createTask,approveTask,readTask,taskPath,readiness} = await import('../../src/tasks.mjs');
+  const {addEntry,readEntry,Index} = await import('../../src/store.mjs');
+  const {addProject} = await import('../../src/projects.mjs');
+  addProject({name:'IRMAA Calc'});
+  let child;
+  const start=async()=>{
+    const cleanEnv={...process.env};
+    for(const k of ['DOT_GFS_MCP_URL','DOT_GFS_READ_TOKEN','JOT_GSC_KEY','JOT_BING_KEY','JOT_BING_DB','JOT_GSC_DB']) delete cleanEnv[k];
+    child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{
+      env:{...cleanEnv,DOT_MCP_PORT:String(port),DOT_MCP_TOKEN:token},stdio:['ignore','ignore','pipe']
+    });
+    const ready=new Promise((resolve,reject)=>{
+      child.stderr.on('data',b=>{if(b.toString().includes('pilot ready'))resolve();});
+      child.once('error',reject);child.once('exit',code=>reject(new Error('Server exited '+code)));
+    });
+    let timer;
+    try {await Promise.race([ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Server not ready')),7000);})]);}
+    finally {clearTimeout(timer);}
+  };
+  const stop=async()=>{if(!child || child.exitCode!==null || child.signalCode!==null)return; const event=once(child,'exit');child.kill();await event;};
+  t.after(async()=>{await stop();await fs.rm(dir,{recursive:true,force:true});});
+
+  const old=createTask({title:'已安排 1月19日 Google 收录复查',project:'IRMAA Calc',kind:'check',
+    status:'open',due:'2030-03-03',done_when:'记录收录、展现与点击'}, {by:'我'});
+  const other=createTask({title:'Other project private task',project:'Other',status:'open'});
+  addEntry({text:'Other project private note',source:'dot',preset:{title:'private',summary:'must never leak',project:'Other',type:'记录'}});
+  const otherBefore=await fs.readFile(taskPath(other.id));
+  const startupClient=async()=>{
+    const c=new Client({name:'jr-agent-pilot-smoke',version:'1.0.0'});
+    await c.connect(new StreamableHTTPClientTransport(endpoint,{requestInit:{headers:{Authorization:'Bearer '+token}}}));
+    t.after(()=>c.close());
+    return c;
+  };
+  await start();
+  let c=await startupClient();
+  const call=(name,args)=>c.callTool({name,arguments:args});
+  const v={site:'irmaacalc.xyz',version:7,release_date:'2030-03-01',changes:'试点示例发布',verified:'模拟验收通过；此条只写入测试数据。'};
+  const names=(await c.listTools()).tools.map(x=>x.name).sort();
+  assert.deepEqual(names,['list_site_work','note_followup','propose_followup','read_site_snapshot','record_site_release']);
+
+  await t.test('snapshot read returns unconfigured data sources without treating them as zero',async()=>{
+    const input={site:'irmaacalc.xyz',start_date:'2026-11-18',end_date:'2026-12-15'};
+    const rsp=await call('read_site_snapshot',input);
+    assert.equal(rsp.isError,undefined);
+    assert.deepEqual(Object.values(rsp.structuredContent.sources).map(s=>s.status),Array(4).fill('not_configured'));
+    assert.equal(rsp.structuredContent.analysis,null);
+    const forbidden=await call('read_site_snapshot',{...input,site:'different.site'});
+    assert.equal(forbidden.isError,true);
+  });
+  await t.test('anonymous/browser-origin requests are rejected, and no shell tool exists',async()=>{
+    const base={method:'POST',headers:{'content-type':'application/json','accept':'application/json, text/event-stream'},body:'{}'};
+    assert.equal((await fetch(endpoint,base)).status,401);
+    assert.equal((await fetch(endpoint,{...base,headers:{...base.headers,authorization:'Bearer '+token,origin:'https://untrusted.example'}})).status,403);
+    assert.ok(!names.some(n=>/delete|shell|deploy|approve|finish/.test(n)));
+    const wrong=await call('list_site_work',{site:'saversmatch.site'});assert.equal(wrong.isError,true);
+    const injected=await call('record_site_release',{...v,status:'published',repo:'/tmp/test'});assert.equal(injected.isError,true);
+  });
+  let releaseId;
+  await t.test('concurrent retries write one organized release and conflict does not overwrite',async()=>{
+    const two=await Promise.all([call('record_site_release',v),call('record_site_release',v)]);
+    assert.ok(two.every(a=>!a.isError),JSON.stringify(two));
+    assert.equal(two[0].structuredContent.entry_id,two[1].structuredContent.entry_id);
+    assert.deepEqual(two.map(a=>a.structuredContent.duplicate).sort(),[false,true]);
+    releaseId=two[0].structuredContent.entry_id;
+    const e=readEntry(releaseId);
+    assert.equal(e.source,'dot');assert.equal(e.status,'organized');assert.equal(e.project,'IRMAA Calc');
+    assert.equal((await call('record_site_release',{...v,changes:'different result'})).isError,true);
+    const ix=new Index();ix.refresh();
+    assert.equal(ix.all().filter(x=>x.project==='IRMAA Calc').length,1);
+    assert.equal(ix.allTasks().length,2);
+  });
+  await t.test('note links the existing fixture task exactly once and leaves status alone',async()=>{
+    const args={site:v.site,key:'fixture-existing-followup',task_id:old.id,
+      release_entry_id:releaseId,note:'关联测试复查任务，不另设提醒。'};
+    assert.equal((await call('note_followup',{...args,task_id:other.id})).isError,true);
+    assert.equal((await call('note_followup',args)).structuredContent.duplicate,false);
+    assert.equal((await call('note_followup',args)).structuredContent.duplicate,true);
+    assert.equal((await call('note_followup',{...args,note:'change submitted note'})).isError,true);
+    assert.deepEqual(readTask(old.id).sources,[releaseId]);
+    assert.equal(readTask(old.id).status,'open');
+    assert.equal(readTask(old.id).due,'2030-03-03');
+    assert.deepEqual(await fs.readFile(taskPath(other.id)),otherBefore);
+    const got=(await call('list_site_work',{site:v.site,limit:5})).structuredContent;
+    assert.equal(got.entries.length,1);assert.equal(got.tasks.length,1);assert.ok(!JSON.stringify(got).includes('private'));
+  });
+  await t.test('new proposals remain pending and retry preserves approval and ID',async()=>{
+    const q={site:v.site,key:'sample-not-for-real',title:'仅测试：待审批记录',detail:'这是临时数据，不会新增实际提醒。',acceptance:'双重提交返回同一张卡。'};
+    const a=await call('propose_followup',q);
+    assert.ok(!a.isError,JSON.stringify(a));const id=a.structuredContent.task.id;
+    assert.equal(readTask(id).status,'proposed');assert.equal(readiness(readTask(id)).ready,false);
+    approveTask(id);
+    const b=await call('propose_followup',q);
+    assert.equal(b.structuredContent.task.id,id);assert.equal(b.structuredContent.duplicate,true);
+    assert.equal(readTask(id).status,'open');
+    const changed=await call('propose_followup',{...q,detail:'Different text'});
+    assert.equal(changed.isError,true);
+  });
+  await t.test('after process restart, same published version still resolves to same ID',async()=>{
+    await c.close();await stop();await start();c=await startupClient();
+    const retry=await call('record_site_release',v);
+    assert.equal(retry.structuredContent.entry_id,releaseId);assert.equal(retry.structuredContent.duplicate,true);
+  });
+});

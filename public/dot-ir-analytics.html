@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>IRMAA 搜索与漏斗 · jr-agent</title>
+<link rel="stylesheet" href="/dot-ir-analytics.css">
+<script defer src="/dot-ir-analytics.js"></script>
+</head>
+<body>
+<main>
+<a href="/">← 回到 jr-agent</a>
+<header><p class="kicker">站点试点 · IRMAA</p><h1>搜索与漏斗</h1><p>先判断页面有没有曝光，再看用户有没有点进来、用计算器。四个数据源各算各的，不相加。</p></header>
+<form id="date-form">
+<label>开始日期<input id="start" name="startDate" type="date" required></label>
+<label>结束日期<input id="end" name="endDate" type="date" required></label>
+<button type="submit">读取数据</button>
+</form>
+<p class="small">Google 按太平洋时间取已结算数据；Bing 的关键词可能按周；PVUV 按站点时区。最新发布状态来自 GFS，不受所选日期限制。</p>
+<p id="status" role="status" aria-live="polite">选日期后读取。页面不会自动请求接口。</p>
+<section class="sources" id="sources" aria-label="数据来源"></section>
+<section class="card" id="opportunities" hidden></section>
+<section class="card" id="next-step"><h2>下一步怎么判</h2><ol>
+<li>关键内页没收录：查 Google 选的规范网址和最后抓取时间，先别改词。</li>
+<li>已收录、相关词在 11–30 名：核对 Google 实际展示的目标页，以及竞品回答了哪些我们没回答的问题。</li>
+<li>有足够展示但少人点：一次只改标题或首屏承诺的一项，用同页同词比较。</li>
+<li>有人点但少人用：看计算器交互或结果环节，而不是继续堆关键词。</li>
+</ol></section>
+<section class="card"><h2>竞品与外链</h2>
+<p>IRMAA Table 的查表、Pay to the Cent 的跨档费用、Rubric 的 Roth 模拟都已存在。我们的测试重点是两位配偶的 Part B / Part D 保障不同，能否更快得到可复核结果。</p>
+<p>竞品功能不等于外链数据。本页未自动扫描竞争对手外链，也不自行购买或提交外链。</p>
+<a href="/#/links/free">打开原有外链库</a></section>
+</main>
+</body></html>

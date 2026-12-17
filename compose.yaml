@@ -1,0 +1,78 @@
+name: jr-irmaa-pilot
+
+x-jr-runtime: &jr-runtime
+  image: jr-agent-irmaa-pilot:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+  init: true
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+  volumes:
+    - pilot_data:/var/lib/jr-agent
+  restart: "no"
+
+services:
+  ui:
+    <<: *jr-runtime
+    command: ["node", "src/server.mjs"]
+    environment:
+      JOT_DATA: /var/lib/jr-agent
+      JOT_PORT: "18766"
+      JOT_AI: none
+      JOT_CONNECT_SYNC: "0"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:18766/',{redirect:'error',signal:AbortSignal.timeout(2500)})
+          .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1})
+      interval: 15s
+      timeout: 4s
+      retries: 4
+      start_period: 10s
+
+  mcp:
+    <<: *jr-runtime
+    profiles: ["mcp"]
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        DOT_MCP_TOKEN="$$(cat /run/secrets/dot_mcp_token)"
+        export DOT_MCP_TOKEN
+        exec node integrations/dot-mcp/server.mjs
+    environment:
+      JOT_DATA: /var/lib/jr-agent
+      DOT_MCP_PORT: "18876"
+      JOT_AI: none
+      JOT_CONNECT_SYNC: "0"
+    secrets:
+      - dot_mcp_token
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:18876/mcp',{method:'POST',body:'{}',
+          headers:{'content-type':'application/json'},signal:AbortSignal.timeout(2500)})
+          .then(r=>{if(r.status!==401)process.exitCode=1}).catch(()=>{process.exitCode=1})
+      interval: 15s
+      timeout: 4s
+      retries: 4
+      start_period: 10s
+
+volumes:
+  pilot_data: {}
+
+secrets:
+  dot_mcp_token:
+    file: ${DOT_MCP_TOKEN_FILE:-./.unconfigured-dot-token}
