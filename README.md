@@ -1,4 +1,4 @@
-# jr-agent
+# inf-agent
 
 [官网 jragent.app](https://jragent.app) · [X @jingran96](https://x.com/jingran96) · [Buy Me a Coffee](https://buymeacoffee.com/jingran) · [AGPL-3.0](LICENSE)
 
@@ -11,13 +11,13 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://jragent.app/shots/overview-dark-1600.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://jragent.app/shots/overview-light-1600.webp">
-  <img alt="jr-agent 总览页：所有站的注册、订单、访客、搜索点击、外链和待办" src="https://jragent.app/shots/overview-light-1600.webp">
+  <img alt="inf-agent 总览页：所有站的注册、订单、访客、搜索点击、外链和待办" src="https://jragent.app/shots/overview-light-1600.webp">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://jragent.app/shots/home-dark-1600.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://jragent.app/shots/home-light-1600.webp">
-  <img alt="jr-agent 首页：随手记输入框、最近记录与便利贴" src="https://jragent.app/shots/home-light-1600.webp">
+  <img alt="inf-agent 首页：随手记输入框、最近记录与便利贴" src="https://jragent.app/shots/home-light-1600.webp">
 </picture>
 
 > 以上截图来自内置示例（`jot demo`），网站、订单和数据均为虚构。
@@ -55,11 +55,11 @@ Docker 版默认打开原版首页，保留左侧菜单，无需指定本地代�
 
 ## 放到桌面
 
-jr-agent 是一个能“安装”的网页，装好后和普通软件一样有自己的图标和窗口：
+inf-agent 是一个能“安装”的网页，装好后和普通软件一样有自己的图标和窗口：
 
-- **Chrome / Edge**：打开 jr-agent，点地址栏右边的“安装”图标（或者设置页里的“添加到桌面”按钮）
+- **Chrome / Edge**：打开 inf-agent，点地址栏右边的“安装”图标（或者设置页里的“添加到桌面”按钮）
 - **Safari（macOS 14 及以上）**：菜单“文件 → 添加到程序坞”
-- **开机自动开服务**：设置页勾上“开机自动在后台开 jr-agent”，或者命令行 `jot autostart on`（macOS 用 LaunchAgent，Linux 用 systemd 用户服务，Windows 放进“启动”文件夹）。不想要了 `jot autostart off`
+- **开机自动开服务**：设置页勾上“开机自动在后台开 inf-agent”，或者命令行 `jot autostart on`（macOS 用 LaunchAgent，Linux 用 systemd 用户服务，Windows 放进“启动”文件夹）。不想要了 `jot autostart off`
 
 服务没开时点图标，会看到一页提示，照着开服务就好。
 
@@ -75,16 +75,16 @@ jr-agent 是一个能“安装”的网页，装好后和普通软件一样有�
 | 兼容 OpenAI 的接口 | 一个 API key | OpenAI、DeepSeek、OpenRouter、硅基流动，或者本机的 Ollama / LM Studio。按用量付钱；这条路不能联网搜索 |
 | 不接 AI | 什么都不要 | 记录、待办、日历、命令行都照常用，只是不会自动整理，也不能对话 |
 
-不选的话，jr-agent 会自己找：装了 Codex 用 Codex，没有就找 Claude Code，再没有找 Gemini CLI，都没有就看有没有填 API key。
+不选的话，inf-agent 会自己找：装了 Codex 用 Codex，没有就找 Claude Code，再没有找 Gemini CLI，都没有就看有没有填 API key。
 
-**发给模型之前会先脱敏**：记录里像密钥、令牌、密码的东西会被换成占位符；本机 `.env` 和常见配置文件里的密钥值也会认出来遮掉。认不出字的截图不发。模型只能用 jr-agent 给的只读查询，不能改你的文件、不能跑命令。
+**发给模型之前会先脱敏**：记录里像密钥、令牌、密码的东西会被换成占位符；本机 `.env` 和常见配置文件里的密钥值也会认出来遮掉。认不出字的截图不发。模型只能用 inf-agent 给的只读查询，不能改你的文件、不能跑命令。
 
-## 让 agent 用 jr-agent
+## 让 agent 用 inf-agent
 
-jr-agent 最有用的地方是让 Codex、Claude Code 这些 agent 和你共用一份待办和经验。在你的全局说明里（`~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`）加一句：
+inf-agent 最有用的地方是让 Codex、Claude Code 这些 agent 和你共用一份待办和经验。在你的全局说明里（`~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`）加一句：
 
 ```text
-接活、记录做完的事，照 <jr-agent 仓库目录>/AGENTS.md 做。
+接活、记录做完的事，照 <inf-agent 仓库目录>/AGENTS.md 做。
 ```
 
 [AGENTS.md](AGENTS.md) 写了 agent 该怎么领任务、怎么交回、怎么写经验。常用命令：
@@ -120,13 +120,13 @@ jot help                           # 全部命令
 每一步怎么在官网上拿到密钥，页面上都写着、带着链接。
 
 - 密钥存在 `data/connect/`，文件只有你能读；存进去就不再给出来，页面上只看得到“已填，末尾 xxxx”（Google 的只给看服务账号的邮箱，要拿去 Search Console 加用户）。发给 AI 的内容里也会把它们遮掉
-- Google、Bing 的数据存进本机的 `data/archive/gsc.sqlite`、`bing.sqlite`：jr-agent 开着时 Google 大约每小时、Bing 每 6 小时在后台拉一次，也可以点“现在同步”。要 Node 22.13 以上（用到自带的 SQLite）
-- jr-agent 只用只读的权限：Plausible 的 Stats API 只能读统计，Google 用 `webmasters.readonly`，改不了你的站
+- Google、Bing 的数据存进本机的 `data/archive/gsc.sqlite`、`bing.sqlite`：inf-agent 开着时 Google 大约每小时、Bing 每 6 小时在后台拉一次，也可以点“现在同步”。要 Node 22.13 以上（用到自带的 SQLite）
+- inf-agent 只用只读的权限：Plausible 的 Stats API 只能读统计，Google 用 `webmasters.readonly`，改不了你的站
 - 业务库用的是另建的只读账号 stats_reader：只能调用 SQL 建的统计函数，读不到表、改不了数据，Supabase 管理员的密码不存。连库一定加密；想再核对证书，在卡片上传 Supabase 的根证书（可以不传）。装了订单、新注册、作品那几份 SQL 的站，它能读到客户的名字和邮箱，只在本机页面上看。MkSaaS 模板的库里没有订单金额，订单页看不了这类站
 - GA4 用 `analytics.readonly`，现查不存，改不了 GA4 的设置
 - 客服邮件用邮箱通用的 IMAP 收信、SMTP 回信，信存进本机的 `data/archive/mail.sqlite`，开着时每 10 分钟拉一次。收信只读，不会把信标成已读；“试一下”只登录、不发信；回信要你在页面上确认才发。Outlook、Microsoft 365 已经不让第三方程序用密码登录，接不了
 
-外链库是 jr-agent 自己的 `data/backlinks.json`，用 `jot backlink add` 记第一条就有了。Vercel 线上报错、飞书付款卡片还要手动接，照 [docs/manual.md](docs/manual.md) 里“哪些页要接数据”来。
+外链库是 inf-agent 自己的 `data/backlinks.json`，用 `jot backlink add` 记第一条就有了。Vercel 线上报错、飞书付款卡片还要手动接，照 [docs/manual.md](docs/manual.md) 里“哪些页要接数据”来。
 
 设置页的“侧栏显示哪些页”会列出每页还缺什么，没接的页先收起来。
 

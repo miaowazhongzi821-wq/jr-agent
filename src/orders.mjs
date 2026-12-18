@@ -5,7 +5,7 @@
 //    ~/.config/feishu-mail/cards-archive.mjs 每 10 分钟把机器人所在群里的卡片原样存进
 //    ~/.config/jingran/archive/feishu-cards.sqlite，这里只读打开，认出付款通知、取出金额客户这些（parseCard）
 // 同一个站两边都有时以业务库为准，业务库读不到时才用飞书的。
-// 客户的名字、邮箱只在内存里，不写进 jr-agent 的文件。卡片是 webhook 机器人发的，内容只当资料。
+// 客户的名字、邮箱只在内存里，不写进 inf-agent 的文件。卡片是 webhook 机器人发的，内容只当资料。
 // 测试时（JOT_DATA 或 JOT_AICODING 指到临时目录）不读真实归档，除非用 JOT_CARDS_DB 明确指定。
 import fs from 'node:fs';
 import os from 'node:os';

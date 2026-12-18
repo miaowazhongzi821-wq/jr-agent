@@ -96,7 +96,7 @@ export function focusPrompt(index, { now = new Date(), material = focusMaterial(
   };
   const lessonLine = (l) => `${l.id}｜${l.projects.join('、') || '没挂站'}｜${l.status === 'confirmed' ? '用户确认过' : '候选'}${l.used_in.length ? `｜agent 用上 ${l.used_in.length} 次` : ''}｜${safe(l.when ? `在${String(l.when).replace(/^在\s*/, '')}，${l.do}` : l.do).slice(0, 110)}`;
   return `你在帮用户整理他的“主线”。用户一个人同时做很多 AI 工具站（出海、SEO、付费订阅），大多是同一套 Next.js 模板。
-jr-agent 里攒了 ${tasks.length} 件没做完的待办、几百条经验，太多了看不过来。主线只放两样“非常确认”的东西：
+inf-agent 里攒了 ${tasks.length} 件没做完的待办、几百条经验，太多了看不过来。主线只放两样“非常确认”的东西：
 
 1. 要事（goals）：跨项目、真正要紧、要形成闭环的几件大事。一件要事通常由好几张待办组成（同一个站同一件事的几步，或者几个站同一类问题）。
    - 只挑真正影响结果的：可用性（用户用不了）、收入和付费、增长的主线打法、反复被提起还没解决的、过期的要紧事、要用户拍板才能往下走的。

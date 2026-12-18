@@ -223,7 +223,7 @@ function tsShell(site) {
       <div class="ts-pb"><div class="ts-wait">正在读取…</div></div>
       <div class="ts-pf"></div>
     </section>`).join('');
-  // 左上角的 jr-agent 标志，像 Plausible 左上角的标志一样点了回到全部站点
+  // 左上角的 inf-agent 标志，像 Plausible 左上角的标志一样点了回到全部站点
   return `<div class="ts" data-site="${esc(site)}">
     <a class="ts-home" href="#/traffic?src=plausible" title="回到全部站点，换一个站看">
       <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/><rect x="10.6" y="10.6" width="2.8" height="2.8" rx=".7"/></svg>

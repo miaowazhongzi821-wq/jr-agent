@@ -4,7 +4,7 @@
 // - Zoho：~/.config/zoho-mail/mail-archive.mjs（com.jingran.zoho-mail-archive），一个 Zoho 账号收的几个地址（主邮箱、别名）各算一个邮箱
 // 两边的邮箱在 mailboxes 表里用 provider 分开（空是飞书，zoho 是 Zoho），回信时按这个走各自的发信接口（见 mail-send.mjs）。
 // 别的用户在“接数据”页加的客服邮箱（IMAP 收信、SMTP 发信，见 connect-mail.mjs）由 connectors/mail-archive.mjs 写进
-// jr-agent 自己的归档 data/archive/mail.sqlite，provider 是 imap。本机原来有上面那个归档的，接着读原来的。
+// inf-agent 自己的归档 data/archive/mail.sqlite，provider 是 imap。本机原来有上面那个归档的，接着读原来的。
 //
 // 页面上按“会话”看（飞书给的 thread_id，回信和来信在一个会话里）：
 // - 待回复：最后一封来信比我们最后一次回信晚，也没在页面上点过“处理完了”
@@ -37,7 +37,7 @@ export const MAIL_STATUS_CN = { pending: '待回复', promo: '推销', replied: 
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
-/** 归档在哪：JOT_MAIL_DB → 本机原来的 ~/.config/jingran/archive/mail.sqlite → jr-agent 自己的（见 connect-files.mjs） */
+/** 归档在哪：JOT_MAIL_DB → 本机原来的 ~/.config/jingran/archive/mail.sqlite → inf-agent 自己的（见 connect-files.mjs） */
 export function mailFile() {
   return mailSource().file;
 }
@@ -79,7 +79,7 @@ async function withArchive(fn, empty) {
 
 // ---------- 本机记的：“处理完了”和改过的“是不是推销” ----------
 // data/state/mail.json：{ done: { "邮箱|会话": { at, upto } }, kind: { "邮箱|会话": "promo" | "customer" },
-//   sent: { "邮箱|会话": { at, message_id } } }（在 jr-agent 里回过信：归档还没同步到那封回信之前，也先算已回复）
+//   sent: { "邮箱|会话": { at, message_id } } }（在 inf-agent 里回过信：归档还没同步到那封回信之前，也先算已回复）
 const doneFile = () => path.join(dirs.state, 'mail.json');
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
@@ -501,7 +501,7 @@ export async function mailThread({ box, thread }) {
       cat: t ? catOf(t, done) : categorize(rows[0].subject, rows[0].body, rows[0].quote_at),
       kind: done.kind[`${b}|${id}`] || null,
       done_at: done.done[`${b}|${id}`]?.at || null,
-      // 客户最后一封来信的时间、在 jr-agent 里最后一次回信的时间（对话里的回信卡片看这个提示“已经回过”）
+      // 客户最后一封来信的时间、在 inf-agent 里最后一次回信的时间（对话里的回信卡片看这个提示“已经回过”）
       last_in_at: lastIn?.at || null,
       sent_at: done.sent[`${b}|${id}`]?.at || null,
       messages: rows.map((m) => {
@@ -652,7 +652,7 @@ export async function recentReplies(box, n = 5) {
   return r.list;
 }
 
-/** 从 jr-agent 发出去了：先记成已回复（归档同步到那封回信之后就以归档为准） */
+/** 从 inf-agent 发出去了：先记成已回复（归档同步到那封回信之后就以归档为准） */
 export function recordSent(key, { message_id = '' } = {}) {
   const all = loadDone();
   all.sent[key] = { at: Date.now(), message_id: String(message_id).slice(0, 200) };

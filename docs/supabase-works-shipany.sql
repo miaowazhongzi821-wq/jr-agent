@@ -15,11 +15,11 @@
 --   生成参数（options）、服务商、扣的积分、场景，
 --   和生成它的用户的名字、邮箱、头像地址（和后台 AI Tasks 页一样）。
 -- 不带用户 ID、令牌、支付信息，也还是读不到任何原表。用户自己删掉的（deleted_at 有值的）不给。
--- jr-agent 只在本机看，结果在内存里留几分钟，不写进文件；从结果里挑出图片和视频地址也是 jr-agent 在本机做的。
+-- inf-agent 只在本机看，结果在内存里留几分钟，不写进文件；从结果里挑出图片和视频地址也是 inf-agent 在本机做的。
 -- 不想给了：drop function if exists __STATS__.recent_works(int, int, timestamp, text, text, text);
 --
 -- 一个任务一行，只给成功的（status = 'success'），按 created_at 从新到旧。
--- task_info、task_result 超过 2 万字、options 超过 4000 字的给 null（有的接口把整段原始返回存进来），jr-agent 照样能显示提示词。
+-- task_info、task_result 超过 2 万字、options 超过 4000 字的给 null（有的接口把整段原始返回存进来），inf-agent 照样能显示提示词。
 -- 参数：
 --   days        最近多少天（含今天，最多 365）
 --   lim         最多几行（最多 200）
@@ -81,7 +81,7 @@ select has_function_privilege('stats_reader', '__STATS__.recent_works(int, int, 
 
 -- ---------------------------------------------------------------------------
 -- 作品页的“失败”“全部”：recent_tasks，和 recent_works 一样的列，多一列 status（success / failed / canceled / pending / processing）。
--- 2026-11-28 加的，recent_works 不动，没装这个的站照旧只看成功的。失败原因在 info（task_info）里，jr-agent 自己挑出来（errorMessage 这类键）。
+-- 2026-11-28 加的，recent_works 不动，没装这个的站照旧只看成功的。失败原因在 info（task_info）里，inf-agent 自己挑出来（errorMessage 这类键）。
 --   want_status  'failed' = 失败和取消的；'running' = 还没结束的（pending、processing）；null = 全部；其余照原样比（比如 'success'）
 -- 不想给了：drop function if exists __STATS__.recent_tasks(int, int, timestamp, text, text, text, text);
 drop function if exists __STATS__.recent_tasks(int, int, timestamp, text, text, text, text);

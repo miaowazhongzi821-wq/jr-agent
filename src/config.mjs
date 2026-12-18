@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DATA = process.env.JOT_DATA || path.join(ROOT, 'data');
 export const PORT = Number(process.env.JOT_PORT || 8766);
-// 给 agent 看的命令写法（执行说明、帮助里用）：jr-agent 装在哪就写哪，家目录写成 ~
+// 给 agent 看的命令写法（执行说明、帮助里用）：inf-agent 装在哪就写哪，家目录写成 ~
 export const JOT_CMD = `node ${path.join(ROOT, 'bin', 'jot.mjs').replace(os.homedir(), '~')}`;
 
 const readUser = () => {

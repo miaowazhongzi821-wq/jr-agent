@@ -281,7 +281,7 @@ export async function connect(opts = {}) {
     ca: opts.ca || null,
     connectTimeout: opts.connectTimeout ?? 10_000,
     queryTimeout: opts.queryTimeout ?? 30_000,
-    applicationName: opts.applicationName ?? 'jr-agent',
+    applicationName: opts.applicationName ?? 'inf-agent',
   };
   if (!o.host) throw new PgError('没有主机地址');
   if (!o.user) throw new PgError('没有用户名');

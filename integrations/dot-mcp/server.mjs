@@ -11,7 +11,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
 if (!process.env.JOT_DATA || !path.isAbsolute(process.env.JOT_DATA)) {
-  throw new Error('Set JOT_DATA to the absolute, dedicated jr-agent data directory.');
+  throw new Error('Set JOT_DATA to the absolute, dedicated inf-agent data directory.');
 }
 const port = Number(process.env.DOT_MCP_PORT || 8876);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid DOT_MCP_PORT.');
@@ -95,7 +95,7 @@ function buildServer() {
       limit:z.number().int().min(1).max(100).optional()}).strict(), true), wrap(readOpsDashboard));
   if (effectiveWorkspaceEnv().DOT_OPS_ALLOW_WRITE === '1') {
     mcp.registerTool('record_ops_result', spec('Save a site operations result',
-      'Write a finished or blocked rank, keyword, competitor or backlink result to jr-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
+      'Write a finished or blocked rank, keyword, competitor or backlink result to inf-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
       z.object({...opsSite,...noteFields,kind:z.enum(['rank','keyword','competitor','backlink']),
         key:z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,119}$/i),result:z.enum(['done','blocked'])}).strict(), false), wrap(recordOpsEntry));
     mcp.registerTool('record_ops_release', spec('Save a verified live release summary',

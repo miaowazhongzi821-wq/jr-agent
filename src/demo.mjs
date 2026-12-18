@@ -176,7 +176,7 @@ function fakeSite(domain) {
   const live = domain !== 'resumekit.example';
   const done = ['photofix.example', 'avatarly.example', 'subcap.example'].includes(domain);
   const head = `<title>${domain.split('.')[0]} – demo site</title>
-<meta name="description" content="A demo site made up for jr-agent.">
+<meta name="description" content="A demo site made up for inf-agent.">
 <link rel="canonical" href="https://${domain}/">${done ? `
 <meta property="og:image" content="https://${domain}/og.png">
 <script defer data-domain="${domain}" src="https://plausible.io/js/script.js"></script>` : ''}`;
@@ -185,7 +185,7 @@ function fakeSite(domain) {
     : '<a href="/about">About</a>';
   const html = (title, body) => `<!doctype html><html lang="en"><head>${title}</head><body><nav>${nav}</nav><main>${body}</main></body></html>`;
   const pages = {
-    '/': live ? [200, html(head, `<h1>${domain}</h1><p>This is a made-up site used by the jr-agent demo.</p>`), 'text/html'] : [503, 'Service Unavailable', 'text/plain'],
+    '/': live ? [200, html(head, `<h1>${domain}</h1><p>This is a made-up site used by the inf-agent demo.</p>`), 'text/html'] : [503, 'Service Unavailable', 'text/plain'],
     '/robots.txt': [200, `User-agent: *\nAllow: /\nSitemap: https://${domain}/sitemap.xml\n`, 'text/plain'],
     '/sitemap.xml': [200, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://${domain}/</loc></url></urlset>`, 'application/xml'],
   };

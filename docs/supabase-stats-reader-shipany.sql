@@ -1,6 +1,6 @@
 -- 只读统计账号（shipany-two 模板的站，比如 seedreamdemo5-5.com、acme3.run、demobanana-2.com）
 --
--- 和 supabase-stats-reader.sql 是同一套：一样的函数名、一样的返回列，site-stats.mjs 和 jr-agent 不用分模板。
+-- 和 supabase-stats-reader.sql 是同一套：一样的函数名、一样的返回列，site-stats.mjs 和 inf-agent 不用分模板。
 -- 区别只在原表：这个模板是 "user"、"order"、credit、ai_task，而且常常几个站共用一个 Supabase 项目、
 -- 每个站一个 schema（seedreamdemo5-5 在 seedreamdemo5_5，demo-lobby 在 "Demo"，imgacme-2 在 public），
 -- 有的还是几个站共用一套表、用 site_id 分（acme3.run 和 acme-3.ai 都在 "acme-3"）。
@@ -101,7 +101,7 @@ begin
 end
 $$;
 
--- 积分流水，类型名照 mksaas 的写，jr-agent 的页面认得：
+-- 积分流水，类型名照 mksaas 的写，inf-agent 的页面认得：
 -- USAGE 消耗（生成扣的全部 consume）、REFUND 失败退回（标了 deleted 的 consume，记正数）、REVOKE 收回违规账号的积分、
 -- PURCHASE_PACKAGE 买积分、SUBSCRIPTION 订阅开通、SUBSCRIPTION_RENEWAL 续费、GIFT 赠送、REWARD 活动奖励、CHECK_IN 签到活动
 create or replace function __STATS__.daily_credits(days int)

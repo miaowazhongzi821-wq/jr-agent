@@ -1,4 +1,4 @@
-name: Publish jr-agent stable release
+name: Publish inf-agent stable release
 
 on:
   push:
@@ -235,4 +235,4 @@ jobs:
             -f "ref=refs/tags/$RELEASE_VERSION" -f "sha=$GITHUB_SHA" --silent
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_VERSION" --jq '.object.sha')" = "$GITHUB_SHA"
           gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "jr-agent $RELEASE_VERSION" --notes-file "$notes" --latest
+            --title "inf-agent $RELEASE_VERSION" --notes-file "$notes" --latest

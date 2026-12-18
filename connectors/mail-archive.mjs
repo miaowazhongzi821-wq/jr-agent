@@ -2,7 +2,7 @@
 /**
  * 客服邮件本地归档（IMAP，只读）
  *
- * 把“接数据”页填的几个客服邮箱的信存进本地 SQLite，jr-agent 的“客服邮件”页读这个归档（src/mail.mjs）。
+ * 把“接数据”页填的几个客服邮箱的信存进本地 SQLite，inf-agent 的“客服邮件”页读这个归档（src/mail.mjs）。
  * 用的是邮箱通用的 IMAP：Gmail、Zoho、飞书邮箱、腾讯企业邮……都一样，登录用各家的“应用专用密码”。
  *
  * - 邮箱配置：data/connect/mail.json（“接数据”页写的，只有自己能读），密码只读不输出，报错里也会抹掉
@@ -12,14 +12,14 @@
  * - 第一次往前拉 90 天，之后只拉新来的（按 UID）；服务器把文件夹重新编号了（UIDVALIDITY 变了）就重拉这个文件夹
  * - 会话：按 Message-ID / In-Reply-To / References 连起来，编号取这一串开头那封信的 Message-ID，下次同步、重拉编号都不变
  * - 方向：已发送里的、发件人是这个邮箱的算“发出”，别的算“收到”；垃圾邮件文件夹里的算垃圾邮件
- * - jr-agent 开着时每 10 分钟跑一次；同一时间只跑一个（数据库旁边的 .imap.lock 文件）
+ * - inf-agent 开着时每 10 分钟跑一次；同一时间只跑一个（数据库旁边的 .imap.lock 文件）
  *
  * 用法：
  *   node connectors/mail-archive.mjs                 拉全部邮箱
  *   node connectors/mail-archive.mjs --box a@b.com   只拉一个邮箱
  *   node connectors/mail-archive.mjs --check         只试登录、看收件箱最近 30 天几封、找没找到已发送和垃圾邮件（不写归档，不发信）
  *   node connectors/mail-archive.mjs --summary       每个邮箱存了多少封
- *   加 --json：最后一行输出一个 JSON 小结，过程写到 stderr（jr-agent 自己调用时用）
+ *   加 --json：最后一行输出一个 JSON 小结，过程写到 stderr（inf-agent 自己调用时用）
  *   --key 文件  邮箱配置（默认 data/connect/mail.json）
  *   --db 文件   归档（默认 JOT_MAIL_DB，再默认 data/archive/mail.sqlite）
  *   --days N    第一次往前拉几天（默认 90）
@@ -84,7 +84,7 @@ export function normalizeMailbox(raw = {}) {
     smtp: server(raw.smtp, '发信（SMTP）', 465, (p) => p !== 587 && p !== 25),
     user,
     password,
-    // 发出去的信谁放进“已发送”：server = 服务器自己放（Gmail、Zoho）；auto = 没放的话 jr-agent 放一份
+    // 发出去的信谁放进“已发送”：server = 服务器自己放（Gmail、Zoho）；auto = 没放的话 inf-agent 放一份
     sent_copy: raw.sent_copy === 'server' ? 'server' : 'auto',
   };
 }
@@ -345,7 +345,7 @@ async function syncFolder(db, q, c, box, key, name, { days, now }) {
           p.messageId || null, p.inReplyTo || null, p.references.join(' ') || null,
           unread.has(m.uid) ? 1 : 0, at, p.quoteAt, BODY_V,
         );
-        // 同一个文件夹里同一封信有两份（比如发信后服务器和 jr-agent 都往“已发送”放了一份）：只留一份
+        // 同一个文件夹里同一封信有两份（比如发信后服务器和 inf-agent 都往“已发送”放了一份）：只留一份
         if (p.messageId && q.dup.get(box, key, p.messageId, id)) q.setGone.run(box, id);
         fetched++;
       }

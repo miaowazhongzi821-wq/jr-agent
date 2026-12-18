@@ -1152,6 +1152,9 @@ const authSecure = (req) => req.headers['x-forwarded-proto'] === 'https' ||
 let loginFails = [];
 function authGate(req, res, pathname, url) {
   if (pathname === '/healthz') { send(res, 200, { ok: true }); return true; }
+  // GSC OAuth 回调是 Google 的跨站跳转，浏览器未必带会话 cookie；
+  // 它自带一次性 state + PKCE 校验（finishGscOAuth），不靠登录态放行。
+  if (pathname === '/api/connect/gsc/oauth/callback' && req.method === 'GET') return false;
   if (!AUTH) return false;
   const authed = verifySession(AUTH, cookieValue(req));
   if (pathname === '/api/auth/me') { send(res, 200, { enabled: true, authed, user: authed ? AUTH.user : null }); return true; }
@@ -1419,13 +1422,13 @@ const server = http.createServer(async (req, res) => {
 
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
-    console.log(`jr-agent 已经在运行：http://localhost:${PORT}`);
+    console.log(`inf-agent 已经在运行：http://localhost:${PORT}`);
     process.exit(0);
   }
   throw e;
 });
 
-server.listen(PORT, '127.0.0.1', () => log(`jr-agent http://localhost:${PORT}（${index.all().length} 条）`));
+server.listen(PORT, '127.0.0.1', () => log(`inf-agent http://localhost:${PORT}（${index.all().length} 条）`));
 // 站点审查每天自动跑一遍（上次超过 20 小时、又是白天才跑），跑完页面上刷新
 if (!process.env.JOT_DATA) startAuditTimer({ onDone: () => broadcast('audit') });
 // 接数据：同步开始、结束时通知页面；正式用时 GSC 大约每小时、Bing 每 6 小时在后台拉一次（测试、示例里不拉）

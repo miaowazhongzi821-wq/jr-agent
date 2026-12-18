@@ -3,12 +3,12 @@
  * Bing 搜索数据本地归档（只读）
  *
  * 按站点档案里在运营的站，把 Bing Webmaster Tools 的搜索数据存进本地 SQLite。
- * Bing 接口只给最近几个月，存在本地才有长期历史。jr-agent 的“搜索 → Bing”页读这个归档（src/bing.mjs）。
+ * Bing 接口只给最近几个月，存在本地才有长期历史。inf-agent 的“搜索 → Bing”页读这个归档（src/bing.mjs）。
  *
  * - 密钥：“接数据”页填的 API Key（data/connect/bing-api-key），只读不输出，报错里也会抹掉
  * - 站点 = 档案里在运营的域名 ∩ Bing 里已验证的站。在 Bing 里加了新站并验证，下次自动带上
  * - 每次都把接口给的整段重拉一遍（接口没有日期参数），按天的按日期覆盖，按周的按那一周覆盖，接口不再给的老数据留着
- * - jr-agent 开着时每 6 小时跑一次，Bing 的数一天更新一次；同一时间只跑一个（数据库旁边的 .lock 文件）
+ * - inf-agent 开着时每 6 小时跑一次，Bing 的数一天更新一次；同一时间只跑一个（数据库旁边的 .lock 文件）
  *
  * Bing 接口给的数（和 Bing 网页上不完全一样）：
  * - GetRankAndTrafficStats：整站每天的点击、展示（没有排名）。日期是 UTC 的日子
@@ -21,7 +21,7 @@
  *   node connectors/bing-archive.mjs --site example.com  只拉一个站
  *   node connectors/bing-archive.mjs --summary           看每个站存到哪天、多少行
  *   node connectors/bing-archive.mjs --check             只看 Bing 里有哪些验证过的站、和站点档案对不对得上（不写归档）
- *   加 --json：最后一行输出一个 JSON 小结，过程写到 stderr（jr-agent 自己调用时用）
+ *   加 --json：最后一行输出一个 JSON 小结，过程写到 stderr（inf-agent 自己调用时用）
  *   --key 文件  API Key（默认 JOT_BING_KEY，再默认 data/connect/bing-api-key）
  *   --db 文件   归档（默认 JOT_BING_DB，再默认 data/archive/bing.sqlite）
  *   站点档案：JOT_SITES，默认见 src/connect-files.mjs

@@ -19,7 +19,7 @@ Docker 默认打开带原侧栏的工作台首页，无需设置本地代码目�
 
    请沿用自己的 Compose 项目名，避免另起一份数据卷。文件挂载进容器的固定位置是 `/run/secrets/gfs_portfolio_token`，由 `DOT_GFS_PORTFOLIO_TOKEN_FILE` 指定。不要把令牌值放进命令、仓库、环境示例、浏览器或日志。直接运行 Node 时同样可用 `DOT_GFS_PORTFOLIO_MCP_URL` 和 `DOT_GFS_PORTFOLIO_TOKEN_FILE`；旧单站变量不会被复用。
 3. 在 GFS 网关负责账号的「引擎连接」里关联其他引擎，再刷新工作台。一个网关可列多个已授权引擎，不用每个引擎填一个端点。无法读取的引擎单列，不算零站点。列表按引擎和站点 ID 区分；如果当前网关无法唯一识别站点 ID，详情不会猜测读取目标。
-4. 如要给 Dot 连上 jr-agent 的 MCP，仍先按 [Docker 预检](Docker-PREFLIGHT.md) 配好 `mcp` 服务。新增 `list_gfs_portfolio`、`read_gfs_portfolio_site` 为只读；台账写工具仍限定 IRMAA。跑通本地健康检查不等于已接通 Dot。在经过授权的访问入口建好前，不开放 UI/MCP 宿主端口、保留 loopback 和隔离数据卷。
+4. 如要给 Dot 连上 inf-agent 的 MCP，仍先按 [Docker 预检](Docker-PREFLIGHT.md) 配好 `mcp` 服务。新增 `list_gfs_portfolio`、`read_gfs_portfolio_site` 为只读；台账写工具仍限定 IRMAA。跑通本地健康检查不等于已接通 Dot。在经过授权的访问入口建好前，不开放 UI/MCP 宿主端口、保留 loopback 和隔离数据卷。
 
 ## 验收
 

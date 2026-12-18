@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run only as the trusted Docker operator, with environment set by the host.
-# No values are taken from jr-agent HTTP requests.
+# No values are taken from inf-agent HTTP requests.
 set -euo pipefail
 : "${JOT_UPDATE_DEPLOY_DIR:?absolute directory of the existing deployment}"
 : "${JOT_UPDATE_EXCHANGE:?absolute directory of the two exchange mounts}"

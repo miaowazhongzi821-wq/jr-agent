@@ -1,4 +1,4 @@
-/* jr-agent 前端：无构建、无依赖。所有用户内容都经 esc() 渲染，粘贴内容不可信。 */
+/* inf-agent 前端：无构建、无依赖。所有用户内容都经 esc() 渲染，粘贴内容不可信。 */
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -914,7 +914,7 @@ function paintDayBody(date) {
   paintDialMarks(date, fresh);
 }
 
-// ---------- SOP：清单来自井然管家，勾选记在 jr-agent 自己这里 ----------
+// ---------- SOP：清单来自井然管家，勾选记在 inf-agent 自己这里 ----------
 function sopRow(x, editable) {
   const at = !x.done_at ? '' : x.freq === 'weekly' ? shortDay(x.done_at.slice(0, 10)) : x.done_at.slice(11, 16);
   const who = [x.owner, x.remark].filter(Boolean).join(' · ');

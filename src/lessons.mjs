@@ -558,7 +558,7 @@ export const LESSON_SCHEMA = {
 export function lessonPrompt(entries, { max = 12, known = [] } = {}) {
   const safe = (s) => redact(String(s || '')).text;
   const body = entries.map((e) => `<entry id="${e.id}" date="${String(e.captured_at || '').slice(0, 10)}" project="${e.project || ''}">\n${safe(e.text).slice(0, 5000)}\n</entry>`).join('\n');
-  return `下面是用户在 jr-agent 里的几条记录。从里面找出“下次做同类的站、同类的事能用上”的经验。
+  return `下面是用户在 inf-agent 里的几条记录。从里面找出“下次做同类的站、同类的事能用上”的经验。
 
 用户同时做很多相似的 AI 工具站，大多是同一套 Next.js 模板（Better Auth 登录、Creem 或 Stripe 支付、积分、多语言、博客），一个站踩过的坑、走通的步骤，别的站多半也用得上。
 

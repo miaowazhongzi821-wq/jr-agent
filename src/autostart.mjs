@@ -1,4 +1,4 @@
-// 开机自动在后台开 jr-agent 的本机服务：装到桌面的图标点开就能用，不用每次先在终端里 jot open。
+// 开机自动在后台开 inf-agent 的本机服务：装到桌面的图标点开就能用，不用每次先在终端里 jot open。
 // macOS 用 LaunchAgent，Linux 用 systemd 的用户服务，Windows 放一个隐藏窗口的启动脚本到“启动”文件夹。
 // 只管本机这个用户，不要管理员权限；关掉就是把这个文件删了。
 import { execFile } from 'node:child_process';
@@ -55,7 +55,7 @@ export async function autostartOn() {
     await run('wscript', [file]);
   } else {
     const envLines = Object.entries(env).map(([k, v]) => `Environment=${k}=${v}`).join('\n');
-    fs.writeFileSync(file, `[Unit]\nDescription=jr-agent 本机服务\n\n[Service]\nExecStart=${process.execPath} ${server()}\nWorkingDirectory=${ROOT}\n${envLines}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n`);
+    fs.writeFileSync(file, `[Unit]\nDescription=inf-agent 本机服务\n\n[Service]\nExecStart=${process.execPath} ${server()}\nWorkingDirectory=${ROOT}\n${envLines}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n`);
     await run('systemctl', ['--user', 'daemon-reload']);
     await run('systemctl', ['--user', 'enable', '--now', 'jr-agent.service']);
   }

@@ -2,7 +2,7 @@
 // 原始行来自 sites.mjs 的 siteWorks（本机只读脚本调库里的 recent_works，见 docs/supabase-works*.sql），这里做三件事：
 // 1. 整理成作品：mksaas 模板一行一张图，按任务并起来；shipany 模板一行一个任务，从 task_info / task_result 里挑出结果地址
 // 2. 结果地址不直接交给页面（页面只许加载本机的图，免得对话里的外链图片把数据带出去），换成签过名的本机地址
-//    /api/works/media?t=…，签名的钥匙在 data/state/works-media.key，所以这个接口只转发 jr-agent 自己发出去的地址
+//    /api/works/media?t=…，签名的钥匙在 data/state/works-media.key，所以这个接口只转发 inf-agent 自己发出去的地址
 // 3. 转发：只走 https、不进内网、跳转最多 3 次；小图用 sips 缩、视频封面用 ffmpeg 截一帧，
 //    存在 data/cache/works，超过 600MB 删最旧的。原图和视频边下边转，不落盘
 // 4. 3D 模型的小图：本机画不了，页面画好（public/works3d.js）传到 /api/works/poster，验过是图、缩好存进同一个缓存
@@ -352,7 +352,7 @@ export function mediaToken(type, url) {
   const p = Buffer.from(JSON.stringify([type, url])).toString('base64url');
   return `${p}.${mac(p)}`;
 }
-/** 验签：只认 jr-agent 自己签出去的。不对就是 null */
+/** 验签：只认 inf-agent 自己签出去的。不对就是 null */
 export function readToken(t) {
   if (audioRefs.has(t)) return { type: 'audio', playback: audioRefs.get(t) };
   const [p, m, extra] = String(t || '').split('.');
@@ -987,7 +987,7 @@ export function pruneCache(dir, max, keep) {
 // ---------- 3D 模型的预览图 ----------
 // 模型商给的预览图会过期，转格式、绑骨骼检查这类任务压根没有预览图。页面在本机用 <model-viewer> 把模型画一张
 // （白底 16:9，和模型商的预览图一个样），POST 到这里存进同一个缓存目录，之后卡片直接用。
-// 只收 jr-agent 签过名的模型地址，只收图片（看文件头），用 sips 统一转成不超过 960 宽的 JPEG
+// 只收 inf-agent 签过名的模型地址，只收图片（看文件头），用 sips 统一转成不超过 960 宽的 JPEG
 
 const POSTER = 960;
 const POSTER_MAX = 4 * 1024 * 1024;

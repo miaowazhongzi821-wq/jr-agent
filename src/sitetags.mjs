@@ -1,5 +1,5 @@
 // 站点标签：模板（ShipAny / MkSaaS）、支付（Creem / Stripe / Dodo…）、语言、品类。
-// 站点档案（在哪见 src/connect-files.mjs）里写了的为准。没写的：语言照代码现读；支付、品类只给建议（jot sites），jr-agent 不改档案。
+// 站点档案（在哪见 src/connect-files.mjs）里写了的为准。没写的：语言照代码现读；支付、品类只给建议（jot sites），inf-agent 不改档案。
 //
 // 支付为什么要档案写：ShipAny 的仓库里 Creem、Stripe 的包都装着，真正用哪家是后台设置里选的（存在数据库 configs 表），
 // 代码里看不出来。建议按这个顺序找：线上 /api/config/public（ShipAny 新版公开给前端的设置）→ 本地 .env → package.json。

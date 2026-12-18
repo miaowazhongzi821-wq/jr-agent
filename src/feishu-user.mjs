@@ -1,5 +1,5 @@
 // 飞书“用户身份”：回信用。飞书的发信接口只认 user_access_token（应用身份只能读邮件），
-// 所以要用户本人授权一次：设备码登录，jr-agent 给一个飞书的链接，你在浏览器里点“授权”就好，不用配回调地址。
+// 所以要用户本人授权一次：设备码登录，inf-agent 给一个飞书的链接，你在浏览器里点“授权”就好，不用配回调地址。
 // 拿到的 token 存在 ~/.config/feishu-mail/user-token.json（权限 600），不进 data/、不进 git，也不发给页面。
 //
 // 只申请两项：发送邮件（mail:user_mailbox.message:send）和续期（offline_access）。

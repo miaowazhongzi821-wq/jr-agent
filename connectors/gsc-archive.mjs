@@ -3,14 +3,14 @@
  * GSC 本地归档（只读）
  *
  * 按站点档案里在运营的站，把 Google Search Console 的搜索数据按天存进本地 SQLite。
- * GSC 只保留 16 个月，存在本地才有长期历史。jr-agent 的“搜索”页读这个归档（src/gsc.mjs）。
+ * GSC 只保留 16 个月，存在本地才有长期历史。inf-agent 的“搜索”页读这个归档（src/gsc.mjs）。
  *
  * - 只用只读权限（webmasters.readonly）。凭证是“接数据”页存的服务账号 JSON 或 OAuth 客户端+refresh token（data/connect/gsc-service-account.json），不输出
  * - 站点 = 档案里在运营的域名 ∩ 服务账号现在能读的资源。在 Search Console 里给新站加了这个账号，下次自动带上
  * - 按天：第一次往回补 16 个月。之后从已存的最后一天往前退 4 天重拉（最近几天 GSC 还会补数），一直拉到今天。
  *   含 GSC 的“新数据”（dataState=all，和 GSC 网页上看到的一样），还没定稿的日子记在 site_meta.incomplete_date
  * - 按小时：每次都重拉最近 3 天（GSC 只给最近 10 天的按小时数据），整站和按 query / page / country / device 各一份
- * - jr-agent 开着时大约每小时跑一次：按小时的每次都拉；按天的一个站 6 小时拉一次（上次成功不到 6 小时就跳过）
+ * - inf-agent 开着时大约每小时跑一次：按小时的每次都拉；按天的一个站 6 小时拉一次（上次成功不到 6 小时就跳过）
  * - 同一段日期重拉时先删后写，在一个事务里，可以放心重复跑；同一时间只跑一个（数据库旁边的 .lock 文件）
  * - 只存网页搜索（web），不存图片、视频、Discover
  *
@@ -21,7 +21,7 @@
  *   node connectors/gsc-archive.mjs --from 2026-10-01 --to 2026-10-31   重拉一段
  *   node connectors/gsc-archive.mjs --summary          看每个站存到哪天、多少行
  *   node connectors/gsc-archive.mjs --check            只看服务账号能读哪些资源、和站点档案对不对得上（不写归档）
- *   加 --json：最后一行输出一个 JSON 小结，过程写到 stderr（jr-agent 自己调用时用）
+ *   加 --json：最后一行输出一个 JSON 小结，过程写到 stderr（inf-agent 自己调用时用）
  *   --key 文件  服务账号 JSON（默认 JOT_GSC_KEY，再默认 data/connect/gsc-service-account.json）
  *   --db 文件   归档（默认 JOT_GSC_DB，再默认 data/archive/gsc.sqlite）
  *   站点档案：JOT_SITES，默认见 src/connect-files.mjs

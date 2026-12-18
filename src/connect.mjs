@@ -4,7 +4,7 @@ import { effectiveWorkspaceEnv, readWorkspaceSettings } from '../integrations/do
 // - 密钥存在 data/connect/（只有自己能读，0600），页面上只看得到“已填，末尾 xxxx”，存进去就不再给出来；
 //   GSC 的服务账号只给看邮箱和项目名（要拿邮箱去 Search Console 加用户），私钥从不出去
 // - “试一下”当场去查一次，说清读到了什么：Plausible 每个站昨天的访客；GSC、Bing 能读哪些站、和站点档案对不对得上
-// - GSC、Bing 要先存进本地归档才看得到：jr-agent 开着时 GSC 大约每小时、Bing 每 6 小时在后台拉一次
+// - GSC、Bing 要先存进本地归档才看得到：inf-agent 开着时 GSC 大约每小时、Bing 每 6 小时在后台拉一次
 //   （单独一个进程，不卡页面；同一时间只跑一个），也可以点“现在同步”
 // - 本机原来就有档案、归档、取数脚本的（~/.config 下自己维护的），接着用原来的，这里只显示在用哪个
 // - 业务库（各站 Supabase 的只读账号）和 GA4 两张卡片在 connect-db.mjs
@@ -31,7 +31,7 @@ export const SOURCES = ['plausible', 'gsc', 'bing'];
 const SYNCED = ['gsc', 'bing', 'mail']; // mail：客服邮件，卡片和存、删、试在 connect-mail.mjs
 const DEMO = () => process.env.JOT_DEMO === '1';
 const STATE = () => path.join(dirs.state, 'connect.json');
-// 后台多久拉一次；第一次开着 jr-agent 时过 15 秒先拉一次
+// 后台多久拉一次；第一次开着 inf-agent 时过 15 秒先拉一次
 const EVERY = { gsc: 55 * 60_000, bing: 6 * 3600_000 - 5 * 60_000, mail: 9 * 60_000 };
 const TIMEOUT = { gsc: 2 * 3600_000, bing: 30 * 60_000, mail: 20 * 60_000 };
 const TICK = 5 * 60_000;
@@ -473,7 +473,7 @@ async function testPlausible() {
   };
 }
 
-/** GSC：服务账号能读哪些资源、对上了档案里哪些站；对上的顺手把 gsc、gscAccess 写进 jr-agent 自己的档案 */
+/** GSC：服务账号能读哪些资源、对上了档案里哪些站；对上的顺手把 gsc、gscAccess 写进 inf-agent 自己的档案 */
 async function testGsc() {
   await refreshGfsRegistry();
   const s = gscSource();
@@ -624,7 +624,7 @@ export async function startSync(src, { full = false } = {}) {
 
 let timers = [];
 
-/** jr-agent 开着时定时同步。onChange：同步开始、结束时通知页面 */
+/** inf-agent 开着时定时同步。onChange：同步开始、结束时通知页面 */
 export function startConnectSync({ onChange } = {}) {
   if (onChange) notify = onChange;
   if (timers.length || DEMO() || (!syncEnabled() && process.env.JOT_OPS_HOST_PROCESS !== '1')) return false;

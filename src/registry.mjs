@@ -1,6 +1,6 @@
 // 站点档案：一个站一条（域名、旧域名、代码目录、仓库、归哪个项目、接了哪些数据）。
 // 放在哪见 src/connect-files.mjs：本机原来有 ~/.config/jingran/sites.json 就读它（只读，自己用编辑器改）；
-// 没有就用 jr-agent 自己的 data/sites.json，“接数据”页可以加、改、删（没认得的字段原样留着）。
+// 没有就用 inf-agent 自己的 data/sites.json，“接数据”页可以加、改、删（没认得的字段原样留着）。
 //
 // 测试时（JOT_DATA 或 JOT_AICODING 指到临时目录）不读真实档案，除非用 JOT_SITES 明确指定。
 import fs from 'node:fs';
@@ -82,7 +82,7 @@ export function timeZone(v) {
   }
 }
 
-/** 档案里的站点，读不到或格式不对就是空列表（jr-agent 照旧按文件夹名认） */
+/** 档案里的站点，读不到或格式不对就是空列表（inf-agent 照旧按文件夹名认） */
 function localRegistrySites() {
   const file = registryFile();
   if (!file) return [];
@@ -158,7 +158,7 @@ export function registrySite(domain) {
     sites.find((s) => canonicalSiteDomain(s.domain) === d || s.aliases.some((a) => canonicalSiteDomain(a) === d)) || null;
 }
 
-// ---------- 改档案：只改 jr-agent 自己的 data/sites.json ----------
+// ---------- 改档案：只改 inf-agent 自己的 data/sites.json ----------
 // 只动页面上那几个字段（域名、项目、代码文件夹、模板、时区），手写的别的字段原样留着。
 
 /** 档案在哪、能不能在页面上改：环境变量指定的、本机原来的都只读 */
@@ -278,7 +278,7 @@ export function removeSite(domain) {
 }
 
 /**
- * 试连 GSC 时顺手补上的字段（gsc、gscAccess）。只改 jr-agent 自己的档案，别处的档案不动；
+ * 试连 GSC 时顺手补上的字段（gsc、gscAccess）。只改 inf-agent 自己的档案，别处的档案不动；
  * 没变就不写。返回改了几个站
  */
 export function fillSiteFields(updates) {

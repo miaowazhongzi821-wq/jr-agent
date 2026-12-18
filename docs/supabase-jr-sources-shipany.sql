@@ -1,6 +1,6 @@
--- 注册来源：jr-agent 要读的数据单独建表（shipany 模板的站；2026-12-03 起新装都用这份）
+-- 注册来源：inf-agent 要读的数据单独建表（shipany 模板的站；2026-12-03 起新装都用这份）
 --
--- 规矩（README“网站数据”）：不往模板原有的表加列，jr-agent 加的表一律 jr_ 开头，一看就知道是后加的，
+-- 规矩（README“网站数据”）：不往模板原有的表加列，inf-agent 加的表一律 jr_ 开头，一看就知道是后加的，
 -- 不要了删掉 jr_ 开头的表、再删 __STATS__ 里的 signup_sources 函数就干净。
 --
 --   jr_signup_source  一个用户一行：第一次来时的 utm、落地页、引荐站域名、国家、第一次来的时间。
@@ -17,7 +17,7 @@
 --
 -- 只给按组合计的数字：signup_sources 按（来源、落地页、引荐站、国家）分组，不带用户 id、邮箱。
 -- stats_reader 仍然读不到任何表。时间按 UTC 分天。
--- 函数名和返回列跟老做法（demo3d 往 user 表加列的那版，supabase-sources-shipany.sql）一样，jr-agent 不用分。
+-- 函数名和返回列跟老做法（demo3d 往 user 表加列的那版，supabase-sources-shipany.sql）一样，inf-agent 不用分。
 
 -- ---------- 表 ----------
 create table if not exists __SITE__.jr_signup_source (
@@ -31,7 +31,7 @@ create table if not exists __SITE__.jr_signup_source (
   first_visit_at timestamp,
   created_at     timestamp not null default now()
 );
-comment on table __SITE__.jr_signup_source is 'jr-agent：用户第一次来时的来源，注册后另写一行；删掉不影响网站';
+comment on table __SITE__.jr_signup_source is 'inf-agent：用户第一次来时的来源，注册后另写一行；删掉不影响网站';
 
 -- 和别的业务表一样只让服务端（postgres / service role）读写；开着 RLS、不加策略，anon 和登录用户都读不到
 alter table __SITE__.jr_signup_source enable row level security;

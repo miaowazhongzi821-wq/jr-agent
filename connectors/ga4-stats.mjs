@@ -3,7 +3,7 @@
  * Google Analytics 4（只读）
  *
  * 用服务账号的只读权限（analytics.readonly）调 GA4 的 Admin API（列媒体资源）和 Data API（出报表），改不了任何设置。
- * jr-agent 的流量页（切到 GA4 时）靠 src/ga4.mjs 调这个脚本（单独一个进程，查完就退）。
+ * inf-agent 的流量页（切到 GA4 时）靠 src/ga4.mjs 调这个脚本（单独一个进程，查完就退）。
  *
  * 密钥：和 Google 搜索共用“接数据”页上传的服务账号 JSON（data/connect/gsc-service-account.json），只在本机读，不输出。
  * 要先在同一个 Google Cloud 项目里启用 Google Analytics Admin API 和 Google Analytics Data API，

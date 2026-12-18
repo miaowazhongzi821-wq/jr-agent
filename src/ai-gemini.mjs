@@ -1,4 +1,4 @@
-// 无头调用 Gemini CLI（gemini，不开对话框）：用 Google 账号登录或 GEMINI_API_KEY，key 不经过 jr-agent。
+// 无头调用 Gemini CLI（gemini，不开对话框）：用 Google 账号登录或 GEMINI_API_KEY，key 不经过 inf-agent。
 // 和 ai-claude.mjs 同一套规矩，只是 Gemini 没有对应的命令行开关，靠它自己的设置文件和规则文件做到：
 // - 在一个专用的空文件夹里跑，文件夹里的 .gemini/settings.json 只管这里：内置工具只留联网搜索和打开网页，
 //   不读 GEMINI.md、不带目录结构、不开技能和钩子；-e none 不加载你装的扩展
@@ -65,7 +65,7 @@ function prepareWork(envKeys) {
 export function policyToml({ web, mcp }) {
   const rules = [
     `[[rule]]\ntoolName = ["google_web_search", "web_fetch"]\ndecision = "${web ? 'allow' : 'deny'}"\npriority = 990\n`,
-    `[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 900\ndenyMessage = "这个工具在 jr-agent 里没开放"\n`,
+    `[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 900\ndenyMessage = "这个工具在 inf-agent 里没开放"\n`,
   ];
   if (mcp) rules.splice(1, 0, `[[rule]]\nmcpName = "jot"\ntoolName = "*"\ndecision = "allow"\npriority = 980\n`);
   return rules.join('\n');

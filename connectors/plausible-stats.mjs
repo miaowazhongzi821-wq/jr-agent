@@ -4,7 +4,7 @@
  *
  * 用 Plausible Stats API v1 和一把 Stats API 的密钥查按天的汇总（访客、页面、来源、国家）。这种密钥只能读统计，
  * 改不了站点；Plausible 本身也不存单个访客的信息，所以这里查不出任何一个人的事。
- * jr-agent 的流量页、对话里的 site_traffic 工具都靠 src/traffic.mjs 调这个脚本（单独一个进程，查完就退）。
+ * inf-agent 的流量页、对话里的 site_traffic 工具都靠 src/traffic.mjs 调这个脚本（单独一个进程，查完就退）。
  *
  * 配置：“接数据”页存的 data/connect/plausible.json（只有自己能读，0600）
  *   { "host": "https://plausible.io", "api_key": "...", "timezone": "Asia/Shanghai" }

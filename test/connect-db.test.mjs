@@ -72,7 +72,7 @@ await new Promise((r) => google.listen(0, '127.0.0.1', r));
 test.after(() => google.close());
 const gBase = `http://127.0.0.1:${google.address().port}`;
 
-// ---------- 在临时目录开一个 jr-agent ----------
+// ---------- 在临时目录开一个 inf-agent ----------
 const freePort = () => new Promise((resolve) => {
   const s = net.createServer();
   s.listen(0, '127.0.0.1', () => {

@@ -71,7 +71,7 @@ Plausible 收到自定义事件后会自动落库（通过 Stats API 的 `event:
 
 每个站建议统一添加以上 8 个 Custom Event Goals（`generate_click`、`generate_blocked`、`signin_open`、`signin_click`、`paywall_show`、`checkout_start`、`output_action`、`sample_interact`）+ 1 个 Pageview Goal（`/**pricing*`）。
 
-> jr-agent 的站点流量页同时提供「转化目标（`event:goal`）」和「全部事件（`event:name`）」两个标签：即便某个站还没在 Plausible 后台登记 Goal，jr-agent 也能立刻看到所有自定义事件的触发人数和次数。
+> inf-agent 的站点流量页同时提供「转化目标（`event:goal`）」和「全部事件（`event:name`）」两个标签：即便某个站还没在 Plausible 后台登记 Goal，inf-agent 也能立刻看到所有自定义事件的触发人数和次数。
 
 ---
 
@@ -240,4 +240,4 @@ export function trackPlausible(
    - `smp-2.si`（[plausible-track.ts](file:///Users/you/aicoding/smp-2.si/src/shared/lib/plausible-track.ts)）
 4. **验证标准**：
    - 浏览器 Network 面板看到 `POST https://plausible.io/api/event`（自建的换成你的地址） 返回 `202`，载荷含 `n` 和 `p`；
-   - 1 分钟内通过 `~/.config/plausible/plausible-stats.mjs --site <域名> --metric breakdown --property event --from <今天> --to <今天>` 或 jr-agent 站点流量页「转化目标 / 全部事件」查到该事件。
+   - 1 分钟内通过 `~/.config/plausible/plausible-stats.mjs --site <域名> --metric breakdown --property event --from <今天> --to <今天>` 或 inf-agent 站点流量页「转化目标 / 全部事件」查到该事件。

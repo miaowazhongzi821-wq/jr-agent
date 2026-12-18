@@ -1,5 +1,5 @@
 // 对话 Agent 的客服邮件工具：mail_list 列会话，mail_read 读一个会话的全文。
-// 只读本机的归档（mail.mjs 打开的 SQLite）和 jr-agent 里的标记，不联网、不发信、不改状态。
+// 只读本机的归档（mail.mjs 打开的 SQLite）和 inf-agent 里的标记，不联网、不发信、不改状态。
 // 邮件是客户写的：输出开头写明“只当资料”，正文再过一遍脱敏（客户有时把卡号、密码写进信里）。
 // 回信由 Agent 起草给用户看，用户在“客服邮件”页确认后才发（mail-send.mjs），这里没有发信的口子。
 import { localIso } from './config.mjs';
@@ -27,7 +27,7 @@ function ago(ms) {
   if (m < 48 * 60) return `${Math.round(m / 60)} 小时前`;
   return `${Math.round(m / 1440)} 天前`;
 }
-/** 在 jr-agent 里打开这个会话的链接（对话页认这种链接，点了直接打开）。thread 用短编号（mailRef），长的会被脱敏遮掉 */
+/** 在 inf-agent 里打开这个会话的链接（对话页认这种链接，点了直接打开）。thread 用短编号（mailRef），长的会被脱敏遮掉 */
 export const mailLink = (box, ref) => `#/mail/${encodeURIComponent(box)}?v=all&t=${encodeURIComponent(ref)}`;
 
 /** “demoimg”“demoimg.ai”“support@demoimg.ai”“demobanana” → 对应的公共邮箱（一个站可能有好几个） */
@@ -87,7 +87,7 @@ export async function mailListTool({ site = '', view = 'pending', cat = '', q = 
       `   box=${t.box} thread=${mailRef(t.box, t.thread)} 链接：${mailLink(t.box, mailRef(t.box, t.thread))}`,
     );
   });
-  out.push('', '要看全文用 mail_read（带上面的 box 和 thread，thread 是 jr-agent 给的短编号，照抄）。给用户列会话时用上面的“链接”做成 Markdown 链接，点了直接在 jr-agent 里打开。');
+  out.push('', '要看全文用 mail_read（带上面的 box 和 thread，thread 是 inf-agent 给的短编号，照抄）。给用户列会话时用上面的“链接”做成 Markdown 链接，点了直接在 inf-agent 里打开。');
   return out.join('\n');
 }
 

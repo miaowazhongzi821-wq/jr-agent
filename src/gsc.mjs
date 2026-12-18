@@ -1,5 +1,5 @@
 // 搜索数据（Google Search Console）：读本机归档，只读打开，不联网、不碰密钥。
-// 归档在 data/archive/gsc.sqlite，由 connectors/gsc-archive.mjs 写（“接数据”页填了服务账号，jr-agent 开着时每小时拉一次），
+// 归档在 data/archive/gsc.sqlite，由 connectors/gsc-archive.mjs 写（“接数据”页填了服务账号，inf-agent 开着时每小时拉一次），
 // 按站点档案里在运营的站；本机原来就有 ~/.config/jingran/archive/gsc.sqlite 的接着读那个（位置见 src/connect-files.mjs）。
 //
 // 归档里的数：

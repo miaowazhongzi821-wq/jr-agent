@@ -412,7 +412,7 @@ export const CHECKS = [
   {
     key: 'contact_email', phase: 'pages', title: '联系邮箱能收信', fix: '把联系邮箱改对、配好收信', who: 'either', after: ['home'], q: '邮箱 MX 客服',
     why: '页面上写了邮箱、域名却没配收信，用户来信全部退回，也没人发现；写成别的站的邮箱更糟',
-    how: '首页或条款页写上这个站的联系邮箱；邮箱域名要有 MX 记录（接 Zoho / 飞书等邮箱），再接进 jr-agent 的客服邮件',
+    how: '首页或条款页写上这个站的联系邮箱；邮箱域名要有 MX 记录（接 Zoho / 飞书等邮箱），再接进 inf-agent 的客服邮件',
     run: async (ctx) => {
       const h = await home(ctx);
       const { privacy, terms } = await legalPages(ctx);
@@ -543,7 +543,7 @@ export const CHECKS = [
   },
   {
     key: 'gsc', phase: 'index', title: 'Google 搜索控制台接上了', fix: '接上 Google 搜索控制台', who: 'human', q: 'GSC 搜索控制台',
-    why: '不接 GSC 就不知道收录了多少、哪些词来流量；jr-agent 的搜索数据、页面体检都靠它',
+    why: '不接 GSC 就不知道收录了多少、哪些词来流量；inf-agent 的搜索数据、页面体检都靠它',
     how: '在 GSC 加“网域”资源并验证；设置 → 用户和权限，把只读服务账号加成“受限”用户；在档案写 gsc（如 sc-domain:<域名>）。第二天归档里就有数',
     run: async (ctx) => {
       if (!ctx.reg.gsc) return { status: 'fail', detail: '档案里没写 GSC 资源（gsc 字段），多半还没加进 GSC' };
@@ -604,7 +604,7 @@ export const CHECKS = [
   {
     key: 'plausible', phase: 'data', title: '访客统计接上了', fix: '接上 Plausible 访客统计', who: 'either', after: ['home'], q: 'Plausible 统计',
     why: '不接统计就不知道人从哪来、看了什么；总览和站点全景的访客数都靠它',
-    how: '在 Plausible 加这个站；页面里加统计脚本（data-domain 写这个域名）；jr-agent 的“接数据”页接上 Plausible，站点里也要有这个站',
+    how: '在 Plausible 加这个站；页面里加统计脚本（data-domain 写这个域名）；inf-agent 的“接数据”页接上 Plausible，站点里也要有这个站',
     run: async (ctx) => {
       const h = await home(ctx);
       const doms = [...h.text.matchAll(/data-domain\\?["']?\s*[:=]\s*\\?["']([^"'\\]+)/gi)].flatMap((m) => m[1].split(',').map((x) => x.trim().toLowerCase()));
@@ -625,7 +625,7 @@ export const CHECKS = [
     },
   },
   {
-    key: 'biz', phase: 'data', title: '业务数据接上了', fix: '把业务库接进 jr-agent', who: 'either', q: '业务数据 统计脚本',
+    key: 'biz', phase: 'data', title: '业务数据接上了', fix: '把业务库接进 inf-agent', who: 'either', q: '业务数据 统计脚本',
     why: '注册、生成、付费这些数，总览和站点全景都靠它；不接就只能看访客，看不到钱',
     how: '在档案写 stats（业务数据脚本里的站名），把这个站的库（只读账号）加进业务数据的取数脚本（见 docs/manual.md 的“网站数据”）',
     applies: (ctx) => (Array.isArray(ctx.reg.payment) && !ctx.reg.payment.length && !ctx.reg.stats ? '档案写着不收款，也没写业务库' : true),
@@ -686,7 +686,7 @@ export const CHECKS = [
   {
     key: 'mail', phase: 'ops', title: '用户来信有人看', fix: '把这个站的邮箱接进客服邮件', who: 'either', q: '客服 邮件',
     why: '退款、故障、删号的来信没人回，会变成拒付和差评',
-    how: '把这个站的联系邮箱接进 jr-agent 的客服邮件（飞书或 Zoho 归档）；待回的信别攒着',
+    how: '把这个站的联系邮箱接进 inf-agent 的客服邮件（飞书或 Zoho 归档）；待回的信别攒着',
     run: async (ctx) => {
       const m = await once(ctx.shared, 'mail', () => ctx.sources.mail());
       if (!m?.available) return { status: 'error', detail: `客服邮件归档读不到${m?.reason ? `：${m.reason}` : ''}` };

@@ -20,7 +20,7 @@
 --                     注册时间、下单前生成几次、现在剩多少积分、这个人一共付过几单、后来有没有付（付了的单号、时间、金额、商品）
 -- 不给 IP、用户 ID、原始的支付返回和结账链接。只读：不改任何表的结构和数据，stats_reader 也还是读不到原表。
 -- 删掉的订单（deleted_at 有值的）不算。剩余积分和站点扣积分时一样算（active 的 grant、没过期、还有剩的加起来）。
--- jr-agent 只在本机看，结果在内存里留几分钟，不写进文件。
+-- inf-agent 只在本机看，结果在内存里留几分钟，不写进文件。
 -- 不想给了：
 --   drop function if exists __STATS__.recent_signups(int, int);
 --   drop function if exists __STATS__.signup_stages(int);

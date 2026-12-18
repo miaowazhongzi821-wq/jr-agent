@@ -13,7 +13,7 @@
 --   没有再找 error / message / msg / reason / detail；
 --   task_info 不是 JSON 的（直接存了一句话）就用那句话；task_info 是空的、task_result 是一句话的也用它
 --   （demosong2.app 失败时 task_info 是空的，task_result 存 GENERATION_FAILED、COPYRIGHT_MATCH 这类代码）。
---   地址只留域名，20 位以上、带数字的串（任务 id、请求 id）换成 …，这样同一种失败能并成一组。最多 300 字，JSON 转义（\" \u4e2d）jr-agent 自己还原。
+--   地址只留域名，20 位以上、带数字的串（任务 id、请求 id）换成 …，这样同一种失败能并成一组。最多 300 字，JSON 转义（\" \u4e2d）inf-agent 自己还原。
 -- 不给提示词、用户、结果地址。上游的报错偶尔会带一小段用户的输入，介意的话不装这个函数，数据页就不显示失败原因。
 -- 不计入 stats_private.excluded_users 里的用户（和成功率一个口径），他们的单独数在 excluded 列。
 -- 不想给了：drop function if exists __STATS__.fail_reasons(int);

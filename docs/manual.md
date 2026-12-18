@@ -1,14 +1,14 @@
-# jr-agent：功能说明
+# inf-agent：功能说明
 
 这份是详细的功能说明：每一页、每条命令做什么，每一页读哪些数据，好让你接上自己的站。怎么装、怎么跑起来看仓库根目录的 [README.md](../README.md)。
 
-jr-agent 是随手记的统一入口。粘贴文字、丢图片，或者让 Grok、Codex、Claude 记一下，都进同一个地方。每条自动整理，按天看，也能搜，还能生成有证据的周复盘来改 SOP。
+inf-agent 是随手记的统一入口。粘贴文字、丢图片，或者让 Grok、Codex、Claude 记一下，都进同一个地方。每条自动整理，按天看，也能搜，还能生成有证据的周复盘来改 SOP。
 
-下面把 `node <jr-agent 目录>/bin/jot.mjs` 简写成 `jot`。
+下面把 `node <inf-agent 目录>/bin/jot.mjs` 简写成 `jot`。
 
 ## 怎么用
 
-**打开窗口**：在 jr-agent 目录里双击 `启动 jr-agent.command`（macOS），或者运行：
+**打开窗口**：在 inf-agent 目录里双击 `启动 inf-agent.command`（macOS），或者运行：
 
 ```bash
 node bin/jot.mjs open
@@ -33,10 +33,10 @@ macOS 上有 Chrome 时开成 Chrome 的应用窗口，已经开着窗口时不�
 **记东西**（命令行，Grok、Codex、Claude 都用这个）：
 
 ```bash
-node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
+node <inf-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 ```
 
-多行内容、带引号或 `$` 的内容用 `--stdin` 和单引号 heredoc。其他用法运行 `jot help` 查看。接入 Grok 的说明在 [grok-setup.md](grok-setup.md)。agent 干完活怎么写记录、怎么从 jr-agent 接任务，写在 [AGENTS.md](../AGENTS.md)（Codex 读这个，Claude 经 `CLAUDE.md` 读到同一份）。
+多行内容、带引号或 `$` 的内容用 `--stdin` 和单引号 heredoc。其他用法运行 `jot help` 查看。接入 Grok 的说明在 [grok-setup.md](grok-setup.md)。agent 干完活怎么写记录、怎么从 inf-agent 接任务，写在 [AGENTS.md](../AGENTS.md)（Codex 读这个，Claude 经 `CLAUDE.md` 读到同一份）。
 
 ## 窗口里有什么
 
@@ -47,21 +47,21 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 | 今天 | 当天的记录、电脑活动（默认折叠）、待办、井然管家的待拍板（装了才有） |
 | 总览 | 所有站一张总表，一个站一行：注册、成功生成、已付订单（业务库），访客（Plausible、GA4），Google、Bing 点击，外链收录，待回的客服邮件，待办，各带和前一段比的涨跌，最上面一行是全部加起来。点一行进这个站的总表。见下面“总览” |
 | 审查 | 每个站照一张清单逐项核对：档案、能不能打开、法务页和邮箱、价格页、robots 和 sitemap、AI 搜索能来读、GSC 和 Bing、IndexNow、统计、外链、客服邮件、有流量的页面标题。看得到的自动打勾，看不到的你来勾；打开是一张“要修的事”清单，分“只有你能做”和“可以交给 agent”，一件事一行，写清哪几个站、为什么、怎么做；能换成按站看，或者看站 × 项的大表。没过的一键建任务，好几个站都没过的一键给每个站各建一张。见下面“站点审查” |
-| 项目 | 最上面是“干活波动”：每天一根柱子，按项目分色（见下面“项目动态”）。下面每个项目一行：站点图标、这段时间的小柱子、日均访客和涨跌（最近 7 天，Plausible；一天不到 10 人的站不写涨跌）、等你做什么、能交给 agent 什么、最近做成了什么。中间两格写一共几件和最该先做的一件（到期的在前，其次是卡住的、等你批的，再是新记的），点了到待办页只看这个项目的这一类（`#/todos?pj=项目&who=you`，`who=agent` 是能交给 agent 的；怎么分见 `public/app.js` 的 `tdWho`）。分“有到期的”“在推进”“停下来了”（超过 7 天没动）三组，没归到项目的待办在最后一行；没动静的项目、加项目和归类文件夹折叠在下面。点进去左边是这个项目自己的干活波动和最近 30 天的动态（见下面“项目动态”），右边一块一个面板：等你做、能交给 agent（各列前 5 件，能直接勾，多的点“看全部”）、流量、Google、Bing、网站数据、作品、项目设置（文件夹和隐藏，收着）；页头能设阶段和目标、打开站点总表，点“问 Agent”会把问题填进对话框，你按发送才问。数据来自代码目录（见下面“哪些页要接数据”）下的 git 提交、Claude 和 Codex 会话、jr-agent 里归了项目的记录和待办、井然管家的待拍板（装了才有），全在本机算，不调模型。文件夹名以项目名开头（忽略大小写和符号，比如 `demobanana-2----3.10`）或括号里写着项目名（`nano-banana（DEMOIMG)`）就自动算进去；对不上的列在页底“加项目、归类文件夹”里，选一下归到哪个项目，或者单独加成新项目。站点档案里在运营的站，没归到任何项目的自动单独算一个项目（有 `project` 就用它，没有就用域名），暂停的站不算；在这里手动归过的按手动的。这些设置存在 `data/projects.json` |
+| 项目 | 最上面是“干活波动”：每天一根柱子，按项目分色（见下面“项目动态”）。下面每个项目一行：站点图标、这段时间的小柱子、日均访客和涨跌（最近 7 天，Plausible；一天不到 10 人的站不写涨跌）、等你做什么、能交给 agent 什么、最近做成了什么。中间两格写一共几件和最该先做的一件（到期的在前，其次是卡住的、等你批的，再是新记的），点了到待办页只看这个项目的这一类（`#/todos?pj=项目&who=you`，`who=agent` 是能交给 agent 的；怎么分见 `public/app.js` 的 `tdWho`）。分“有到期的”“在推进”“停下来了”（超过 7 天没动）三组，没归到项目的待办在最后一行；没动静的项目、加项目和归类文件夹折叠在下面。点进去左边是这个项目自己的干活波动和最近 30 天的动态（见下面“项目动态”），右边一块一个面板：等你做、能交给 agent（各列前 5 件，能直接勾，多的点“看全部”）、流量、Google、Bing、网站数据、作品、项目设置（文件夹和隐藏，收着）；页头能设阶段和目标、打开站点总表，点“问 Agent”会把问题填进对话框，你按发送才问。数据来自代码目录（见下面“哪些页要接数据”）下的 git 提交、Claude 和 Codex 会话、inf-agent 里归了项目的记录和待办、井然管家的待拍板（装了才有），全在本机算，不调模型。文件夹名以项目名开头（忽略大小写和符号，比如 `demobanana-2----3.10`）或括号里写着项目名（`nano-banana（DEMOIMG)`）就自动算进去；对不上的列在页底“加项目、归类文件夹”里，选一下归到哪个项目，或者单独加成新项目。站点档案里在运营的站，没归到任何项目的自动单独算一个项目（有 `project` 就用它，没有就用域名），暂停的站不算；在这里手动归过的按手动的。这些设置存在 `data/projects.json` |
 | 订单 | 上面是看板：五格合计、每天（或每小时）新客老客叠起来的柱状图、各项目排行；下面是流水，按天分组、一单一张卡片写全（哪个站、多少钱、新客还是老客、哪国、买了什么、谁买的、从哪来）。点项目进这个项目的看板和流水。shipany 模板的站读业务库，库里没有订单金额的站（mksaas 模板）读飞书群里付款机器人发的卡片。见下面“订单” |
 | 客服邮件 | 各站客服邮箱的来信（在“接数据”页加的邮箱：Gmail、Zoho、飞书邮箱、腾讯企业邮……；作者自用的飞书公共邮箱、Zoho 归档也认，可以混着用），照飞书邮箱排三栏：邮箱、会话、读信。侧栏的数是还没回的会话。见下面“客服邮件” |
 | 外链 | 侧栏下面分“付费外链”和“免费外链”。付费：买来的外链一条一行：发在哪、给哪个站、质量（DR、流量、AS）、什么时候下单和发出、Google 收没收录、链接还在不在、价钱和付没付；另一栏是卖家的报价单，带着买过几次、收了几篇，挑下一批用。免费：Semrush 导出的外链总表，一个域名一行（AS、看网址猜的类型、链到我们哪些页面、像不像垃圾、其实是不是买的）；另一栏是能免费发外链的平台。见下面“外链库” |
 | 日历 | 整月一览：记的内容、到期待办、当天的提交和会话数量 |
 | 待办 | 已过期、今天、接下来、没定日期。每件后面标着现在的状态：在等什么、哪个 agent 在做、卡住了、只有你能做、agent 可接，或者还缺什么（缺的点“补一句”，回首页写一句就会并进这件）。记录说某件事做完了但没法自动确认的，排在最上面等你点“确认做完了”或“还没做完”。见下面“任务卡” |
 | 经验 | 做站学到的坑和打法。agent 新提的排在“等你过目”：对的点确认，说得不准的改一下，没用的划掉。确认过的 agent 接活时优先带上。见下面“经验卡” |
-| 样式 | 界面上常见的 30 种样式各叫什么：胶囊、分段控件、指标卡、轻提示、毛玻璃……每种一个现画的小样、英文叫法和一句话说明，jr-agent 里用到的标着在哪一页，点了跳过去。跟 agent 提改版要求时照这里的名字说。纯前端，不调接口，内容在 `public/styleguide.js` 的 `SG` 里，样式在 `public/styleguide.css` |
+| 样式 | 界面上常见的 30 种样式各叫什么：胶囊、分段控件、指标卡、轻提示、毛玻璃……每种一个现画的小样、英文叫法和一句话说明，inf-agent 里用到的标着在哪一页，点了跳过去。跟 agent 提改版要求时照这里的名字说。纯前端，不调接口，内容在 `public/styleguide.js` 的 `SG` 里，样式在 `public/styleguide.css` |
 | 归档 | 按类型和项目筛选，全文搜索（包括图片里的字） |
 | 复盘 | 手动生成周复盘，采纳 SOP 建议 |
 | 接数据 | 设置页里“接数据”那块点进来（`#/connect`）：站点、Plausible 访客、Google 搜索、Bing 搜索一步一步接，每步能“试一下”。见下面“哪些页要接数据” |
 
 ## 哪些页要接数据
 
-记录、待办、经验、日历、对话、复盘、项目这些 jr-agent 本身的页面不靠外面的数据，装好就能用。站点运营那几页要接上你自己网站的数据才有东西看：没接上的页侧栏里不显示（设置里能改成全显示），设置页列着每一样要接什么（`src/modules.mjs`），没接的点“去接”。
+记录、待办、经验、日历、对话、复盘、项目这些 inf-agent 本身的页面不靠外面的数据，装好就能用。站点运营那几页要接上你自己网站的数据才有东西看：没接上的页侧栏里不显示（设置里能改成全显示），设置页列着每一样要接什么（`src/modules.mjs`），没接的点“去接”。
 
 ### 接数据页（设置 → 接数据，`#/connect`）
 
@@ -77,7 +77,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
   5. 在这里上传这个文件。页面上显示它的邮箱（`xxx@项目.iam.gserviceaccount.com`），有复制按钮
   6. Search Console → 设置 → 用户和权限 → 添加用户，粘贴这个邮箱，权限选“受限”。每个站（资源）都要加一次
   
-  “试一下”列出这个账号能读的资源、对上了档案里哪些站，读不到的站写明“在 Search Console 里把 xxx@… 加成受限用户”。对上的顺手把资源名和权限写进这个站的 `gsc`、`gscAccess`（只写 jr-agent 自己的 `data/sites.json`，本机原来的档案不动）。第 4 步提示“不允许创建服务账号密钥”时（2024 年 5 月以后建的 Google Cloud 组织默认关着），页面上写了怎么办
+  “试一下”列出这个账号能读的资源、对上了档案里哪些站，读不到的站写明“在 Search Console 里把 xxx@… 加成受限用户”。对上的顺手把资源名和权限写进这个站的 `gsc`、`gscAccess`（只写 inf-agent 自己的 `data/sites.json`，本机原来的档案不动）。第 4 步提示“不允许创建服务账号密钥”时（2024 年 5 月以后建的 Google Cloud 组织默认关着），页面上写了怎么办
 - **Bing 搜索**：先确认网站已经在 Bing Webmaster Tools 里添加并验证（可以从 GSC 一键导入），再到右上角的齿轮（设置）→ API 访问（API Access）→ API Key → 生成 → 复制。“试一下”列出 Bing 里验证过的站、对上了档案里哪些
 - **GA4**：用 Google 搜索那一步的同一个服务账号，没传先说“先在上面 Google 搜索那一步上传服务账号的 JSON，GA4 用同一个”。步骤：在那个 Google Cloud 项目里启用 Google Analytics Admin API 和 Google Analytics Data API（页面上是直达链接，带着项目）→ 打开 GA4 → 左下角齿轮“管理” → “账号”那一栏的“账号访问权限管理” → 右上角 + → 添加用户 → 粘贴服务账号的邮箱（页面上有，能复制），角色选“查看者”，不用发邮件通知。有几个 GA4 账号就加几次，加在账号上，下面的媒体资源都能读。“试一下”列出能读的媒体资源、各对上了档案里哪个站（看数据流的网址）、每个昨天的活跃用户，还有 GA4 里有、档案里没有的，和档案里有、GA4 读不到的站。不用另外存密钥，GA4 的数据现查不归档
 - **业务库（注册、付费、生成、订单）**：每个站接它的 Supabase，一个站一项，能加好几个、能改能删。用的是在 Supabase 里另建的只读账号 `stats_reader`，不用给管理员密码。步骤：
@@ -93,7 +93,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 
 **密钥放哪**：`data/connect/plausible.json`（`{ host, api_key }`）、`data/connect/gsc-service-account.json`、`data/connect/bing-api-key`、`data/connect/mail.json`（客服邮箱的服务器、登录名和密码）、`data/connect/db.json`（业务库：一个站一项，`{ "<域名>": { domain, host, port, database, user, password, template, schema, tables, site_id, sslmode } }`，只有只读账号 stats_reader 的密码），文件 0600、文件夹 0700，跟着 `JOT_DATA` 走。存进去就不再给出来：页面上只看得到“已填，末尾 xxxx”，GSC 只给看邮箱和项目名，私钥从不出去。业务库页面上只显示 `stats_reader.xxx@地址:端口` 和密码末尾 4 位。另外可以有 `data/connect/db-ca.pem`（Supabase 的根证书，不是密钥）。这几个值也收进脱敏的已知密钥（`src/secrets.mjs`），发给模型、写进日志前会遮掉。点“删掉存着的密钥”只删密钥，归档留着。示例里不能存密钥、不能改站点。
 
-**同步**：GSC、Bing 要先存进本地归档才看得到。jr-agent 开着、又填了密钥时，开服务 15 秒后先拉一次，之后每 5 分钟看一眼：GSC 离上次超过 55 分钟就拉（按天的数一个站 6 小时才重拉一次，按小时的每次都拉），Bing 超过 6 小时就拉。每次单独开一个进程跑 `connectors/gsc-archive.mjs` 或 `connectors/bing-archive.mjs`，不卡页面；同一时间只跑一个（归档旁边的 `.lock`）。上次什么时候、成没成、几个站、哪些站读不到，记在 `data/state/connect.json`（不含密钥，报错先脱敏），卡片上写“上次同步 12 分钟前 · 3 个站”；第一次要往回补 16 个月，写着“要几分钟”。也可以点“现在同步”（GSC 这时按天的也马上拉）。跑测试、开示例、设了 `JOT_DATA` 时不自动同步，`JOT_CONNECT_SYNC=1` 强制开、`=0` 关。归档要 Node 22.13 以上（自带的 `node:sqlite`），版本不够卡片上会说。客服邮件也一样：加了邮箱就每 10 分钟拉一次（`connectors/mail-archive.mjs`，锁是归档旁边的 `.imap.lock`），“试一下”通过了马上拉一次，第一次往回拉 90 天。
+**同步**：GSC、Bing 要先存进本地归档才看得到。inf-agent 开着、又填了密钥时，开服务 15 秒后先拉一次，之后每 5 分钟看一眼：GSC 离上次超过 55 分钟就拉（按天的数一个站 6 小时才重拉一次，按小时的每次都拉），Bing 超过 6 小时就拉。每次单独开一个进程跑 `connectors/gsc-archive.mjs` 或 `connectors/bing-archive.mjs`，不卡页面；同一时间只跑一个（归档旁边的 `.lock`）。上次什么时候、成没成、几个站、哪些站读不到，记在 `data/state/connect.json`（不含密钥，报错先脱敏），卡片上写“上次同步 12 分钟前 · 3 个站”；第一次要往回补 16 个月，写着“要几分钟”。也可以点“现在同步”（GSC 这时按天的也马上拉）。跑测试、开示例、设了 `JOT_DATA` 时不自动同步，`JOT_CONNECT_SYNC=1` 强制开、`=0` 关。归档要 Node 22.13 以上（自带的 `node:sqlite`），版本不够卡片上会说。客服邮件也一样：加了邮箱就每 10 分钟拉一次（`connectors/mail-archive.mjs`，锁是归档旁边的 `.imap.lock`），“试一下”通过了马上拉一次，第一次往回拉 90 天。
 
 **自带的取数程序**（`connectors/`，都只读）：
 
@@ -107,11 +107,11 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 | `pg.mjs` | 自己写的最小 Postgres 客户端（v3 协议）：TLS（先发 SSLRequest，默认核对证书和主机名）、SCRAM-SHA-256 / md5 / 明文密码登录、带参数的查询、连接和查询超时。认 `postgres://`、`postgresql://` 连接串（带点的用户名、URL 编码的密码、`?sslmode=`） | 只给上面的程序用 |
 | `mail-archive.mjs` | 用 IMAP 把客服邮箱的收件箱、已发送、垃圾邮件存进 SQLite（只读，不改已读）；`--check` 只试登录收信和发信（不发信），不写归档 | `node connectors/mail-archive.mjs --key mail.json --db 归档.sqlite [--check] [--box 邮箱] [--days 90] [--summary]` |
 
-`--check` 只看能读哪些站、和档案对不对得上，不写归档；`--json` 最后一行给一段 JSON 小结（jr-agent 自己调用时用）。站点档案用 `JOT_SITES=文件` 换。换 token 的地址只认 Google 的（密钥文件里的 `token_uri` 不用），测试时用 `JOT_GOOGLE_TOKEN_URL`、`JOT_GSC_API`、`JOT_BING_API`、`JOT_GA4_ADMIN_API`、`JOT_GA4_DATA_API` 换成本机的假服务器；业务库的测试连本机的假 Postgres（`test/fake-pg.mjs`），用 `JOT_PG_SSL=disable` 不加密。
+`--check` 只看能读哪些站、和档案对不对得上，不写归档；`--json` 最后一行给一段 JSON 小结（inf-agent 自己调用时用）。站点档案用 `JOT_SITES=文件` 换。换 token 的地址只认 Google 的（密钥文件里的 `token_uri` 不用），测试时用 `JOT_GOOGLE_TOKEN_URL`、`JOT_GSC_API`、`JOT_BING_API`、`JOT_GA4_ADMIN_API`、`JOT_GA4_DATA_API` 换成本机的假服务器；业务库的测试连本机的假 Postgres（`test/fake-pg.mjs`），用 `JOT_PG_SSL=disable` 不加密。
 
 ### 去哪找
 
-每一样都按这个顺序找，找到就用：环境变量明确指定的（括号里的，示例和测试靠它换成假的）→ 本机原来自己维护的（作者自用的老做法，在 `~/.config` 下，有就接着用，jr-agent 只读不改，接数据页上只显示在用哪个、写明“在编辑器里改”）→ jr-agent 自己的（接数据页填的）。跑测试、或者设了 `JOT_DATA` / `JOT_AICODING` 时不看第二步，自己的文件不存在就当没有。
+每一样都按这个顺序找，找到就用：环境变量明确指定的（括号里的，示例和测试靠它换成假的）→ 本机原来自己维护的（作者自用的老做法，在 `~/.config` 下，有就接着用，inf-agent 只读不改，接数据页上只显示在用哪个、写明“在编辑器里改”）→ inf-agent 自己的（接数据页填的）。跑测试、或者设了 `JOT_DATA` / `JOT_AICODING` 时不看第二步，自己的文件不存在就当没有。
 
 | 数据 | 自己的位置（括号里的环境变量能改） | 用在哪 |
 |---|---|---|
@@ -129,8 +129,8 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 
 **手动接的那几样**（Vercel、飞书卡片）还没有自带的程序，下个版本再做进接数据页。现在要接，用括号里的环境变量指到你自己写的脚本或归档，格式照各节写的（业务库、GA4 想用自己写的脚本也一样）：
 
-- **取数脚本**：jr-agent 用 `node <脚本> --list` 列站（一行一个，制表符分隔，第一列是站名，只能是字母、数字、点、下划线、短横线），用 `node <脚本> --site <站名> --metric <指标> … --json` 取数：标准输出写一段 JSON，出错往标准错误写一两行给人看的话（jr-agent 显示前先脱敏）。各脚本认哪些参数、给什么列见下面各节，测试里的假脚本（`test/sites.test.mjs`、`test/ga4.test.mjs`）也能看出要什么样的输出
-- **归档**：SQLite 文件，jr-agent 只读打开、不联网。表和列以 `src/vercel-logs.mjs`、`src/mail.mjs`、`src/orders.mjs` 里的查询为准，对应的测试里有建表的例子
+- **取数脚本**：inf-agent 用 `node <脚本> --list` 列站（一行一个，制表符分隔，第一列是站名，只能是字母、数字、点、下划线、短横线），用 `node <脚本> --site <站名> --metric <指标> … --json` 取数：标准输出写一段 JSON，出错往标准错误写一两行给人看的话（inf-agent 显示前先脱敏）。各脚本认哪些参数、给什么列见下面各节，测试里的假脚本（`test/sites.test.mjs`、`test/ga4.test.mjs`）也能看出要什么样的输出
+- **归档**：SQLite 文件，inf-agent 只读打开、不联网。表和列以 `src/vercel-logs.mjs`、`src/mail.mjs`、`src/orders.mjs` 里的查询为准，对应的测试里有建表的例子
 
 **代码目录**：项目页、日历、对话查代码都从一个放代码的文件夹里找 git 仓库，每个项目一个子文件夹。在设置里的“代码目录”填；没填时会去找 `~/aicoding`、`~/code`、`~/projects` 这类常见文件夹，用第一个存在的（`JOT_AICODING` 能改）。下面说“代码目录”都是指它。
 
@@ -191,10 +191,10 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 
 - 数据从一个只读的取数程序来，每次单独开一个进程跑（代码在 `src/sites.mjs`）：在“接数据”页接了业务库，用的是自带的 `connectors/site-stats.mjs`，连接在 `data/connect/db.json`；本机原来有 `~/.config/supabase/site-stats.mjs` 就用它；`JOT_SITE_STATS` 能指到你自己照下面“取数脚本的约定”写的脚本。仓库 `docs/` 里的 SQL 会在库里建只读账号 `stats_reader` 和 `stats` schema 下的汇总函数，脚本用这个账号只调这些函数，读不到任何原表。按天汇总的那些没有邮箱、提示词这类单个用户的信息；装了作品页的 `recent_works` 的站，它还能读到最近成功作品的提示词、结果地址和作者的名字、邮箱、头像（没有用户 id，见下面“作品”）。连接信息一个站一项（只读账号的地址、账号、密码、schema、模板），自带的程序读 `data/connect/db.json`（`JOT_DB_CONFIG`），原来的脚本读 `~/.config/supabase/sites.json`，两份格式一样；报“还没配置任何站点”时指的就是在用的那份。自带的程序不给 AI 爬虫那两项（`bots`、`bot_hits`）
 - 接一个新站点：照“接数据”页业务库那张卡片做（复制出来的 SQL 已经填好）。手动装的话：mksaas 模板的站在那个 Supabase 项目的 SQL Editor 里执行 [supabase-stats-reader.sql](supabase-stats-reader.sql)；shipany 模板的站（表是 `"user"`、`"order"`、`credit`、`ai_task`，常常几个站共用一个项目、一个站一个 schema）执行 [supabase-stats-reader-shipany.sql](supabase-stats-reader-shipany.sql)，函数放在这个站自己的 `stats_<站名>` 里，连接配置那项多写 `"schema": "stats_<站名>"` 和 `"template": "shipany"`。两套函数名和返回列一样，脚本和页面不分模板。在配置里加一项（接数据页存的时候就加了），然后到项目详情页的“网站数据”里选它。项目和站点的对应存在 `data/projects.json`
-- **给站点加 jr-agent 要读的新数据**（注册来源这类）：不往模板原有的表（`"user"`、`"order"`……）加列，单独建表，表名统一 `jr_` 开头（比如 `jr_signup_source` 按用户 id 一行），一看就知道哪些是 jr-agent 加的，不要了删掉这几张表就干净。写入放在原来的动作做完之后另写一行（比如用户建好之后），写失败只少一条记录、不让注册失败，所以装库和上代码不分先后；统计函数里给出“记到的有几成”，漏记看得出来。模板原来就有的列（ShipAny 的 `user.utm_source`）照读，新表没有的人退回用它。新表不进模板的表结构同步（按 `jr_` 前缀排除），升级模板不会碰到。早先的老做法是往 `user` 表加列（见下面“注册来源”），这样装过的站换成 jr_ 表时要迁一次，或者让统计函数两种都认
+- **给站点加 inf-agent 要读的新数据**（注册来源这类）：不往模板原有的表（`"user"`、`"order"`……）加列，单独建表，表名统一 `jr_` 开头（比如 `jr_signup_source` 按用户 id 一行），一看就知道哪些是 inf-agent 加的，不要了删掉这几张表就干净。写入放在原来的动作做完之后另写一行（比如用户建好之后），写失败只少一条记录、不让注册失败，所以装库和上代码不分先后；统计函数里给出“记到的有几成”，漏记看得出来。模板原来就有的列（ShipAny 的 `user.utm_source`）照读，新表没有的人退回用它。新表不进模板的表结构同步（按 `jr_` 前缀排除），升级模板不会碰到。早先的老做法是往 `user` 表加列（见下面“注册来源”），这样装过的站换成 jr_ 表时要迁一次，或者让统计函数两种都认
 - 结果缓存 15 分钟，点“刷新”重新查。按 UTC 分天，比北京时间晚 8 小时
 - 成功率的口径跟着模板走（脚本输出的 `basis`，页面和给 Agent 的文字照着换说法）：mksaas 的站是估算，1 − 退款笔数 ÷ 消耗笔数，失败但没退款的任务算不进来；shipany 的站每个任务都有最终状态（`template: "shipany"` → `basis: "tasks"`），1 − 失败数 ÷ 任务数，失败和取消算失败，含免费任务，不是估算。shipany 的失败退积分是把那笔消耗标成 deleted，积分流水里“消耗”含被退回的，“失败退款”是被退回的那部分。个别会把数字拉偏的用户可以排除在成功率之外，名单在库里的 `stats_private.excluded_users`，加人的语句写在 SQL 文件里
-- **取数脚本的约定**：`node site-stats.mjs --list` 一行一个站名；`node site-stats.mjs --site nano-banana --metric overview --days 7 --json` 往标准输出写一个站一项指标的结果（`{ site, metric, days, timezone, total, rows, fetched_at }`，各指标的列看 `src/sites.mjs` 怎么读、`test/sites.test.mjs` 的假脚本怎么给），不带 `--json` 是给人看的文字。`--metric` 有 `overview`、`signups`、`usage`、`success`、`health`、`credits`、`payments`、`hourly`（按小时，时间是 UTC）、`sofar`（每天都只算到现在这个时刻，最后一行是今天到现在，用来和前几天同一时刻比），`fails`、`sources`、`works`、`work_models`、`orders`、`people` 见下面各节。`hourly`、`sofar` 靠库里的 `overview_by(days, hourly)` 函数，两份 SQL 文件里都有；老的 mksaas 库只要单独执行文件里 `overview_by` 那一段和后面的授权。`--day 2026-11-26` 让 `usage`、`credits`、`payments` 这三个按种类合计的指标只要窗口里的那一天（`--days` 要盖得住它，昨天是 2），数据页看过去某一天用。jr-agent 等一次最多 30 秒，连不上（网络抖、连接池冷启动）时脚本最好自己换个连接再试一次
+- **取数脚本的约定**：`node site-stats.mjs --list` 一行一个站名；`node site-stats.mjs --site nano-banana --metric overview --days 7 --json` 往标准输出写一个站一项指标的结果（`{ site, metric, days, timezone, total, rows, fetched_at }`，各指标的列看 `src/sites.mjs` 怎么读、`test/sites.test.mjs` 的假脚本怎么给），不带 `--json` 是给人看的文字。`--metric` 有 `overview`、`signups`、`usage`、`success`、`health`、`credits`、`payments`、`hourly`（按小时，时间是 UTC）、`sofar`（每天都只算到现在这个时刻，最后一行是今天到现在，用来和前几天同一时刻比），`fails`、`sources`、`works`、`work_models`、`orders`、`people` 见下面各节。`hourly`、`sofar` 靠库里的 `overview_by(days, hourly)` 函数，两份 SQL 文件里都有；老的 mksaas 库只要单独执行文件里 `overview_by` 那一段和后面的授权。`--day 2026-11-26` 让 `usage`、`credits`、`payments` 这三个按种类合计的指标只要窗口里的那一天（`--days` 要盖得住它，昨天是 2），数据页看过去某一天用。inf-agent 等一次最多 30 秒，连不上（网络抖、连接池冷启动）时脚本最好自己换个连接再试一次
 
 ### “数据”页
 
@@ -206,11 +206,11 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - “今天”：数字是今天（UTC 0 点，也就是北京时间 8 点起）到现在，模型用量、积分流水、付费订单只算今天。涨跌都是和昨天 0 点到同一时刻比（总览卡片写“昨天此时”，详情的六块写“昨天到 20:36”，下面一行再放昨天全天）；模型失败率是比例，和昨天全天比。大折线换成今天 0–23 点每小时一个点，淡的那条是昨天同一小时，现在这个小时没过完画虚线；卡片和表格里的小走势也按小时。这些靠库里的 `overview_by`：一次查询同时取今天和昨天同一时刻（`sitesBoard` / `siteReport` 在 `days=1` 时多调 `hourly` 和 `sofar`，见 `src/sites.mjs` 的 `withClock`），某个站的库里还没有这个函数，那个站就照旧只把昨天全天放在旁边、不算涨跌，脚注里点名。选哪段时间（含“今天”）和流量页共用，记在浏览器里（`jot.dvDays`、`jot.dmToday`）。
 - **按天看**：时间段左边是两个箭头加一个日期下拉，今天往前最多 29 天（按小时的库函数 `overview_by` 最多取 31 天，还要带上前一天）。“今天”和上面一样；选了过去的某一天，数字是那天 UTC 全天，涨跌和前一天全天比（卡片写“前一天 N”），小走势和大折线是那天 0–23 时每小时的数，开“和前一天比”再加一条前一天同一小时的淡线；累计用户是到那天为止的；详情里模型用量、积分流水、付费订单只算那一天（脚本的 `--day`），模型失败率和前一天比，每天明细标出“在看”的那一行。失败原因的库函数 `fail_reasons(days)` 只能按最近几天合计，分不出单独一天，那块写明看不了。看几天时下拉写“按天看”，箭头往前是昨天、往后是今天。选的过去某一天只记在内存里（`state.dmDay`，在 `data-site.js` 的 `dmTime` / `dmSetDay`）：重开窗口、换成几天、在流量页点“今天”都回到今天。后端是 `src/sites.mjs` 的 `daysAgo`、`splitDay`、`dayData`
 - 模型失败率按任务表 `api_generation` 里每个任务的最终状态算：失败 ÷（完成 + 失败）。只有走这张表的模型才有；其余模型失败时只留下一笔不带模型的退款，分不出来。
-- **失败原因**：选的这段时间里失败的任务按原因分几类（内容审核拦下、超时、积分不足、免费账号限制、输入不合要求、上游忙、上游没生成出来（没说原因），“站点配置没配好”标红“站点要修”；归不进的原话单独一行），每类写失败数、占比、哪几个模型、最近一次，下面淡色列出最多 3 句原话和次数。先列 8 类，多的点展开。shipany 的站失败和取消都算，右上“在作品页看失败的任务”直接进作品页、选好“失败”；mksaas 的站只算失败的。排除名单里的用户不算进来，数字旁写“另 N”。不用每个站写记录：每个站的库里装一个 `fail_reasons(days)` 函数，jr-agent 现查现分类。函数只给（原因, 模型, 状态, 个数, 排除名单里的个数, 最近一次），原因从 `task_info` / `task_result` 里用正则挑 `errorMessage`、`failure_reason`、`relay_failure_reason` 这类键（不解析 JSON，坏 JSON 不会报错），mksaas 是 `error_message` / `error_code`；都挑不到时 `task_info` / `task_result` 本身是一句话（不是 JSON）就用这句（有的音乐站失败时只在 `task_result` 存 `GENERATION_FAILED`、`COPYRIGHT_MATCH` 这类代码）；地址只留域名，带数字的长串换成 …，同一种失败才能并成一组。SQL 在 [supabase-fail-reasons-shipany.sql](supabase-fail-reasons-shipany.sql)、[supabase-fail-reasons.sql](supabase-fail-reasons.sql)，shipany 那份里的 `__SITE__` 这类占位按站替换好再执行。脚本是 `site-stats.mjs --metric fails`，分类在 `src/sites.mjs` 的 `failKind` / `failReasons`，Agent 用 `site_stats` 的 `fails` 也能查。没装的站这块会说要执行哪份 SQL
+- **失败原因**：选的这段时间里失败的任务按原因分几类（内容审核拦下、超时、积分不足、免费账号限制、输入不合要求、上游忙、上游没生成出来（没说原因），“站点配置没配好”标红“站点要修”；归不进的原话单独一行），每类写失败数、占比、哪几个模型、最近一次，下面淡色列出最多 3 句原话和次数。先列 8 类，多的点展开。shipany 的站失败和取消都算，右上“在作品页看失败的任务”直接进作品页、选好“失败”；mksaas 的站只算失败的。排除名单里的用户不算进来，数字旁写“另 N”。不用每个站写记录：每个站的库里装一个 `fail_reasons(days)` 函数，inf-agent 现查现分类。函数只给（原因, 模型, 状态, 个数, 排除名单里的个数, 最近一次），原因从 `task_info` / `task_result` 里用正则挑 `errorMessage`、`failure_reason`、`relay_failure_reason` 这类键（不解析 JSON，坏 JSON 不会报错），mksaas 是 `error_message` / `error_code`；都挑不到时 `task_info` / `task_result` 本身是一句话（不是 JSON）就用这句（有的音乐站失败时只在 `task_result` 存 `GENERATION_FAILED`、`COPYRIGHT_MATCH` 这类代码）；地址只留域名，带数字的长串换成 …，同一种失败才能并成一组。SQL 在 [supabase-fail-reasons-shipany.sql](supabase-fail-reasons-shipany.sql)、[supabase-fail-reasons.sql](supabase-fail-reasons.sql)，shipany 那份里的 `__SITE__` 这类占位按站替换好再执行。脚本是 `site-stats.mjs --metric fails`，分类在 `src/sites.mjs` 的 `failKind` / `failReasons`，Agent 用 `site_stats` 的 `fails` 也能查。没装的站这块会说要执行哪份 SQL
 - **这周最该知道的事**（`src/brief.mjs`）：代码先把这个站最近 7 个完整日的数整理成一条条事实（业务库的注册、生成、订单、活跃、成功率和前 7 天比，失败率偏高的模型和最多的失败原因，Plausible 的访客、跳出，访客流向里前几个来源，GSC 补完数的 7 天和点击最多的词，疑点），每条带来源和代码算的证据强弱：两个计数比涨跌用泊松近似（差超过 4 个标准差、又变了两成以上算强，2.5 个标准差、一成以上算一般），比例按次数和差几个百分点，只有一个水平的按样本量。模型（复盘那个模型）只从里面挑 1 到 3 件、说成人话，必须写明依据哪几条；代码再把关：依据不存在的删掉，一件都没对上的整件删掉，强弱取依据里最强的（模型不能自己定），句子里的数在依据里找不到的在页面上标红写出来。读不到的部分写进“没看到”，模型不会说那些方面没问题。打开页面不调模型：点“生成”才跑（十几秒到一两分钟，页面每 4 秒问一次），结果按站按天存在 `data/briefs/<站>/<日期>.json`，同一天再生成会盖掉；不是今天生成的标出日期，按钮写“生成今天的”。每件事下面“依据 N 条”点开是引用的事实原文，最下面能看全部事实。
 - **疑点**：一个站的几份数据互相对一对，对不上的列出来，全在代码里算、不问模型（`src/doubts.mjs`）。和上面选几天无关，都看最近的完整日子。四项：**GSC 对 Plausible**（GSC 补完数的最近 7 天的点击，对 Plausible 同几天从 Google 来的访客，扣掉从 Google 登录跳回来的；两边该差不多大，Plausible 不到 0.6 倍像是统计丢了，超过 2 倍说明 Google 来的不全是自然搜索，比如广告链接没带 utm）、**访客对注册**（照上 7 天每百访客的注册数，这 7 天该有多少，实际少三成以上、又超出 3 个标准差才算；最近 3 天里哪天 Plausible 是 0 却有注册、或者访客照常一个注册都没有，单独列）、**注册对生成**（最近 7 天加今天注册的人里发起过生成的不到四成，或者某个来源不到别的来源一半；装了注册来源的站才查）、**外链**（已发出的外链近 90 天有没有带来访客，没带来、Google 也没收录的点名）。每条带证据强弱：强 = 量够、差得远，一般 = 值得看一眼，弱 = 知道就行；写明比的是哪几天、两边的数、可能的原因，带上去流量页（已筛好）、GSC 页、外链页的链接。对得上的一行一项列在下面，没法查的（没装注册来源、量太少、刚上线不满两周）收起来写明为什么。量够才下结论：GSC 和 Plausible 两边都不到 30、上 7 天注册不到 10 个或访客不到 100、注册不到 20 个的不比。数字跟着“隐藏人数”藏。Agent 用 `site_stats` 的 `doubts` 拿到同样的结果（“这个站有没有什么不对劲”）。
 - **访客流向**：每个来源的人走到了哪一步：访客 → 没跳出 → 注册 → 生成过 → 付过钱，右边是收入和每百访客带来多少钱。访客、跳出率来自 Plausible 按来源（`source`）的合计，注册往后来自库里的注册来源（上面那块同一份数据），按来源名对上：有 utm_source 用它（`chatgpt.com`；不少 shipany 站没 utm 时把引荐站域名存进了 utm_source，像域名的 `google.com`、`cn.bing.com` 也按下面的规则换成 Google、Bing，`src/flow.mjs` 的 `utmName`），没有就把引荐站换成 Plausible 的叫法（google.com → Google、cn.bing.com → Bing，没有引荐站 → Direct / None，规则在 `src/flow.mjs` 的 `sourceName`）。从 Google 登录、Stripe / Creem 付款跳回来的访问不是新来的人（Plausible 把 accounts.google.com 算在 Google 里、checkout.stripe.com 单列），按引荐站另查一次减掉，图下写明减了多少。“没跳出”是访客 ×（1 − 跳出率）估出来的；访客按人、注册按账号，两边时区也可能不一样（Plausible 按站点时区、库里按 UTC，站点设成北京时间就差 8 小时），比例只看大概。开始记来源以前的注册归“没记到来源”，单独一条灰的排在最后，不分给任何来源。一条带子从左往右变窄，宽度是人数（所有来源同一个比例尺），悬停一条看每一步的数和转化率，看总计那行时“注册”这一步不算比例（混着没记到来源的）。默认列访客最多的 6 个来源，付过钱的来源总会列上，其余并成“其他 N 个来源”，点开看全部。没装注册来源的站只画到“没跳出”，后面几步写“没接”；Plausible 里没有这个站的只有注册往后。看“今天”、按天看过去某一天时这块不画（一天的跳出率、注册太少，对不上）。后端是 `src/flow.mjs` 的 `siteFlow`（Plausible 的老接口 `visit:referrer!=a|b` 实际按 `==` 筛，所以跳回来的用 `is` 单独查再减）；Agent 用 `site_stats` 的 `flow`（`days` 7 / 14 / 30 / 90）拿到算好比例的表，比如“demo3d 哪个来源的人真的付钱”。
-- **注册来源**：这段时间（加今天）注册的人从哪来：注册 → 生成过 → 付过钱，一行漏斗，下面按来源（utm_source）/ 落地页 / 国家 / 引荐站四个页签合计，每行是注册、生成过（发起过至少一个生成任务，成功失败都算）、生成率、付过钱、付费率、金额（付款时间不限，订单金额直接相加）。点一行就只看它，再换一列拆开（点来源换到落地页，点别的换到来源），顶上一个“只看……×”的标签，点 × 回到全部。“没带来源”是链接上没有 utm_source，“没记到”是开始记来源以前注册的、或注册时没带上来源 cookie 的，排在最后，不当成一个落地页；记到的少时下面写明 N 个里记到几个。只能按最近几天合计（库里按注册时间往回取，不分天），按天看过去某一天时这块写明看不了。库里是 `stats_<站>.signup_sources(days)`，只读用户表、任务表、订单表，按（来源, 落地页, 引荐站, 国家）分组给人数和金额，不带单个用户；脚本是 `site-stats.mjs --metric sources [--by source,landing_page]`，`--by` 在脚本里再合计一次。两种装法，函数名和返回列一样，jr-agent 不分：
+- **注册来源**：这段时间（加今天）注册的人从哪来：注册 → 生成过 → 付过钱，一行漏斗，下面按来源（utm_source）/ 落地页 / 国家 / 引荐站四个页签合计，每行是注册、生成过（发起过至少一个生成任务，成功失败都算）、生成率、付过钱、付费率、金额（付款时间不限，订单金额直接相加）。点一行就只看它，再换一列拆开（点来源换到落地页，点别的换到来源），顶上一个“只看……×”的标签，点 × 回到全部。“没带来源”是链接上没有 utm_source，“没记到”是开始记来源以前注册的、或注册时没带上来源 cookie 的，排在最后，不当成一个落地页；记到的少时下面写明 N 个里记到几个。只能按最近几天合计（库里按注册时间往回取，不分天），按天看过去某一天时这块写明看不了。库里是 `stats_<站>.signup_sources(days)`，只读用户表、任务表、订单表，按（来源, 落地页, 引荐站, 国家）分组给人数和金额，不带单个用户；脚本是 `site-stats.mjs --metric sources [--by source,landing_page]`，`--by` 在脚本里再合计一次。两种装法，函数名和返回列一样，inf-agent 不分：
   - **新装都用 jr_ 表**：[supabase-jr-sources-shipany.sql](supabase-jr-sources-shipany.sql) 建 `jr_signup_source` 表和统计函数，不动模板原有的表。站点代码还没改时也有用：函数在 `jr_signup_source` 没有这个人时退回用模板本来就存的 `user.utm_source`，带 utm 的来源（chatgpt.com 这类，有的站连 google.com 这种引荐站也存进去了）马上能分出来、能往回算，其余归“没记到来源”。只装了库、站点代码还没往 jr_ 表里写（落地页、引荐站、国家）时，只分得出带 utm 的来源；站点代码写上以后，Google、Bing、直接来的注册才分得出来
   - **老做法**：站点代码在访客第一次来时写一个 cookie，注册时存进用户表新加的几列，SQL 在 [supabase-sources-shipany.sql](supabase-sources-shipany.sql)。新站不要再这么装，用上面的 jr_ 表
 - 这一块是可选的：库里没装这个函数的站（脚本报 42883，`sourcesMissing` 认出来）整块不画，一小时内不再去问（点“刷新”照样问），别的部分不受影响。对话里 Agent 用 `site_stats` 的 `sources`（`by` 写 `source,landing_page` 之类，生成率、付费率、美元金额算好给它）也能查，比如“demo3d ChatGPT 来的人落在哪个页面”。
@@ -272,16 +272,16 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 
 **听音乐**　列表的预览列和卡片上都可以播放、暂停、拖动进度条。一个任务有多首时，点播放旁的曲目序号切换。点列表行或卡片的“查看详情”可以选曲和调音量。音频只在点播放时经本机签名接口按需加载，换一首会停掉上一首。音乐结果里混着歌词、参考音频或任务状态时，只取成品音频。临时链接失效时，播放器会提示重试。
 
-有成品直链的作品直接走本机转发。有的音乐站（Suno 类）只存了格式和时长、没存成品地址，这种站的 `stats_<站名>.recent_tasks` 会为已完成的任务补上查询编号。点播放时 jr-agent 用这个站代码目录里的 `.env`（站点档案写的 `dir`，没写就是代码目录下和业务数据名同名的文件夹）里的密钥向 APIstable 或 KIE 查询结果，同一任务的地址在内存中复用两分钟（`src/works-music.mjs`）。页面拿不到查询编号和密钥，播放不会重新生成作品或扣积分。
+有成品直链的作品直接走本机转发。有的音乐站（Suno 类）只存了格式和时长、没存成品地址，这种站的 `stats_<站名>.recent_tasks` 会为已完成的任务补上查询编号。点播放时 inf-agent 用这个站代码目录里的 `.env`（站点档案写的 `dir`，没写就是代码目录下和业务数据名同名的文件夹）里的密钥向 APIstable 或 KIE 查询结果，同一任务的地址在内存中复用两分钟（`src/works-music.mjs`）。页面拿不到查询编号和密钥，播放不会重新生成作品或扣积分。
 
 点卡片（或数据页站点详情右上的“看作品”）进单站：按天分组的卡片墙，照 shipany 模板后台 AI Tasks 的样子排，最近 90 天，往下滚自动读下一页（一页 60 个）。这一页比数据页宽（跟着窗口放到 1760px），一张卡至少 360px 宽。每张卡：4:3 的图（右上类型角标、右下“打开原文件”，视频指上去自动播），作者头像、名字、邮箱，提示词三行，下面四格信息（标签和值在一行），底边一行是时间、“参数”和任务 id（点 id 复制），点“参数”在卡里展开任务的原始参数和返回（JSON 排好版，里面的地址缩成 `域名/…/文件名`，超过 4000 字截断）。四格信息：shipany 的站是模型 / 服务商 / 积分 / 场景，和后台一样；mksaas 的站库里没有服务商、积分、场景，换成模型和比例 / 时长 / 清晰度 / 格式 / 张数里有的前三项。上面能按类型（这个站最近 30 天有的才列：图片、视频、3D 模型……）、按日期看（下拉框列今天往前 90 天，括号里是那天成功的作品数，只有最近 31 天有；两边的箭头是前一天、后一天；选了某天就只读那一天，读完底下有“接着看前一天”）、按模型筛（下拉框，模型后面是最近 30 天的作品数），搜索框只在已经读到的里面搜提示词、作者名字和邮箱。全部日期时，每天的分组标题后面也写着那天一共多少个（没按类型、模型筛的时候）。右上角“卡片 / 列表”换排法（记在本机）：列表照后台 AI Tasks 的表格，一天一张表，列是预览、时间、用户、积分（mksaas 的站换成比例和清晰度）、类型（下面小字是时长、模型格式、几个输出）、模型和服务商、提示词三行、任务 id；默认只列成功的，没有状态那一列，看失败的时候状态标在时间下面、失败原因写在提示词下面。点一行的空处也是看大图。换排法时已读到的原样重排、不重新读，翻到下面换的，停在原来看到的那个作品。筛选那行右边是“热门模型”：用得最多的 5 个模型的横条，跟着选的时间走，全部日期时是最近 90 天，选了某天就是那一天（按本机时区），按了类型就只排这一类；右上角是合计。指上去浮出第几名、多少个、占多少；点一条就只看这个模型，再点一下回到全部。下拉框里选的模型排在 5 名外时，顶替第 5 行、写它真的名次。标题旁的“模型 / 用户”切到“热门用户”（记在本机）：出作品最多的 5 个人，头像、名字，指上去多一行邮箱；选了某天就是那一天，全部日期时是最近 7 天（按用户没有现成的汇总，要现翻，90 天数不动），按了类型、模型就只数这些。点一个人就只看他的作品：筛选那行多一个带头像的标签（点 × 取消），作品墙只列他在这段时间的（全部日期时日期下拉写“最近 7 天”，每天的分组标题不写合计），往下滚照样接着读；他排在 5 名外时，顶替第 5 行、写真的名次。窄窗口里榜挪到筛选下面。点图是大图：左边看图或播视频，一个任务出了几张的话下面一排小图切换；右边是作者、提示词全文、四格信息、任务 id、参数 / 结果，“复制提示词”“新窗口打开原文件”。← → 换一个，Esc 关。
 
 - **先在库里装一个函数**，不装这页只有数量、没有图。每个站在自己 Supabase 项目的 SQL Editor 里执行一次：mksaas 模板用 [supabase-works.sql](supabase-works.sql)，shipany 模板用 [supabase-works-shipany.sql](supabase-works-shipany.sql)（里面的 `__SITE__` 等占位要替换）。没装的站，卡上和单站页都会说“还没装”并给出这段说明
-- **这是一次权限放宽**：`stats_reader` 原来只能读按天汇总，装了以后能读最近成功作品的提示词（截到 2000 字）、结果地址、模型、比例这些，第二版起还有作者的名字、邮箱、头像地址，shipany 另有服务商、积分、场景。函数不返回用户 id，只给 `stats_reader` 执行，`anon`、`authenticated`、`public` 都调不了。不想要了执行文件头注释里的 `drop function` 一行就收回。邮箱只在本机页面上显示，jr-agent 不存（列表只在内存里放 3 分钟），头像也经本机转发
+- **这是一次权限放宽**：`stats_reader` 原来只能读按天汇总，装了以后能读最近成功作品的提示词（截到 2000 字）、结果地址、模型、比例这些，第二版起还有作者的名字、邮箱、头像地址，shipany 另有服务商、积分、场景。函数不返回用户 id，只给 `stats_reader` 执行，`anon`、`authenticated`、`public` 都调不了。不想要了执行文件头注释里的 `drop function` 一行就收回。邮箱只在本机页面上显示，inf-agent 不存（列表只在内存里放 3 分钟），头像也经本机转发
 - 第二版的返回列变了，Postgres 不能直接 `create or replace`，所以 SQL 文件先 `drop function` 再建，可以重复执行。还是第一版的站，取数脚本照样能读（多出来的几列打包在 `extra` 里，旧函数给空），卡上就不显示作者
-- **看失败的**：筛选那行最左边是“全部状态 / 成功 / 失败”，默认“全部状态”（这一页主要看用户生成成没成，成功、失败、还在生成的一起列），换站回到默认；从数据页“失败原因”点进来的先选好“失败”。“失败”连取消的一起；卡上红字角标写状态，提示词上面多一块“失败原因”（从 `task_info` / `task_result` 里挑 `errorMessage`、`error`、`message` 这类键，套在 `data`、`error` 里的也找，地址缩成 `域名/…/文件名`，截到 500 字，`src/works.mjs` 的 `pickError`），图的位置写“没有生成出来”，大图右栏也有。只有 shipany 的站能看，要另装一个 `stats_<站名>.recent_tasks(days, lim, before_at, before_id, want_kind, want_model, want_status)`：在 [supabase-works-shipany.sql](supabase-works-shipany.sql) 末尾（整份再执行一次就行）。没装的站默认的“全部状态”读不了，自动退回“成功”，站名右边那行末尾写“失败的任务还列不出来”（指上去有说明；mksaas 模板还没有 `recent_tasks`），这次打开 jr-agent 期间再进这个站直接看成功的，不再白问；自己点“失败”或“全部状态”会说要装。热门榜、日期下拉里的数、每天的合计都只算成功的，不是“成功”时每天的分组标题不写合计。
+- **看失败的**：筛选那行最左边是“全部状态 / 成功 / 失败”，默认“全部状态”（这一页主要看用户生成成没成，成功、失败、还在生成的一起列），换站回到默认；从数据页“失败原因”点进来的先选好“失败”。“失败”连取消的一起；卡上红字角标写状态，提示词上面多一块“失败原因”（从 `task_info` / `task_result` 里挑 `errorMessage`、`error`、`message` 这类键，套在 `data`、`error` 里的也找，地址缩成 `域名/…/文件名`，截到 500 字，`src/works.mjs` 的 `pickError`），图的位置写“没有生成出来”，大图右栏也有。只有 shipany 的站能看，要另装一个 `stats_<站名>.recent_tasks(days, lim, before_at, before_id, want_kind, want_model, want_status)`：在 [supabase-works-shipany.sql](supabase-works-shipany.sql) 末尾（整份再执行一次就行）。没装的站默认的“全部状态”读不了，自动退回“成功”，站名右边那行末尾写“失败的任务还列不出来”（指上去有说明；mksaas 模板还没有 `recent_tasks`），这次打开 inf-agent 期间再进这个站直接看成功的，不再白问；自己点“失败”或“全部状态”会说要装。热门榜、日期下拉里的数、每天的合计都只算成功的，不是“成功”时每天的分组标题不写合计。
 - **失败率**：站名右边那行在“最近 30 天 N 个作品”后面写“失败 N 个，失败率 x%”，失败率 20% 以上、失败 5 个以上带“偏高”（和数据页一样），指上去是成功、失败、没结束各多少。数来自 `health`（`daily_model_status`，30 天），作品墙第一页和 `usage`、`hourly` 一起读，`worksSite` 返回里的 `tasks30: { completed, failed, pending }`（`taskOutcome` 把按天按模型的行加起来）。和数据页“模型可用性”一个口径：任务表里每个任务的最终状态，失败、取消算失败，不含排除名单里的用户；mksaas 的站只有走任务表的模型算得到（看数据页的“记录覆盖”）。没装 `recent_tasks` 的站也有失败率
-- 函数叫 `stats.recent_works(days, lim, before_at, before_id, want_kind, want_model)`（shipany 在 `stats_<站名>` 下），只看成功的、没删的，按时间倒序，用（时间, id）翻页。mksaas 一行一张图，jr-agent 按任务并成一个作品；shipany 一行一个任务，结果地址从 `task_info` / `task_result` 里挑（`src/works.mjs` 的 `pickMedia`：先认 `images`、`videos`、3D 的模型文件和渲染图，再按扩展名扫，参考图、首帧、回调地址这类输入不算结果；3D 任务只剩用户上传的图时标“输入图”）
+- 函数叫 `stats.recent_works(days, lim, before_at, before_id, want_kind, want_model)`（shipany 在 `stats_<站名>` 下），只看成功的、没删的，按时间倒序，用（时间, id）翻页。mksaas 一行一张图，inf-agent 按任务并成一个作品；shipany 一行一个任务，结果地址从 `task_info` / `task_result` 里挑（`src/works.mjs` 的 `pickMedia`：先认 `images`、`videos`、3D 的模型文件和渲染图，再按扩展名扫，参考图、首帧、回调地址这类输入不算结果；3D 任务只剩用户上传的图时标“输入图”）
 - **图和视频经本机转一道**：页面的 CSP 只许加载本机的图，外站图一自动加载就可能把东西带出去，所以不放宽，而是给每个地址签名（`data/state/works-media.key`，只在本机），页面只拿到 `/api/works/media?t=…`。转发只认自己签过的地址，只走 https，不进内网（解析出来是本机、局域网、链路本地的地址都不转；代理开 fake-ip 时的 198.18.x.x 放行），跳转最多 3 次、每跳都查；图片看文件头只收 PNG/JPEG/GIF/WebP/AVIF/HEIC，SVG 不收；视频支持拖进度（转发 Range）
 - **小图**：图片用 macOS 自带的 `sips` 缩到 560px，视频用 `ffmpeg` 截开头那一帧（只许 https，不读本机文件），存在 `data/cache/works/`，超过 600MB 按最近用到的删到 400MB；浏览器里缓存 7 天。同时最多缩 4 张，失败的一小时内不再试。没装 ffmpeg 的话视频小图显示占位，点开照样能播
 - 结果地址有长期的也有临时的，过期了就显示“打不开”，大图里会写文件在哪个域名。实测：站点自己的存储（自己域名下的 R2、S3 这类）一直在；腾讯云 COS（hunyuan）至少 8 天；kie 的视频临时地址（`tempfile.aiquickdraw.com`，有的站视频存的就是它）约两周；tripo 的预览图和模型文件（`openapi-dl.data.tripo3d.com`、`tripo-data.rg1.data.tripo3d.com`）一两天
@@ -289,7 +289,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - **3D 转着看**：点开 3D 作品，大图里是能拖着转、滚轮缩放的模型（Google 的开源组件 `<model-viewer>` 4.4.0，带 three.js，放在 `public/vendor/`，用到才载入，不连外网）。下面一排按钮：自动转、回正、换浅底 / 深底（记在本机）、有动画的模型多一个“动画”。GLB、glTF 直接看；STL、OBJ（tripo 导出的是 zip 包）、3MF 在页面里换成 GLB 再看，只有形状、没有贴图和颜色，STL、3MF 按 3D 打印的习惯 Z 朝上，换的时候转正；FBX、USDZ 转不了，只能下载。代码在 `public/works3d.js`，换格式的测试在 `test/works3d.test.mjs`
 - **3D 的封面**：模型商的预览图一两天就过期，转格式、绑骨骼检查这类任务压根没有预览图。这时页面在本机把模型画一张（白底 16:9、镜头侧 30°，和模型商的预览图一个样），`POST /api/works/poster?t=<模型的签名>` 存进小图缓存，之后直接用；一次只画一个，只画滚到眼前、别的图都打不开的格子，画的时候格子上一道光扫过。服务端只收签过名的模型地址、只收真图片（看文件头），用 `sips` 转成不超过 960 宽的 JPEG（`saveWorksPoster`）
 - 转格式、绑骨骼检查的任务，`info.input` 是源模型的地址时也带上，标“源模型”，排在最后；格子角标写结果的格式（GLB、STL、FBX……）。什么文件都没生成的（绑骨骼检查、上传凭证），卡片上写结果里的几项，比如 `riggable true · rig_type biped`（`pickNote`）
-- **先不接作品的站**：写进 `data/config.json` 的 `works.off`（比如 `{"works": {"off": ["site-a", "site-b"]}}`，写取数脚本里的站名），这些站只查数量和失败汇总，卡片标为“作品预览已关闭”，单站页也不提示去装。改完重启 jr-agent 生效
+- **先不接作品的站**：写进 `data/config.json` 的 `works.off`（比如 `{"works": {"off": ["site-a", "site-b"]}}`，写取数脚本里的站名），这些站只查数量和失败汇总，卡片标为“作品预览已关闭”，单站页也不提示去装。改完重启 inf-agent 生效
 - 作品列表缓存 3 分钟，点“刷新”重新查。数量和数据页的“成功生成”同一个口径（`usage`）
 - **按天看**：日子按这台电脑的时区算。页面把那天本地 0 点和第二天 0 点换成 UTC 传给服务端（`from`、`to`），服务端换成从第二天 0 点往前翻（id 给 `~`），只留那一天的，翻过那天开头就不给下一页（`src/works.mjs` 的 `dayRange`）。每天的数量来自按小时的汇总（`hourly`，`overview_by` 最多 31 天），页面把 UTC 整点加成本地的天，汇总开头那天不完整就不显示数。实测按天读完的个数和这个数一个不差
 - **热门模型的数**：`GET /api/works/top?site=&from=&to=`（`src/works.mjs` 的 `worksTop`）。全部日期时直接用 `usage` 的按天汇总（最近 90 天，和作品数同一个口径）；按天时不能用：按天汇总是按 UTC 切的，对不上本地的一天。所以取数脚本要认 `--metric work_models --from --to`，用作品函数 `recent_works` 从那天结束往前翻（一页 200 条；时间等分成最多 4 段同时翻，每段最多 60 页），按任务去重后按类型、模型数个数，不用改库。一天最多 24 小时外加 2 小时余量。一天 700 多个作品的站要 4～7 秒，页面先画灰条、数好再换上；当天的缓存 3 分钟，过去的日子 30 分钟。哪段翻满 60 页还没到段开头时，合计后面加“+”。实测按天数出来的合计和下拉框里那天的数一样
@@ -325,13 +325,13 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 点一单，右边抽屉里是这一单的全部（右上“看 <项目> 的流水”进这个项目）：客户（名字、邮箱、国家、第几单、到现在一共几单、一共付了多少）、从哪来（来源类别和原始来源、最近一次带广告参数来时的来源、落地页（点了打开那一页）、引荐站、广告系列、utm 参数）、付款以前（第一次来的时间、注册时间和注册后多久付的款、付款前生成了几次、常用模型、付款前用掉多少积分）、这一单（付款时间、渠道、计费周期、订单号、账单、项目、数据来自哪）。Esc 或点外面关掉。对话里问“今天几单、谁买的、买的人从哪来”，Agent 用 `site_orders` 工具查同一份数据（能带 `day` 看过去某一天），每单后面跟着第几单、来源、落地页、注册多久后付款、付款前生成几次。
 
 - **来源怎么归类**（`src/orders.mjs` 的 `classifySource`；站点代码给付款卡片写来源时最好用同一套，两边才对得上）：先看付费（utm_medium 像 cpc / ppc / paid… / display、utm_source 像 google_ads、有广告点击 id），再按 utm_source 和引荐站认 AI（chatgpt.com、perplexity、claude.ai、gemini.google.com、copilot、deepseek、kimi、豆包、grok、poe…，gemini 先算 AI 不算 Google）、自然搜索（google.*、bing、duckduckgo、yahoo、yandex、百度、naver…）、社交（x.com、t.co、facebook、reddit、youtube、tiktok、linkedin、discord、telegram、小红书、b 站、知乎…）、邮件，别的来路算引荐；只记到落地页、没来路也没 utm 的是直接访问；什么都没记的是“没记到”。不少 shipany 站没 utm 时把引荐站域名存进了 utm_source（google.com），所以 utm_source 也按域名认
-- **来源是谁记的**：只是站点代码在客户第一次来时记下的那几项，jr-agent 不另外猜。按老做法装的站记在 user 表的 utm_source / landing_page / referrer 上；装了 `jr_signup_source` 表、但站点代码还没往里写的站，只有模板自带的 user.utm_source，所以多数单是“没记到”（见上面“注册来源”）。飞书卡片要站点代码发卡片时把来源写上（见下面），以前发的卡片都没有
+- **来源是谁记的**：只是站点代码在客户第一次来时记下的那几项，inf-agent 不另外猜。按老做法装的站记在 user 表的 utm_source / landing_page / referrer 上；装了 `jr_signup_source` 表、但站点代码还没往里写的站，只有模板自带的 user.utm_source，所以多数单是“没记到”（见上面“注册来源”）。飞书卡片要站点代码发卡片时把来源写上（见下面），以前发的卡片都没有
 
 - **两个来源**（`src/orders.mjs` 的 `ordersBoard`）：
   1. shipany 的站直接读业务库，函数是 `stats.recent_orders(days, lim)`（[supabase-orders-shipany.sql](supabase-orders-shipany.sql)，取数脚本的 `--metric orders`），只给已付、没删的订单：订单号、时间、标价和实付、商品、套餐、渠道、积分、是不是这个用户第一笔已付单、名字、邮箱、国家、账单链接。国家从支付回调的原文里取（Stripe 结账的 `customer_details.address.country`、发票的 `customer_address.country`，Dodo 的 `billing.country`、`customer.country`），这一单没有就用同一个人别的已付单的；发票里的 `account_country` 是收款方自己的国家，不用。有的支付渠道（anyway、pay302 这类）回调里没有国家
-  2. mksaas 模板的站库里没有订单金额，订单从飞书群里付款机器人发的“订单支付成功”卡片来。jr-agent 读的是卡片归档 `~/.config/jingran/archive/feishu-cards.sqlite`（`JOT_CARDS_DB`，权限 600）。写归档的脚本还没放进仓库（原来放在 `~/.config/feishu-mail/cards-archive.mjs`），下个版本会做成一条命令；现在要接可以照这里自己写：用飞书开放平台的企业自建应用（和客服邮件共用一个就行），定时（比如每 10 分钟）把应用机器人所在的群里的卡片消息原样存进归档，第一次往前拉几个月。要让它读到某个群，把这个应用的机器人加进群（网页版飞书在群里点“添加群成员”搜它，客户端在群设置 → 群机器人 → 添加机器人），进群后能看到历史消息。读回来的卡片是渲染后的样子（`json_card`：标题在 `header.property.title.property.content`，一段字拆成 `plain_text` / `br` / `link`），和发出去时的写法不一样，`parseCard` 两种都认；客户邮箱会被认成 mailto 链接，只取字。卡片标题里的品牌名（“DEMOIMG”）按站点档案的域名、项目名、别名对上站，不按站写死；同一单 webhook 重发的按订单号去重；一个站库里读到了，飞书里这个站的卡片就不用
+  2. mksaas 模板的站库里没有订单金额，订单从飞书群里付款机器人发的“订单支付成功”卡片来。inf-agent 读的是卡片归档 `~/.config/jingran/archive/feishu-cards.sqlite`（`JOT_CARDS_DB`，权限 600）。写归档的脚本还没放进仓库（原来放在 `~/.config/feishu-mail/cards-archive.mjs`），下个版本会做成一条命令；现在要接可以照这里自己写：用飞书开放平台的企业自建应用（和客服邮件共用一个就行），定时（比如每 10 分钟）把应用机器人所在的群里的卡片消息原样存进归档，第一次往前拉几个月。要让它读到某个群，把这个应用的机器人加进群（网页版飞书在群里点“添加群成员”搜它，客户端在群设置 → 群机器人 → 添加机器人），进群后能看到历史消息。读回来的卡片是渲染后的样子（`json_card`：标题在 `header.property.title.property.content`，一段字拆成 `plain_text` / `br` / `link`），和发出去时的写法不一样，`parseCard` 两种都认；客户邮箱会被认成 mailto 链接，只取字。卡片标题里的品牌名（“DEMOIMG”）按站点档案的域名、项目名、别名对上站，不按站写死；同一单 webhook 重发的按订单号去重；一个站库里读到了，飞书里这个站的卡片就不用
 - **新客 / 老客 / 第几单**：库里按这个用户的已付单（按付款时间、同一刻按订单号）数出这是第几单、到现在一共几单、标价加起来多少；飞书卡片照卡上的“首次付费客户 / 老客户”和“第几单”
-- **飞书卡片多出来的几项**（站点代码发卡片时写，jr-agent 解析在 `cardOrder`）：`第几单`（第 3 单）、`来源`（🔍 自然搜索 · google.com，注册后才记到的后面写“（注册后才记到）”）、`最近来源`（和第一次不一样时才有，落地页变了后面跟“ → /路径”）、`落地页`、`引荐站`、`广告系列`、`首次访问`、`注册时间`（后面括号写付款前多久）、`付款前生成`（12 次（图片 10、视频 2））、`常用模型`、`付款前用掉积分`。每项是“**名字**\n值”、值只占一行；加新项要同时加进 `LABELS`，不认识的名字会被丢掉
+- **飞书卡片多出来的几项**（站点代码发卡片时写，inf-agent 解析在 `cardOrder`）：`第几单`（第 3 单）、`来源`（🔍 自然搜索 · google.com，注册后才记到的后面写“（注册后才记到）”）、`最近来源`（和第一次不一样时才有，落地页变了后面跟“ → /路径”）、`落地页`、`引荐站`、`广告系列`、`首次访问`、`注册时间`（后面括号写付款前多久）、`付款前生成`（12 次（图片 10、视频 2））、`常用模型`、`付款前用掉积分`。每项是“**名字**\n值”、值只占一行；加新项要同时加进 `LABELS`，不认识的名字会被丢掉
 - **库里多给的几项**（新版的 `recent_orders`）：这一单是这个客户的第几单、一共几单、标价一共多少分、注册时间、付款前发起过几次生成（`ai_task`，成功失败都算）、第一次来时的 utm 来源 / 媒介 / 系列、落地页、引荐站、第一次来的时间。来源从哪几列取由安装脚本看库里有什么再拼（`__SRC__`）
 - **装函数**：一个 Supabase 项目可能放几个站，每个站在自己的 schema 里（`__SITE__`），几个站共一张表的用 `__AND_SITE__` 加 `site_id` 条件，`__STATS__` 是这个站的统计 schema，`__SRC__` 是来源从哪几列取（库里有 `jr_signup_source` 就从它取，没有就看 user 表上有哪些来源列）。怎么填写在 SQL 文件开头的注释里：`__SITE__` 和 `__AND_SITE__` 能从 `<统计 schema>.daily_signups` 的函数体里读出来。填好在那个项目的 SQL Editor 里执行，只建 / 换统计 schema 里的函数，不碰表的数据。文件最后一句自查：只读账号能调用、anon 不能调用、最近 7 天的已付单数、带国家的单数、记到来源的单数。“接数据”页业务库卡片上点“复制”给的就是按这个站填好 `__SITE__`、`__AND_SITE__`、`__STATS__`、`__SRC__` 的（`__SRC__` 按装了 `jr_signup_source` 表、user 表上有 `utm_source` 来拼，和“注册来源”那份配套）；先在事务里试跑再回滚的安装脚本还没有
 - **连哪个库要按项目认**：几个站可能共用一个 Supabase 项目，仓库里 `.env` 连的也不一定是这个站自己的项目。往共用项目里装函数时，按项目 ref（只读账号名、连接串里都带着）去找连接，不按仓库
@@ -346,7 +346,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 
 流量首页一站一张卡，排法照 Plausible 的站点列表：站点图标、域名、归在哪个项目、每天访客的面积图、日均访客和跟前一段比的涨跌，下面一行是今天到现在的人数和最大的来源。按日均访客排，上面的搜索框按域名或项目名筛（按 `/` 直接搜，Esc 清掉）。右上角可以换成**表格**：每站一行，多了浏览量、跳出率、平均停留，日均不到 5 人的折叠在下面；选哪种会记住。点卡片进站点看板，照 Plausible 的站点页做（见下面）。对话里也能问（“demo3d 这周流量怎么样”“acme3.run 的访客从哪来”），Agent 会用只读的 `site_traffic` 工具去查。
 
-- 在“接数据”页填上 Plausible 的 Stats API 密钥就接上了（见上面“接数据页”）。jr-agent 每次查询单独开一个进程跑自带的只读取数程序 `connectors/plausible-stats.mjs`，查完就退（`JOT_TRAFFIC_STATS` 能换成别的脚本，代码在 `src/traffic.mjs`）。这种密钥只能读汇总，改不了站点；Plausible 本身不存单个访客的信息。密钥存在 `data/connect/plausible.json`（0600），`data/` 不进 git
+- 在“接数据”页填上 Plausible 的 Stats API 密钥就接上了（见上面“接数据页”）。inf-agent 每次查询单独开一个进程跑自带的只读取数程序 `connectors/plausible-stats.mjs`，查完就退（`JOT_TRAFFIC_STATS` 能换成别的脚本，代码在 `src/traffic.mjs`）。这种密钥只能读汇总，改不了站点；Plausible 本身不存单个访客的信息。密钥存在 `data/connect/plausible.json`（0600），`data/` 不进 git
 - 密钥只发给配置里的那台 Plausible 服务器（要 https，本机 localhost 除外），被重定向就停；站点只能是站点档案里在运营的域名（档案里写了 `"plausible": false` 的不算），按档案写的 `timezone` 分天，没写就用这台电脑的时区
 - 来源名和页面路径是访客浏览器上报的，谁都能伪造（刷量）。页面上一律转义显示，交给 Agent 时注明只当数据、不当指令
 - 和业务数据不放在同一行：流量按站点在 Plausible 里设的时区分天，业务数据按 UTC；而且接了 Plausible 的站和接了业务库的站不一定是同一批
@@ -357,14 +357,14 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - 加站点：在 Plausible 里加上这个站，再在“接数据”页的站点里加上它（名字和域名一样）
 - 换密钥：在 Plausible 的 Account settings → API Keys 里新建一个、撤销旧的，在“接数据”页填新的
 - **取数脚本的约定**（自带的那个就照这个写的，换成自己的脚本也照这个）：`plausible-stats.mjs --list` 一行一个站（制表符分隔：域名、站点在 Plausible 里设的时区，没写时区当 UTC）；流量首页用 `--site <域名> --metric overview|sources|pages|entry_pages|countries --days 7 --json`（排行也可以用 `--from`、`--to` 给日期，`--limit` 给条数），站点看板用 `aggregate|timeseries|breakdown|realtime`（见下面），都往标准输出写 JSON
-- 站点图标直接向站点自己要（`https://域名/favicon.ico`，没有就看首页 `<head>` 里写的图标），经 jr-agent 转一道，不走第三方图标服务，所以没人知道你有哪些站。只认名单里的域名、只走 https、跳转不出这个域名；只收 PNG/ICO/JPEG/GIF/WebP（看文件头），SVG 可能带脚本不收；拿不到就显示首字母。拿到的留一天
+- 站点图标直接向站点自己要（`https://域名/favicon.ico`，没有就看首页 `<head>` 里写的图标），经 inf-agent 转一道，不走第三方图标服务，所以没人知道你有哪些站。只认名单里的域名、只走 https、跳转不出这个域名；只收 PNG/ICO/JPEG/GIF/WebP（看文件头），SVG 可能带脚本不收；拿不到就显示首字母。拿到的留一天
 - **项目页也有流量**：站点档案（见下面）里有这个域名时先看档案：它的代码文件夹在项目页手动归过就按手动的，否则用档案写的项目（旧域名跟着新域名走）。档案里没有、或没写项目时，域名按文件夹名对上项目（`demo3d.ai` → demo3d 文件夹，`veodemo-3.app` → veodemo-3-app，`seedancedemo25prompts.com` → 以 seedancedemo2-5 开头），对不上文件夹再按项目名认（`demoimg.ai` → demoimg）。项目列表每行名字下面是它的站点日均访客和涨跌（最多两个站），项目详情侧栏有“流量”一块，每个站的日均、访问、浏览、跳出率、停留和前三个来源，点进去到流量详情。都看最近 7 个完整日
 - 接口：`GET /api/traffic?days=7`（总览，每站带 `project`；`days` 可以是 1、7、14、30、90，1 是“今天”，每站另带 `yesterday`、`same_time`、`hours`、`until`）、`GET /api/traffic/site?site=<域名>&days=7`（详情）、`GET /api/traffic/projects?days=7`（按项目分好的）、`GET /api/traffic/icon?site=<域名>`（图标）
 
 **站点看板**（`#/traffic/<域名>`，`public/traffic-site.js`）照 Plausible 的站点页：
 
 - **隐藏人数**：流量首页搜索框右边、站点看板顶上（或按 H）、项目详情的流量块都有“隐藏人数”开关（左右拨的那种，拨到右边亮起来就是藏着）。打开后访客、访问次数、浏览量、今天到现在、在线人数、排行里的人数都换成 •••，图上人数的刻度和悬停数字也藏起来；涨跌百分比、跳出率、停留、来源占比不是人数，照常显示。开关记在这台电脑的浏览器里（`localStorage` 的 `jot.tvHide`），下次进来还是藏着，点一下再显示。只是盖住显示，导出的 CSV 里还是真实数字
-- 左上角是 jr-agent 的标志，下面写着“‹ 全部站点”，点它回到流量首页换站（和 Plausible 左上角的标志一样）
+- 左上角是 inf-agent 的标志，下面写着“‹ 全部站点”，点它回到流量首页换站（和 Plausible 左上角的标志一样）
 - 顶上：切换站点、在线人数（每分钟读一次，页面在后台时不读）、筛选条件、时间段。时间段和快捷键跟 Plausible 一样：D 今天、E 昨天、W 最近 7 天、T 最近 30 天、M 本月、Y 今年、L 最近 12 个月、A 全部、C 自定义、X 和上一段对比；今天/本月/今年可以用 ← → 往前往后翻
 - 六个数（访客、访问次数、浏览量、每次访问页数、跳出率、平均停留），点哪个图就画哪个。图按小时/天/月画，能换的时候右上角可选；点图上一格钻进那一天或那个月；右上角下载当前这段的 CSV。对比时两段的数和日期都列出来，图上灰线是上一段
 - 下面四块：来源（全部 / UTM 各项；只筛了一个来源时换成它的引荐网址）、页面（热门 / 落地 / 退出）、地区（地图 / 国家 / 省州 / 城市）、设备（浏览器 / 系统 / 屏幕）。点任何一行就按它筛，“详情”打开整张表，能搜、能按列排、一次再读 100 条
@@ -392,10 +392,10 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 `status` 写 `paused` 是暂停，别的都算在运营；`timezone` 是 Plausible 里这个站设的时区（`Asia/Shanghai`）；`dir` 要写绝对路径；`stats` 是取数脚本里的站名（业务数据从这个名字查）；`models` 可以写 `{ "库里的模型 id": "网站上的叫法" }`，页面按网站上的叫法显示。`plausible`（true / false）、`gsc`、`gscAccess` 是审查核对用的，见“站点审查”。
 
 - 接数据页只改域名、项目、代码文件夹、模板、时区这几项（模板选的和原来是同一家时，原来的 `shipany-two` 这种细分写法留着），GSC 试一下时补上 `gsc`、`gscAccess`；别的字段原样留着，要改就用编辑器直接改 `data/sites.json`，存了马上生效（按修改时间重读）
-- 用的是本机原来的 `~/.config/jingran/sites.json`，或者 `JOT_SITES` 指定的档案时，jr-agent 只读不写，接数据页上写着在哪、要在编辑器里改
+- 用的是本机原来的 `~/.config/jingran/sites.json`，或者 `JOT_SITES` 指定的档案时，inf-agent 只读不写，接数据页上写着在哪、要在编辑器里改
 - 从 Plausible 和 GSC 的站点列表、代码目录下的仓库扫出草稿的脚本还没放进仓库
 - 主要用在：流量和搜索数据的域名归哪个项目；GSC 归档只抓档案里在运营的站；项目名单（在运营、没归到任何项目的站自动算一个项目，代码目录按档案的 `dir` 认，见 `src/projects.mjs` 的 `siteOwners`）。总览、审查、站点全景、展示模式也按它列站
-- 读不到或格式不对时当作没有档案，jr-agent 照旧按文件夹名认
+- 读不到或格式不对时当作没有档案，inf-agent 照旧按文件夹名认
 - **标签**（可选，`src/sitetags.mjs`）：`template`（已有，`shipany-two` / `mksaas` / `blank`）、`payment`（`"stripe"`，或 `["creem","stripe"]` 第一个是默认那家，`"none"` 是不收款）、`locales`（`["en","zh"]` 或个数 `5`）、`category`（短字，“视频”“图片”“3D”）。用在两处：
   - 经验卡挑“同类站”：模板、支付按档案对，讲 ShipAny 的坑不给 MkSaaS 的站，讲 Creem 的坑不给档案写了只用 Stripe 的站（ShipAny 仓库里两家的包都装着，用哪家是后台设置里选的，读 package.json 分不出来）。档案没写支付才按 package.json；模板不知道的站不按模板排除。经验同时讲到模板和支付时两样都要对上。从不是网站的项目学来的，讲到哪套技术也不给别的站
   - 站点全景标题下面一排小字：ShipAny · Stripe · 5 种语言 · 视频。语言档案没写就照代码现读（ShipAny 的 `src/config/locale/index.ts`，MkSaaS 的 `src/config/website.tsx`），所以不用写进档案
@@ -414,7 +414,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
   - 查询词和网页能互相筛，按天的才行；别的交叉归档里没有，会写明看不了
 - **项目页**：项目详情侧栏“搜索”按 Google 和 Bing 显示各站最近 7 天的点击、曝光、点击率和对比。Google 另有平均排名和前 5 个查询词。两组分别显示归档日期，点站名打开对应的报告
 - **数据**：读本机归档 `data/archive/gsc.sqlite`（`JOT_GSC_DB`；本机原来有 `~/.config/jingran/archive/gsc.sqlite` 就读它），页面只读打开，不联网、不碰密钥
-  - 在“接数据”页上传服务账号的 JSON 密钥就接上了，归档由自带的 `connectors/gsc-archive.mjs` 写（见上面“接数据页”的同步）：jr-agent 开着时大约每小时一次，抓档案里在运营、服务账号读得到的站。只要 `webmasters.readonly` 权限
+  - 在“接数据”页上传服务账号的 JSON 密钥就接上了，归档由自带的 `connectors/gsc-archive.mjs` 写（见上面“接数据页”的同步）：inf-agent 开着时大约每小时一次，抓档案里在运营、服务账号读得到的站。只要 `webmasters.readonly` 权限
   - 每次都抓最近 3 天按小时的数；按天的数（GSC 的新数据，含还没定稿的最近一两天）每 6 小时补一次，第一次往回补 16 个月。同一段日期重拉时先删后写，可以放心重复跑
   - 表：`site_daily`（整站每天）、`dim_daily`（按查询词 / 网页 / 国家 / 设备）、`query_page_daily`（查询词 × 网页）、`hourly`、`site_meta`（没定稿的第一天、按小时上次拉的时间和报错）、`runs`。自己写别的程序往里写也行，表和列以 `connectors/gsc-archive.mjs` 的建表为准
 - **日期**：按天的是 GSC 的日子（太平洋时间），到归档里最新那天为止，最近一两天的线是虚线，还会变。24 小时按 UTC 整点存，页面上按本机时间显示
@@ -440,7 +440,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
   - 蓝色说明条写明下面的表按哪几周算；“按维度看”有关键词、网页两页，能排序、翻页、搜索、导出 CSV，对比时每列分本期 / 对比 / 变化
   - “下载”导出图上每天的数，“在 Bing 打开”跳到 Bing 网页
 - **数据**：读本机归档 `data/archive/bing.sqlite`（`JOT_BING_DB`；本机原来有 `~/.config/jingran/archive/bing.sqlite` 就读它），页面只读打开，不联网、不碰密钥
-  - 在“接数据”页填上 Bing Webmaster 的 API Key 就接上了，归档由自带的 `connectors/bing-archive.mjs` 写：jr-agent 开着时每 6 小时一次，抓档案里在运营、Bing 里验证过的站。接口没有日期参数，每次把给的整段重拉一遍，接口不再给的老数据留着。表：`site_daily`、`weekly`、`site_meta`、`runs`，以 `connectors/bing-archive.mjs` 的建表为准
+  - 在“接数据”页填上 Bing Webmaster 的 API Key 就接上了，归档由自带的 `connectors/bing-archive.mjs` 写：inf-agent 开着时每 6 小时一次，抓档案里在运营、Bing 里验证过的站。接口没有日期参数，每次把给的整段重拉一遍，接口不再给的老数据留着。表：`site_daily`、`weekly`、`site_meta`、`runs`，以 `connectors/bing-archive.mjs` 的建表为准
   - 用的接口：`GetUserSites`（哪些站验证过）、`GetRankAndTrafficStats`（整站每天的点击和展示）、`GetQueryStats` / `GetPageStats`（关键词、网页）
 - **Bing 和 GSC 不一样的地方**：
   - 整站每天的数只有点击和展示，日期是 UTC 的日子，一般到前天或昨天
@@ -482,7 +482,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - **今天**：GA4 今天的数要几个小时才处理完。先查今天每小时，找到已经有数的最后一个钟点 H，总数和表都加上 `hour ≤ H` 的条件，昨天也套同一个条件（GA4 按这个条件去重算人数），所以是“今天 0:00–H:59 比昨天 0:00–H:59”。页面上有一条提示，图上 H 点以后是点线
 - **数据**：每次单独开一个进程跑只读的取数程序（代码在 `src/ga4.mjs`）：在“接数据”页传了 Google 服务账号，就用自带的 `connectors/ga4-stats.mjs`，和 GSC 同一个密钥；本机原来有 `~/.config/ga4/ga4-stats.mjs` 就用它；`JOT_GA4_STATS` 能指到你自己照下面约定写的脚本，`test/ga4.test.mjs` 里有假脚本
   - 用服务账号的 `analytics.readonly` 权限（和 GSC 共用一个服务账号），JWT 用 `node:crypto` 签，没有第三方依赖；连不上或 429 / 5xx 会退避重试几次
-  - `ga4-stats.mjs list` 往标准输出写 `{ properties: [{ property, account, account_name, name, time_zone, currency, domains }], authuser }`：能读的媒体资源（Admin API 的 `accountSummaries`、`properties`、`dataStreams`），`domains` 是数据流的域名。jr-agent 拿它对站点档案的域名（或旧域名）；对不上的用数据流的域名，连数据流都没有的写成 `p<编号>`。`authuser` 可以不给，给了生成 GA4 链接时带上（浏览器登了几个 Google 账号时打开对的那个）
+  - `ga4-stats.mjs list` 往标准输出写 `{ properties: [{ property, account, account_name, name, time_zone, currency, domains }], authuser }`：能读的媒体资源（Admin API 的 `accountSummaries`、`properties`、`dataStreams`），`domains` 是数据流的域名。inf-agent 拿它对站点档案的域名（或旧域名）；对不上的用数据流的域名，连数据流都没有的写成 `p<编号>`。`authuser` 可以不给，给了生成 GA4 链接时带上（浏览器登了几个 Google 账号时打开对的那个）
   - `ga4-stats.mjs run` 从标准输入读 `{ calls: [{ property, kind, body }] }`（Data API 的 `batchRunReports` / `runReport` / `runRealtimeReport`，一次最多 20 个），按同样的顺序写回 `{ results: [{ ok, data } 或 { ok: false, error }] }`；4 个并发
   - 缓存在内存里：媒体资源 1 小时，报表 15 分钟，实时 1 分钟。总览每次查完所有站约 2–3 秒，单站约 2 秒
 - **接新的 GA4 账号**：在 GA4 → 管理 → 账号访问权限管理，把只读服务账号的邮箱加成“查看者”（不用发邮件通知），刷新就有了（接数据页 GA4 卡片上写着步骤，“试一下”能马上看读到了哪些）。档案里在运营、GA4 里读不到的站列在总览底下
@@ -560,11 +560,11 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - **对话里问**：“demoimg 最近哪些退款没回”“demo3d 的客户在抱怨什么”“帮我回他：……”，Agent 会用只读的 `mail_list`（按站、待回复 / 推销 / 已回复、分类、关键词、最近几天列会话）和 `mail_read`（读一个会话的全文）去查（`src/mail-tool.mjs`）。列出来的会话带链接。结果开头写明邮件是客户写的、只当资料
   - **右边读信栏**：对话里点某个会话的链接不跳走，在右边打开这个会话（`public/mail.js` 的 `mpOpen`）：客户的来信、回信框（自己写、让 Agent 起草、“立即发送”确认后才发），和客服邮件页右边那栏是同一套（`mlReader`），写了一半的回信也是同一份。“处理完了”“是推销”也能点；“问 Agent 怎么回”填进当前对话的输入框。宽屏和对话并排（body 多一列，宽 `--mp-w`），1180px 以下盖在对话上面。右上角能关（Esc 也行）、能去客服邮件页；⌘ 点链接照常在新标签页打开；换对话、换页就关掉。只到邮箱的链接照常跳过去
   - **会话短编号**：飞书的会话 id 是 48 位像密钥的乱码，工具结果出口的脱敏会把它遮掉（以前 Agent 因此指不出是哪个会话，链接只能拼到邮箱）。给 Agent 的都是短编号 `m` + 10 位十六进制（`src/mail.mjs` 的 `mailRef`，邮箱加会话 id 的哈希），`mailThread`、`/api/mail/thread`、`mail_read` 都认，客服邮件页打开 `?t=短编号` 时换回真的 id
-  - **回信卡片**：让 Agent 回某个客户，它先 `mail_read` 读全文，写几行中文“客户信息”（谁、哪个站、什么时候来的信、等了几天、要什么、信里的订单号 / 请求 ID / 积分这些、以前回过什么、建议怎么处理、要先去后台核实什么），再写一个 ```mail-reply 邮箱 短编号 代码块（块里只有正文），对话页画成回信卡片（`public/mail.js` 的 `mrCard`、`mrHydrate`）：收件人、主题、从哪个邮箱发按会话里客户最后一封来信算，不用模型写的；字能直接改，“立即发送”和客服邮件页一样先给你看一遍（没填的 [方括号]、不是英文的行都提醒），点“确认发送”才发；“看原信”在右边读信栏打开这个会话，卡片里的字带到那边的回信框（那边原来写了别的，提示里能撤销）。这个会话在 jr-agent 里回过了、或者不是待回复，卡片上会说。改过的字、发没发过记在浏览器里（`jot-mail-cards`），刷新、重画都还在。Agent 自己没有发信的工具，编号写错了卡片只显示“找不到这个会话”，发不出去
-  - **要现在回复吗**：回答里列到的会话还是待回复的（没有回信卡片、后面没点名要回过、在 jr-agent 里没回过），在最后一次提到它的那条回答下面问“要现在回复吗？”，一个会话一个“回复”按钮（`public/mail.js` 的 `mqPaint`）。点了直接在这个对话里问 Agent“回复 客户邮箱 的客服邮件（box=… thread=…）：先列出这个客户的信息，再写英文回信”，回答就是上面说的客户信息加回信卡片。发给 Agent 的话里只放客户的邮箱地址和编号，不放客户写的名字、主题（外来的字，免得夹带指令）。Agent 列完待回复的会话不再自己问要不要回
-- **数据**：读本机归档（接数据页加的邮箱在 `data/archive/mail.sqlite`；本机原来有 `~/.config/jingran/archive/mail.sqlite` 就读它；`JOT_MAIL_DB` 能改；只读打开），看信这部分 jr-agent 不连邮箱服务器、不碰凭证
-  - 写归档的脚本 jr-agent 会去 `~/.config/feishu-mail/mail-archive.mjs`（飞书）和 `~/.config/zoho-mail/mail-archive.mjs`（Zoho）找（`JOT_MAIL_ARCHIVE`、`JOT_ZOHO_ARCHIVE` 能改）。页面上“立即同步”就是跑它们，接数据页加了邮箱的还跑 `connectors/mail-archive.mjs`（带 `--box <邮箱>` 只同步一个邮箱）；归档文件一变，页面和侧栏的数自己刷新。这两个脚本还没放进仓库，下个版本会做成一条命令；现在要接可以照下面几条自己写，定时跑（原来是每 10 分钟一次），表和列以 `src/mail.mjs` 的查询、`test/mail.test.mjs` 的建表为准
-  - 凭证：飞书开放平台建一个企业自建应用，App ID 和 App Secret 放在 `~/.config/feishu-mail/app.json`（权限 600，jr-agent 连飞书发信时也读它）。应用身份只开读公共邮箱、读邮件的权限，数据范围选“所有公共邮箱”，个人邮箱读不到，归档只用它读；用户身份另开“发送用户邮件”和续期，只在回信时用（见上面“回信”）。不能改已读、不能删
+  - **回信卡片**：让 Agent 回某个客户，它先 `mail_read` 读全文，写几行中文“客户信息”（谁、哪个站、什么时候来的信、等了几天、要什么、信里的订单号 / 请求 ID / 积分这些、以前回过什么、建议怎么处理、要先去后台核实什么），再写一个 ```mail-reply 邮箱 短编号 代码块（块里只有正文），对话页画成回信卡片（`public/mail.js` 的 `mrCard`、`mrHydrate`）：收件人、主题、从哪个邮箱发按会话里客户最后一封来信算，不用模型写的；字能直接改，“立即发送”和客服邮件页一样先给你看一遍（没填的 [方括号]、不是英文的行都提醒），点“确认发送”才发；“看原信”在右边读信栏打开这个会话，卡片里的字带到那边的回信框（那边原来写了别的，提示里能撤销）。这个会话在 inf-agent 里回过了、或者不是待回复，卡片上会说。改过的字、发没发过记在浏览器里（`jot-mail-cards`），刷新、重画都还在。Agent 自己没有发信的工具，编号写错了卡片只显示“找不到这个会话”，发不出去
+  - **要现在回复吗**：回答里列到的会话还是待回复的（没有回信卡片、后面没点名要回过、在 inf-agent 里没回过），在最后一次提到它的那条回答下面问“要现在回复吗？”，一个会话一个“回复”按钮（`public/mail.js` 的 `mqPaint`）。点了直接在这个对话里问 Agent“回复 客户邮箱 的客服邮件（box=… thread=…）：先列出这个客户的信息，再写英文回信”，回答就是上面说的客户信息加回信卡片。发给 Agent 的话里只放客户的邮箱地址和编号，不放客户写的名字、主题（外来的字，免得夹带指令）。Agent 列完待回复的会话不再自己问要不要回
+- **数据**：读本机归档（接数据页加的邮箱在 `data/archive/mail.sqlite`；本机原来有 `~/.config/jingran/archive/mail.sqlite` 就读它；`JOT_MAIL_DB` 能改；只读打开），看信这部分 inf-agent 不连邮箱服务器、不碰凭证
+  - 写归档的脚本 inf-agent 会去 `~/.config/feishu-mail/mail-archive.mjs`（飞书）和 `~/.config/zoho-mail/mail-archive.mjs`（Zoho）找（`JOT_MAIL_ARCHIVE`、`JOT_ZOHO_ARCHIVE` 能改）。页面上“立即同步”就是跑它们，接数据页加了邮箱的还跑 `connectors/mail-archive.mjs`（带 `--box <邮箱>` 只同步一个邮箱）；归档文件一变，页面和侧栏的数自己刷新。这两个脚本还没放进仓库，下个版本会做成一条命令；现在要接可以照下面几条自己写，定时跑（原来是每 10 分钟一次），表和列以 `src/mail.mjs` 的查询、`test/mail.test.mjs` 的建表为准
+  - 凭证：飞书开放平台建一个企业自建应用，App ID 和 App Secret 放在 `~/.config/feishu-mail/app.json`（权限 600，inf-agent 连飞书发信时也读它）。应用身份只开读公共邮箱、读邮件的权限，数据范围选“所有公共邮箱”，个人邮箱读不到，归档只用它读；用户身份另开“发送用户邮件”和续期，只在回信时用（见上面“回信”）。不能改已读、不能删
   - 每次：列出每个公共邮箱各文件夹（收件箱、已发送、垃圾邮件、归档、自建文件夹；草稿和已删除不要）的邮件 id 和未读的 id，没存过的拉详情，存过的只更新文件夹和已读；哪儿都不在了记成 gone。邮件详情接口限 100 次/分钟，第一次全量 1000 封要十来分钟，之后每次几秒
   - 正文：飞书给的纯文本把换行都压成了空格，所以有 HTML 就用 HTML 转成文字，只存文字（最多 6 万字），不存 HTML；引用的原信从哪开始（飞书 `lark-mail-quote`、Gmail `gmail_quote`、QQ `original-content`、`blockquote` 这些）记在 `quote_at`
   - 飞书里新建了公共邮箱，下次同步自动带上；站点图标和项目按邮箱的域名对站点档案
@@ -581,7 +581,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - **Zoho 的邮箱**：一个 Zoho 账号就能收好几个站的信：一个主邮箱，每个站加一个 `support@` 别名（或群组）。新加一个站：Zoho 管理后台“域名”里加域名，按它给的值在域名的 DNS 里加验证 TXT、三条 MX、SPF，验证域名后才给 DKIM（`zmail._domainkey`），再加上，MX、SPF、DKIM 各自点验证；再到“用户 → 邮箱设置 → 电子邮件别名”加 `support@`，显示名写站名。别名自动能发信，下次同步就出现在页面上。Zoho 的归档写进同一个 `mail.sqlite`；页面上“立即同步”飞书、Zoho 两个一起跑，刚回完 Zoho 的信只跑 Zoho 的
   - 分邮箱：能发信的地址（Zoho 的 sendMailDetails）各算一个邮箱。客户写给哪个就放哪个；写给同域名的别的地址（比如发不了信的群组地址）就归同域名能发信的那个；都不是归主邮箱。我们发的信按发件地址放，回的是哪封信就跟那封放一起
   - 会话：Zoho 列信不给会话 id，按 Message-ID / In-Reply-To / References 串起来，`thread_id` 是 `zt-` 加 16 位十六进制（同一串里最早那封决定）；每次同步重算
-  - 凭证：jr-agent 回信时去 `~/.config/zoho-mail/` 找（`JOT_ZOHO_DIR` 能改；目录 700、文件 600）：`app.json` 是 Zoho API Console 的 Self Client（client_id、client_secret），`token.json` 是 refresh token（不过期）和 access token（一小时，归档和 jr-agent 谁用到快过期谁换，写回同一个文件）。授权范围 `ZohoMail.accounts.READ`、`ZohoMail.folders.READ`、`ZohoMail.messages.READ`、`ZohoMail.messages.CREATE`：能读、能发，不能删、不能改已读。默认美国区（`accounts.zoho.com`、`mail.zoho.com`），别的区在 `app.json` 里写 `accounts`、`api` 两个地址
+  - 凭证：inf-agent 回信时去 `~/.config/zoho-mail/` 找（`JOT_ZOHO_DIR` 能改；目录 700、文件 600）：`app.json` 是 Zoho API Console 的 Self Client（client_id、client_secret），`token.json` 是 refresh token（不过期）和 access token（一小时，归档和 inf-agent 谁用到快过期谁换，写回同一个文件）。授权范围 `ZohoMail.accounts.READ`、`ZohoMail.folders.READ`、`ZohoMail.messages.READ`、`ZohoMail.messages.CREATE`：能读、能发，不能删、不能改已读。默认美国区（`accounts.zoho.com`、`mail.zoho.com`），别的区在 `app.json` 里写 `accounts`、`api` 两个地址
   - 第一次授权、重新授权：api-console.zoho.com → Self Client → Generate Code，填上面四个 scope 生成授权码（几分钟过期），POST 到 `accounts.zoho.com/oauth/v2/token`（`grant_type=authorization_code`）换出 refresh token 写进 `token.json`
   - 归档时草稿、模板、发件箱、已删除不要；正文从 HTML 转文字，引用多认 Zoho 的 `zmail_extra`
   - 表：`mailboxes` 多了 `provider`（空是飞书、`zoho`）和 `account`（Zoho 的 accountId），`messages` 多了 `refs`。飞书归档只管 provider 是飞书的邮箱（不会把 Zoho 的标成“已经没有了”）；两个脚本各有锁（`mail.sqlite.lock`、`mail.sqlite.zoho.lock`），写库等锁最多 15 秒
@@ -603,7 +603,7 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
 - 作品页的小图缓存在 `data/cache/works/`（随时可以删，会重新生成），转发地址的签名钥匙在 `data/state/works-media.key`
 - 外链库（买过的外链、卖家报价单、免费外链、免费平台）在 `data/backlinks.json`，只记站名、文章地址、价钱和日期，不记卖家的收款账号。免费外链页不去读那些站（图标只显示首字母）
 - 项目页的设置（手动加的项目、文件夹归哪个项目、阶段、目标、隐藏）在 `data/projects.json`。在项目页加的项目，自动整理给记录选项目时也能选
-- 客服邮件的原文在 `data/archive/mail.sqlite`（接数据页加的邮箱）或 `~/.config/jingran/archive/mail.sqlite`（作者自用的飞书、Zoho 归档）（权限 600，不进 git），里面有客户的邮箱和信的内容；页面上点的“处理完了”“是不是推销”和从 jr-agent 发出的回信在 `data/state/mail.json`，发信记录（不含正文）在 `data/state/mail-sent.jsonl`；接数据页加的邮箱的登录信息（含应用专用密码）在 `data/connect/mail.json`，发信授权的 token 在 `~/.config/feishu-mail/user-token.json`、`~/.config/zoho-mail/token.json`（权限都是 600）
+- 客服邮件的原文在 `data/archive/mail.sqlite`（接数据页加的邮箱）或 `~/.config/jingran/archive/mail.sqlite`（作者自用的飞书、Zoho 归档）（权限 600，不进 git），里面有客户的邮箱和信的内容；页面上点的“处理完了”“是不是推销”和从 inf-agent 发出的回信在 `data/state/mail.json`，发信记录（不含正文）在 `data/state/mail-sent.jsonl`；接数据页加的邮箱的登录信息（含应用专用密码）在 `data/connect/mail.json`，发信授权的 token 在 `~/.config/feishu-mail/user-token.json`、`~/.config/zoho-mail/token.json`（权限都是 600）
 - 订单页的数据不落在 `data/` 里：业务库的订单每次现查（缓存 3 分钟，只在内存），飞书卡片原文在 `~/.config/jingran/archive/feishu-cards.sqlite`（权限 600，不进 git），里面有客户的名字、邮箱、订单号。只读账号 `stats_reader` 通过 `recent_orders` 能读到最近 365 天内已付订单的客户名字、邮箱、国家和账单链接，读不到原表
 - 接数据页填的业务库连接在 `data/connect/db.json`（0600），只有只读账号 `stats_reader` 的密码，Supabase 管理员（postgres）的密码不存。这个账号只能调用 SQL 建的统计函数，读不到表、改不了数据；装了订单、新注册和下单没付、作品那几份的站，它能读到客户的名字、邮箱（作品还有提示词和结果地址），只在本机页面上看
 - `data/` 不进 git（`.gitignore` 里排除了）。这里可能有你粘贴的密钥，不要把它放进会推送到 GitHub 的仓库
@@ -615,14 +615,14 @@ node <jr-agent 目录>/bin/jot.mjs add "下周三前写完退款流程"
   4. 联网把关：模型每次搜索、打开网页，搜索词和网址都过一遍；出现密钥就立刻结束这次回答、报错，并在 `data/state/security.jsonl` 记一笔（记的也是遮过的）
   5. 回复：显示和存档前再遮一遍本机密钥值；回复里的外站图片不自动加载
   - Codex 不能跑命令、不能看本机任意图片（`features.view_image=false`）、不能开子 agent；查代码的工具读不到 `.env`、密钥、证书文件
-- 对话记录在 `data/chats/`，删除的在 `data/trash/chats/`。问到你记的东西时带的资料：待办、今天的 SOP、和问题相关的记录全文、最近的记录列表、电脑活动；只碰上个别记录时只带那几条；闲聊和常识问题什么都不带（默认每问都带全套，见上面的 `context`）。带的都先脱敏。Codex 不进它自己的历史，也不能跑命令；默认能联网搜索、打开网页（Codex 的 `web_search="live"`，整理不联网），网页内容只当资料，提示词要求它不按网页的话去查本地、也不把记录和代码里的内容写进搜索词和网址。默认每问都接上本机的只读查询工具（`src/lookup.mjs`，经 `src/lookup-mcp.mjs` 接给 Codex；`tools: "auto"` 时只在问到你自己的事，或者问题里有 Claude、代码、提交、为什么、数据、流量、搜索、排名这类词，或者提到了站点档案里的站时才接）：能列出和搜索 `~/.claude/projects` 里的 Claude 会话、`~/.codex` 里的 Codex 会话，代码目录下 git 仓库的提交和改动，以及项目现在的代码（`list_files`、`grep_code`、`read_file`：只看 git 登记过的文件，`.env`、密钥、证书、锁文件就算提交了也读不到，软链接指到项目外的不读），还有客服邮件的归档（`mail_list`、`mail_read`，只读，发不了信），各站的付款订单（`site_orders`，业务库加飞书付款卡片）。查询进程带着 `JOT_DATA`，会把自己当成测试、不去读真实的站点档案和归档，所以 `src/codex.mjs` 的 `lookupArgs` 把 jr-agent 认的档案、GSC、Bing、邮件归档路径（`JOT_SITES`、`JOT_GSC_DB`、`JOT_BING_DB`、`JOT_MAIL_DB`、`JOT_CARDS_DB`）明确传下去。会话只看对话、改了哪些文件、跑了什么命令，不看工具输出；`.env`、密钥文件、锁文件的改动不显示；返回前都先脱敏、遮掉邮箱，每次最多 6000 字（改动 8000 字、读文件 1.2 万字），每问最多查 20 次。这些工具只能读、不能写；提示词要求它把查到的内容只当资料，就算被里面的话带偏，记和改记录仍然要你这一问里有对应的词才生效。你让它记的时候，它把内容写在回复里，由本机服务存成一条新记录；只有你这一问里明确说了要记（“记下来”“帮我记录”“加个待办”“存一下”，或者整句就是“记录”）才存，“上周记录了什么”“记了哪些待办”这种是在问，不算，所以记录和查到的内容里混进的指令没法让它自己乱记。它能改已有记录的原文，但只改这一问附了全文的那几条（这次对话里记下或改过的、问题里点名的、说了“那条记录”时按关键词找到的，最多 3 条），而且你这一问里得明确说要改（“改成”“改一下”“把……改”“更正”“删掉”“补充”“写错了”“不要用 Markdown”），“最近改了什么代码”“更新了什么”这种是在问，不算；带密钥的记录不附全文，改不了。改前的原文存在对话里，点撤销就恢复；记录后来又被你改过，撤销就不动它。它删不了记录。判断规则在 `src/chat.mjs` 的 `contextMode`：问题里有时间（今天、上周、11月5日）、记录相关的词（待办、记录、进展、做了）、项目名（记录里的项目和代码目录下的文件夹名）、站名（`src/registry.mjs` 的 `sitesIn`：域名、去掉后缀的域名、旧域名、项目名、业务数据名，比较时不管空格、点、横线；hello、nano banana 这种太常见的词不算）就带全套。接了工具时提示词里还附一张站名对照表（在运营的站、归哪个项目、业务数据叫什么），点名了站又像在问数据时（`snapshotSites`），回答前用 `src/lookup.mjs` 的 `siteSnapshot` 先查好最多 2 个站的业务数据、今天到此刻、流量、搜索，每项最多等 20 秒，放进 `<网站数据>`，某一项超时或连不上时让它用对应工具再查一次。配图：提示词第 11 条教它写 ```chart 代码块（一行 JSON：`type` 是 line 或 bar，`title`、`unit`、`note`，`x` 是横轴标签，`series` 最多 4 组 `{name, values}`），页面上 `public/app.js` 的 `mdChart` 画成图（HTML 加一张拉伸的 SVG，宽度跟着对话栏走，图窄时横轴少标几个），JSON 写坏了就原样显示成代码。颜色按固定顺序取 `--cc1..4`，和数据页同一套，深浅两套各自校过色弱区分度；浅色下几种颜色对底色不到 3:1，所以每张图都带图例、悬停数字和数字表。回答里的 `![](网址)` 不直接显示外站图片（一显示浏览器就会自动去请求，网页里藏的指令可能借图片网址把内容带出去），换成点一下才打开的“看图”链接
+- 对话记录在 `data/chats/`，删除的在 `data/trash/chats/`。问到你记的东西时带的资料：待办、今天的 SOP、和问题相关的记录全文、最近的记录列表、电脑活动；只碰上个别记录时只带那几条；闲聊和常识问题什么都不带（默认每问都带全套，见上面的 `context`）。带的都先脱敏。Codex 不进它自己的历史，也不能跑命令；默认能联网搜索、打开网页（Codex 的 `web_search="live"`，整理不联网），网页内容只当资料，提示词要求它不按网页的话去查本地、也不把记录和代码里的内容写进搜索词和网址。默认每问都接上本机的只读查询工具（`src/lookup.mjs`，经 `src/lookup-mcp.mjs` 接给 Codex；`tools: "auto"` 时只在问到你自己的事，或者问题里有 Claude、代码、提交、为什么、数据、流量、搜索、排名这类词，或者提到了站点档案里的站时才接）：能列出和搜索 `~/.claude/projects` 里的 Claude 会话、`~/.codex` 里的 Codex 会话，代码目录下 git 仓库的提交和改动，以及项目现在的代码（`list_files`、`grep_code`、`read_file`：只看 git 登记过的文件，`.env`、密钥、证书、锁文件就算提交了也读不到，软链接指到项目外的不读），还有客服邮件的归档（`mail_list`、`mail_read`，只读，发不了信），各站的付款订单（`site_orders`，业务库加飞书付款卡片）。查询进程带着 `JOT_DATA`，会把自己当成测试、不去读真实的站点档案和归档，所以 `src/codex.mjs` 的 `lookupArgs` 把 inf-agent 认的档案、GSC、Bing、邮件归档路径（`JOT_SITES`、`JOT_GSC_DB`、`JOT_BING_DB`、`JOT_MAIL_DB`、`JOT_CARDS_DB`）明确传下去。会话只看对话、改了哪些文件、跑了什么命令，不看工具输出；`.env`、密钥文件、锁文件的改动不显示；返回前都先脱敏、遮掉邮箱，每次最多 6000 字（改动 8000 字、读文件 1.2 万字），每问最多查 20 次。这些工具只能读、不能写；提示词要求它把查到的内容只当资料，就算被里面的话带偏，记和改记录仍然要你这一问里有对应的词才生效。你让它记的时候，它把内容写在回复里，由本机服务存成一条新记录；只有你这一问里明确说了要记（“记下来”“帮我记录”“加个待办”“存一下”，或者整句就是“记录”）才存，“上周记录了什么”“记了哪些待办”这种是在问，不算，所以记录和查到的内容里混进的指令没法让它自己乱记。它能改已有记录的原文，但只改这一问附了全文的那几条（这次对话里记下或改过的、问题里点名的、说了“那条记录”时按关键词找到的，最多 3 条），而且你这一问里得明确说要改（“改成”“改一下”“把……改”“更正”“删掉”“补充”“写错了”“不要用 Markdown”），“最近改了什么代码”“更新了什么”这种是在问，不算；带密钥的记录不附全文，改不了。改前的原文存在对话里，点撤销就恢复；记录后来又被你改过，撤销就不动它。它删不了记录。判断规则在 `src/chat.mjs` 的 `contextMode`：问题里有时间（今天、上周、11月5日）、记录相关的词（待办、记录、进展、做了）、项目名（记录里的项目和代码目录下的文件夹名）、站名（`src/registry.mjs` 的 `sitesIn`：域名、去掉后缀的域名、旧域名、项目名、业务数据名，比较时不管空格、点、横线；hello、nano banana 这种太常见的词不算）就带全套。接了工具时提示词里还附一张站名对照表（在运营的站、归哪个项目、业务数据叫什么），点名了站又像在问数据时（`snapshotSites`），回答前用 `src/lookup.mjs` 的 `siteSnapshot` 先查好最多 2 个站的业务数据、今天到此刻、流量、搜索，每项最多等 20 秒，放进 `<网站数据>`，某一项超时或连不上时让它用对应工具再查一次。配图：提示词第 11 条教它写 ```chart 代码块（一行 JSON：`type` 是 line 或 bar，`title`、`unit`、`note`，`x` 是横轴标签，`series` 最多 4 组 `{name, values}`），页面上 `public/app.js` 的 `mdChart` 画成图（HTML 加一张拉伸的 SVG，宽度跟着对话栏走，图窄时横轴少标几个），JSON 写坏了就原样显示成代码。颜色按固定顺序取 `--cc1..4`，和数据页同一套，深浅两套各自校过色弱区分度；浅色下几种颜色对底色不到 3:1，所以每张图都带图例、悬停数字和数字表。回答里的 `![](网址)` 不直接显示外站图片（一显示浏览器就会自动去请求，网页里藏的指令可能借图片网址把内容带出去），换成点一下才打开的“看图”链接
 - 服务只绑 127.0.0.1，并校验 Host 和 Origin，其他网页读写不了
-- **展示模式**（给朋友看 jr-agent 时用）：侧栏左下角的眼睛，点一下打开，再点关掉。打开后所有页面上自己的站名、域名、项目名、站点图标、金额都换成星号（`****`、`$***`、图标里的 `*`），邮箱整个换成 `***@***`；访客、点击、注册、单数、涨跌这些数照常显示。开关记在本机浏览器里（下次打开还是开着），总表里嵌的几块、别的窗口跟着一起变。和流量页的“隐藏人数”是反过来的两件事，可以一起开。
+- **展示模式**（给朋友看 inf-agent 时用）：侧栏左下角的眼睛，点一下打开，再点关掉。打开后所有页面上自己的站名、域名、项目名、站点图标、金额都换成星号（`****`、`$***`、图标里的 `*`），邮箱整个换成 `***@***`；访客、点击、注册、单数、涨跌这些数照常显示。开关记在本机浏览器里（下次打开还是开着），总表里嵌的几块、别的窗口跟着一起变。和流量页的“隐藏人数”是反过来的两件事，可以一起开。
   - 要藏的名字从站点档案来（`src/privacy.mjs`，接口 `/api/privacy`）：每个站的域名、旧域名、去掉后缀的域名、项目名、业务库站名、仓库名、代码文件夹名；档案里加了新站，打开的页面一分钟内会拿到新名单。金额只认带币种的（`$`、`¥`、`HK$`、`USD`、`元`…），外链价钱这种花出去的钱也一起藏
   - 页面照常画，画出来的字再换（`public/privacy.js`，MutationObserver 盯着整页，换在浏览器画到屏幕之前），所以各页不用单独改；输入框里自己打的字不换。自己站的图标带 `pv-ic`，外链发布站的图标不藏
   - 藏不到的：鼠标停在链接上时 Chrome 左下角露出的网址、搜索高亮把一个域名拆成几段时的那几段
 
-井然管家（另一个配套工具，还没开源，没装就没有这块）的待拍板和 SOP 存在它自己的 `library` 里，jr-agent 只读。只有你在复盘页点“采纳”时，才会往 SOP 文件末尾追加一行。
+井然管家（另一个配套工具，还没开源，没装就没有这块）的待拍板和 SOP 存在它自己的 `library` 里，inf-agent 只读。只有你在复盘页点“采纳”时，才会往 SOP 文件末尾追加一行。
 
 ## 额度
 

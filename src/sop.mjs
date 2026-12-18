@@ -1,4 +1,4 @@
-// SOP 打卡。清单只读井然管家的 library/sop/daily.md，打卡记录存在 jr-agent 自己的 data/state/sop-log.json，不改 SOP 文件。
+// SOP 打卡。清单只读井然管家的 library/sop/daily.md，打卡记录存在 inf-agent 自己的 data/state/sop-log.json，不改 SOP 文件。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

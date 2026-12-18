@@ -1,5 +1,5 @@
 /* 样式页：界面上常见的样式各叫什么（组件名 + 视觉风格），每个配一个现画的小样。
-   标了“jr-agent 里有”的写着在哪一页能看到真的，点了跳过去。纯前端，不调接口，内容全在下面的 SG 里。
+   标了“inf-agent 里有”的写着在哪一页能看到真的，点了跳过去。纯前端，不调接口，内容全在下面的 SG 里。
    依赖 app.js（$、esc、view、state、setTab）。 */
 'use strict';
 
@@ -12,7 +12,7 @@ const SG_SPARK = `<svg width="150" height="44" viewBox="0 0 150 44" aria-hidden=
   <circle cx="148" cy="6" r="3" style="fill:var(--sg-acc)"/></svg>`;
 const SG_RING = `<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" fill="none" style="stroke:var(--fill-2)" stroke-width="5"/><circle cx="22" cy="22" r="18" fill="none" style="stroke:var(--sg-acc)" stroke-width="5" stroke-linecap="round" stroke-dasharray="113.1" stroke-dashoffset="31.7" transform="rotate(-90 22 22)"/><text x="22" y="26" text-anchor="middle" font-size="11" font-weight="600" style="fill:var(--ink)">72%</text></svg>`;
 
-// 每项：n 中文名，en 英文叫法，d 一句话，at 在 jr-agent 哪儿能看到 [说明, 链接]，demo 小样
+// 每项：n 中文名，en 英文叫法，d 一句话，at 在 inf-agent 哪儿能看到 [说明, 链接]，demo 小样
 const SG = [
   {
     h: '形状类小部件', lead: '按长相起名的一批，最容易叫不准',

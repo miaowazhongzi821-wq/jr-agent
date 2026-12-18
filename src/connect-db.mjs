@@ -71,7 +71,7 @@ export function sqlText(name, q = {}) {
   if (siteId && !SITE_ID_RE.test(siteId)) throw fail('site_id 只能是字母、数字和 . _ : -');
   const site = `"${tables}"`;
   const domain = String(q.domain || '').toLowerCase().replace(/[^a-z0-9.-]/g, '').slice(0, 100);
-  const head = [`-- ${name}${domain ? `，给 ${domain} 填好的` : ''}（jr-agent “接数据”页生成）`];
+  const head = [`-- ${name}${domain ? `，给 ${domain} 填好的` : ''}（inf-agent “接数据”页生成）`];
 
   if (name === 'supabase-stats-indexes.sql') {
     // 文件里 mksaas 的两条是现成的语句，shipany 的两条是注释（表名要换），挑出这个模板的

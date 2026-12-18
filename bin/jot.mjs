@@ -23,7 +23,7 @@ import {
 const printJson = (obj, replacer, indent) => console.log(JSON.stringify(redactDeep(obj), replacer, indent));
 
 const JOT = JOT_CMD;
-const HELP = `jr-agent 命令行（下面的 jot 指 ${JOT}）
+const HELP = `inf-agent 命令行（下面的 jot 指 ${JOT}）
 
 记录（写入成功会返回一行 JSON，含 id 和链接；可安全重复调用）
   jot add "文字"                       记一条
@@ -76,7 +76,7 @@ agent 干完活写记录，按这个格式（用 --stdin 和单引号 heredoc）
   jot lessons [--all]                  全部经验，按状态分开（--all 连过时和划掉的也列）
   jot lesson <编号>                     一条的全部内容和出处，比如 jot lesson L-0007
 
-站点标签（模板、支付、语言、品类；经验卡挑“同类站”按模板和支付对。档案在哪看 jr-agent 的“接数据”页，jot 只读不写）
+站点标签（模板、支付、语言、品类；经验卡挑“同类站”按模板和支付对。档案在哪看 inf-agent 的“接数据”页，jot 只读不写）
   jot sites                            每个站档案里写的标签，和按代码、线上设置猜的建议；缺的字段最后列成档案里的写法
     选项：--offline                       不连线上（默认会 GET 一下每个 ShipAny 站的公开设置 /api/config/public 看用哪家支付）
           --json                          机器读的格式
@@ -128,7 +128,7 @@ agent 干完活写记录，按这个格式（用 --stdin 和单引号 heredoc）
                    表是 [{"name":"Product Hunt","domain":"producthunt.com","kind":"产品发布","cost":"免费","link":"Nofollow","use":"…","note":"…"}]
 
 其他
-  jot open                            打开 jr-agent 窗口（没启动就先启动，已开着就跳回去）
+  jot open                            打开 inf-agent 窗口（没启动就先启动，已开着就跳回去）
   jot demo                            打开一份编好的示例看看（假的站、任务、记录，和你自己的数据分开放）；jot demo stop 关掉
   jot start                           只在前台开本机服务，不开窗口（Ctrl+C 停）
   jot autostart on|off|status         开机自动在后台开服务：装到桌面的图标点开就能用
@@ -189,7 +189,7 @@ function printEntries(list) {
   }
 }
 
-// 找到已开的 jr-agent 窗口就跳过去。标题不对说明卡在空白页或出错页，顺手刷新。
+// 找到已开的 inf-agent 窗口就跳过去。标题不对说明卡在空白页或出错页，顺手刷新。
 // 这几句的写法和顺序是实测过的：无条件设 minimized 或还原后马上排序，窗口都到不了最前
 const FOCUS_WINDOW = `on run argv
   set base to item 1 of argv
@@ -200,7 +200,7 @@ const FOCUS_WINDOW = `on run argv
       repeat with t in tabs of w
         set i to i + 1
         if URL of t starts with base then
-          if title of t does not contain "jr-agent" then reload t
+          if title of t does not contain "inf-agent" then reload t
           if active tab index of w is not i then set active tab index of w to i
           if minimized of w then
             set minimized of w to false

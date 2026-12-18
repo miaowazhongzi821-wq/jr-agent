@@ -42,7 +42,7 @@ export const MAIL_PRESETS = [
     password: '应用专用密码（16 位）',
     steps: [
       { text: '这个 Google 账号要先开两步验证，不然下一步的页面打不开。', link: 'https://myaccount.google.com/signinoptions/two-step-verification', label: '开两步验证' },
-      { text: '打开“应用专用密码”，名字填 jr-agent，点“创建”，复制那 16 位密码。', link: 'https://myaccount.google.com/apppasswords', label: '应用专用密码' },
+      { text: '打开“应用专用密码”，名字填 inf-agent，点“创建”，复制那 16 位密码。', link: 'https://myaccount.google.com/apppasswords', label: '应用专用密码' },
       { text: 'IMAP 现在默认开着，不用另外开。密码里的空格不用删，存的时候会去掉。' },
       { text: '公司、学校的 Workspace 账号找不到“应用专用密码”，是管理员关了，要请管理员打开。', link: 'https://support.google.com/accounts/answer/185833', label: 'Google 的说明' },
     ],
@@ -61,7 +61,7 @@ export const MAIL_PRESETS = [
     password: '应用专用密码',
     steps: [
       { text: '在 Zoho Mail 里：设置 → 邮件账户 → 点你的邮箱 → IMAP 访问，勾上启用，存好。', link: 'https://www.zoho.com/mail/help/imap-access.html', label: 'Zoho 的说明' },
-      { text: '开了两步验证的，到“应用专用密码”生成一个（名字填 jr-agent），复制下来；没开的用登录密码。', link: 'https://accounts.zoho.com/home#security/app_password', label: '应用专用密码' },
+      { text: '开了两步验证的，到“应用专用密码”生成一个（名字填 inf-agent），复制下来；没开的用登录密码。', link: 'https://accounts.zoho.com/home#security/app_password', label: '应用专用密码' },
       { text: '账号不在 zoho.com（比如 zoho.eu、zoho.in、zoho.com.cn）的，服务器地址照同一页“IMAP 访问”下面写的改。' },
     ],
   },

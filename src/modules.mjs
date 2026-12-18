@@ -1,5 +1,5 @@
 // 哪些页面接上了数据：侧栏只显示接上的（设置里可以改成全显示），没接的在设置页列出来，写清要接什么。
-// 记录、待办、经验、主线、日历、对话、复盘、项目这些 jr-agent 本身的页面不靠外面的数据，一直都在。
+// 记录、待办、经验、主线、日历、对话、复盘、项目这些 inf-agent 本身的页面不靠外面的数据，一直都在。
 // 站点运营那几页（总览、流量、数据、订单、客服邮件、外链……）要接上对应的数据才有东西看（见 src/connect.mjs）。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,10 +45,10 @@ export function sources() {
     siteStats: { on: exists(siteStats()), name: '业务库（注册、付费、生成）', how: '在“接数据”页给各站的 Supabase 建一个只读账号，填上连接串', link: `${CONNECT}?to=db` },
     plausible: { on: exists(plausible), name: 'Plausible 访客', how: '在“接数据”页填上 Plausible 的 Stats API 密钥', link: `${CONNECT}?to=plausible` },
     ga4: { on: exists(ga4()), name: 'GA4', how: '和 Google 搜索共用服务账号：在“接数据”页启用两个 GA4 的 API，再把服务账号加成 GA4 的查看者', link: `${CONNECT}?to=ga4` },
-    gsc: { on: exists(gscFile()) || exists(KEYS.gsc), name: 'Google 搜索（GSC）', how: '在“接数据”页上传 Google 服务账号的 JSON 密钥，jr-agent 会定时把数据存到本机', link: `${CONNECT}?to=gsc` },
-    bing: { on: exists(bingFile()) || exists(KEYS.bing), name: 'Bing 搜索', how: '在“接数据”页填上 Bing Webmaster 的 API Key，jr-agent 会定时把数据存到本机', link: `${CONNECT}?to=bing` },
+    gsc: { on: exists(gscFile()) || exists(KEYS.gsc), name: 'Google 搜索（GSC）', how: '在“接数据”页上传 Google 服务账号的 JSON 密钥，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=gsc` },
+    bing: { on: exists(bingFile()) || exists(KEYS.bing), name: 'Bing 搜索', how: '在“接数据”页填上 Bing Webmaster 的 API Key，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=bing` },
     orders: { on: exists(siteStats()) || exists(cardsFile()), name: '订单', how: '订单从业务库读：在“接数据”页接上业务库，再执行“订单”那份 SQL（shipany 模板才有金额；mksaas 模板的库里没有）', link: `${CONNECT}?to=db` },
-    mail: { on: exists(mailFile()) || exists(mailArchiveScript()) || exists(zohoArchiveScript()) || exists(KEYS.mail), name: '客服邮件', how: '在“接数据”页加上客服邮箱（Gmail、Zoho、飞书、腾讯企业邮……用应用专用密码登录），jr-agent 每 10 分钟把来信存到本机', link: `${CONNECT}?to=mail` },
+    mail: { on: exists(mailFile()) || exists(mailArchiveScript()) || exists(zohoArchiveScript()) || exists(KEYS.mail), name: '客服邮件', how: '在“接数据”页加上客服邮箱（Gmail、Zoho、飞书、腾讯企业邮……用应用专用密码登录），inf-agent 每 10 分钟把来信存到本机', link: `${CONNECT}?to=mail` },
     backlinks: { on: exists(backlinksFile()), name: '外链库', how: '用 jot backlink add 记第一条买来的外链，或者 jot backlink free-import 导入 Semrush 的外链表，这一页就出来了' },
     butler: { on: exists(path.join(BUTLER, 'library')), name: '井然管家', how: '井然管家是另一个配套工具（还没开源），没装就不显示 SOP 页和待拍板' },
   };

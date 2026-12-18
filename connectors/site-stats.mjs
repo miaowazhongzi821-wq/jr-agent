@@ -7,7 +7,7 @@
  *   works   作品：提示词、图片视频地址，新版函数还带生成它的用户的名字、邮箱、头像
  *   orders  订单：付款成功的订单，带客户名字、邮箱、国家、账单链接
  *   people  新注册和下单没付：一人一行，带名字、邮箱
- * jr-agent 的数据页、作品页、订单页、用户页和对话里的 site_stats 工具都靠 src/sites.mjs 调这个脚本（单独一个进程，查完就退）。
+ * inf-agent 的数据页、作品页、订单页、用户页和对话里的 site_stats 工具都靠 src/sites.mjs 调这个脚本（单独一个进程，查完就退）。
  *
  * 配置：“接数据”页存的 data/connect/db.json（只有自己能读，0600），一个站一项：
  *   { "example.com": { "domain": "example.com", "host": "aws-0-us-east-1.pooler.supabase.com", "port": 5432,

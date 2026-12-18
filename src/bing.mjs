@@ -1,5 +1,5 @@
 // 搜索数据（Bing Webmaster Tools）：读本机归档，只读打开，不联网、不碰密钥。
-// 归档在 data/archive/bing.sqlite，由 connectors/bing-archive.mjs 写（“接数据”页填了 API Key，jr-agent 开着时每 6 小时拉一次），
+// 归档在 data/archive/bing.sqlite，由 connectors/bing-archive.mjs 写（“接数据”页填了 API Key，inf-agent 开着时每 6 小时拉一次），
 // 按站点档案里在运营、Bing 里验证过的站；本机原来就有 ~/.config/jingran/archive/bing.sqlite 的接着读那个。
 //
 // 归档里的数（Bing 接口只给这些）：

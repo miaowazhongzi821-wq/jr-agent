@@ -1,4 +1,4 @@
-// The live, read-only pilot uses jr-agent's native OAuth client, not its archive writer.
+// The live, read-only pilot uses inf-agent's native OAuth client, not its archive writer.
 import { apiBase, createClient, readKey, tokenUrl } from '../../connectors/gsc-archive.mjs';
 
 export const GSC_PROPERTIES = Object.freeze(['sc-domain:irmaacalc.xyz', 'https://irmaacalc.xyz/']);

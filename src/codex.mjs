@@ -184,7 +184,7 @@ export function lookupEnv(log) {
     const src = f();
     if (src.file && src.from !== 'own') env[k] = src.file;
   }
-  // 带了 JOT_DATA，查询进程会当成测试、不读真实的站点档案和归档，所以把 jr-agent 这边认的路径明确传过去（测试时它们是空的，不传）
+  // 带了 JOT_DATA，查询进程会当成测试、不读真实的站点档案和归档，所以把 inf-agent 这边认的路径明确传过去（测试时它们是空的，不传）
   for (const [k, f] of [['JOT_SITES', registryFile], ['JOT_GSC_DB', gscFile], ['JOT_BING_DB', bingFile], ['JOT_TRAFFIC_STATS', () => plausibleSource().file], ['JOT_MAIL_DB', mailFile], ['JOT_CARDS_DB', cardsFile]]) {
     const v = f();
     if (v) env[k] = v;

@@ -594,7 +594,7 @@ export async function trafficRealtimeAll({ fresh = false } = {}) {
 }
 
 // 来源的小图标：和 Plausible 网页上的一样，由共享脚本向 Plausible 要（Plausible 自己再去查那个来源的网站），
-// jr-agent 不直接连外网。只收 PNG/ICO/JPEG/GIF/WebP，拿不到就不显示。
+// inf-agent 不直接连外网。只收 PNG/ICO/JPEG/GIF/WebP，拿不到就不显示。
 const srcIcons = new Map();
 export async function sourceIcon(name) {
   if (typeof name !== 'string' || !name || name.length > 200 || new RegExp(INVISIBLE.source).test(name)) throw bad('来源名不对');

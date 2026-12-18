@@ -2,8 +2,8 @@
 //
 // 找的顺序都一样：
 // 1. 环境变量明确指定的（JOT_SITES、JOT_GSC_DB、JOT_BING_DB、JOT_TRAFFIC_STATS、JOT_SITE_STATS、JOT_GA4_STATS、JOT_MAIL_DB），示例和测试靠这个换成假的
-// 2. 本机原来就有的（~/.config 下自己维护的档案、归档、脚本），有就接着用，jr-agent 只读不改
-// 3. jr-agent 自己的：“接数据”页填的密钥在 data/connect/，站点档案 data/sites.json，归档 data/archive/
+// 2. 本机原来就有的（~/.config 下自己维护的档案、归档、脚本），有就接着用，inf-agent 只读不改
+// 3. inf-agent 自己的：“接数据”页填的密钥在 data/connect/，站点档案 data/sites.json，归档 data/archive/
 //
 // 测试和示例（JOT_DATA 或 JOT_AICODING 指到临时目录）不看第 2 步，第 3 步的文件不存在时当没有。
 import fs from 'node:fs';
@@ -63,7 +63,7 @@ export const exists = (p) => {
 };
 
 /**
- * 用哪个文件、从哪来：from 是 env（环境变量指定）、legacy（本机原来的）、own（jr-agent 自己的）。
+ * 用哪个文件、从哪来：from 是 env（环境变量指定）、legacy（本机原来的）、own（inf-agent 自己的）。
  * file 是 null 表示测试里还没有
  */
 function pick(envName, legacy, own) {
