@@ -168,9 +168,12 @@ function stMountSystemUpdate(card) {
       const d = await api(endpoint);
       if (typeof d.enabled !== 'boolean') throw Error();
       paint(d);
-    } catch {
+    } catch (e) {
       upgrade.hidden = true;
-      status.textContent = pending ? '暂时连不上服务，正在等待重启后重新核验。' : '暂时无法读取更新状态，请重试。';
+      status.textContent = pending ? '暂时连不上服务，正在等待重启后重新核验。'
+        : document.documentElement.dataset.demo === '1' ? '示例里不读真实更新状态，回你的实例里看。'
+        : e.status === 403 ? '没有读取更新状态的权限，需要管理员账号。'
+        : '暂时无法读取更新状态，点「刷新状态」重试。';
     } finally { busy = false; refresh.disabled = false; upgrade.disabled = pending; plan(); }
   }
   refresh.addEventListener('click', load);
@@ -272,7 +275,7 @@ function stModulesCard(d) {
 
 async function renderSettings(q, { reload = false } = {}) {
   const welcome = q?.get('welcome') === '1';
-  const selected = q?.get('section') || 'workspace';
+  const selected = q?.get('section') || (state.overview?.setup?.demo ? 'data' : 'workspace');
   const section = welcome ? 'welcome' : Object.hasOwn(ST_SECTIONS, selected) ? selected : 'workspace';
   setTab('settings');
   state.route = { name: 'settings', section };
@@ -306,7 +309,7 @@ async function renderSettings(q, { reload = false } = {}) {
       <div class="st-row">${installBtn}</div>
       ${d.autostart && !d.modules.keepVisible ? `<label class="st-check"><input type="checkbox" id="stAuto"${d.autostart.on ? ' checked' : ''}> 开机自动在后台开 inf-agent</label>` : ''}
     </section>${welcome ? '' : '<section class="st-card st-system-update" data-st-system-update aria-labelledby="stSystemUpdateHeading"></section>'}${stDemoCard()}`)}
-    <div class="st-save" data-st-save-bar><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存此模块'}</button><span class="st-test" id="stSaved" role="status"></span></div>
+    <div class="st-save" data-st-save-bar><button type="button" class="btn primary" data-st-save>${welcome ? '保存，开始用' : '保存'}</button><span class="st-test" id="stSaved" role="status"></span></div>
   </div>`;
   stSelect(section);
 }
@@ -374,12 +377,20 @@ async function stSave({ quiet = false } = {}) {
   toast('保存好了');
   if (section === 'ai' && $('#stKey')) $('#stKey').value = '';
   const status = $('#stSaved');
+  document.querySelector('[data-st-save]')?.classList.remove('dirty');
   if (status && state.route?.section === section) status.textContent = '已保存';
   return d;
 }
 
+document.addEventListener('input', (ev) => {
+  if (!ev.target.closest?.('.st')) return;
+  const btn = document.querySelector('[data-st-save]');
+  if (btn) btn.classList.add('dirty');
+  const msg = $('#stSaved'); if (msg && msg.textContent === '已保存') msg.textContent = '有未保存的改动';
+});
 document.addEventListener('change', async (ev) => {
   if (!ev.target.closest?.('.st')) return;
+  document.querySelector('[data-st-save]')?.classList.add('dirty');
   if (ev.target.id === 'stAuto') {
     const on = ev.target.checked;
     ev.target.disabled = true;
@@ -407,7 +418,7 @@ document.addEventListener('click', async (ev) => {
   if (reset) {
     document.querySelectorAll('[data-st-hide]').forEach(input => { input.checked = true; });
     const msg = $('#stSaved');
-    if (msg) msg.textContent = '已恢复默认选项，点击「保存此模块」应用。';
+    if (msg) msg.textContent = '已恢复默认选项，点击「保存」应用。';
     return;
   }
   const t = ev.target.closest?.('.st [data-st-preset], .st [data-st-save], .st [data-st-test], .st [data-st-install], .st [data-st-clearkey]');

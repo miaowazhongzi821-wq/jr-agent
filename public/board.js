@@ -32,12 +32,13 @@ function kbLastMonths(n) {
   const now = new Date();
   return Array.from({ length: n }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - (n - 1 - i), 1); return kbIso(d).slice(0, 7); });
 }
-// 前面一段全是 0 的列去掉（至少留 min 列），图不至于左边空一大片
-function kbTrim(cols, min = 6) {
+// 稀疏数据只画有数据的列 + 前一列（至少留 min 列），左边不空一大片
+function kbTrim(cols, min = 3) {
   const tot = (c) => c.segs.reduce((a, s) => a + (s.v || 0), 0);
-  let i = 0;
-  while (i < cols.length - min && !tot(cols[i])) i += 1;
-  return cols.slice(i);
+  const first = cols.findIndex((c) => tot(c) > 0);
+  if (first < 0) return cols.slice(-min);
+  const start = Math.min(Math.max(0, first - 1), Math.max(0, cols.length - min));
+  return cols.slice(start);
 }
 const kbMd = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 
@@ -49,7 +50,8 @@ function kbSpark(values) {
   const span = max - min || 1;
   const pts = v.map((x, i) => [(i / (v.length - 1)) * 100, 28 - ((x - min) / span) * 26]);
   const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)},${y.toFixed(2)}`).join('');
-  return `<div class="kb-spark" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path class="a" d="${line}L100,30L0,30Z"/><path class="l" d="${line}"/></svg></div>`;
+  const dir = v.at(-1) > v[0] ? ' up' : v.at(-1) < v[0] ? ' down' : '';
+  return `<div class="kb-spark${dir}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path class="a" d="${line}L100,30L0,30Z"/><path class="l" d="${line}"/></svg></div>`;
 }
 const kbMeter = (p) => `<div class="kb-meter" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></div>`;
 function kbMix(parts) {
@@ -79,11 +81,11 @@ const kbPanel = ({ title, sub = '', right = '', body = '', cls = '' }) => `<sect
 
 const kbLegend = (items) => `<div class="kb-legend">${items.map((x) => `<span class="kb-lg"><i style="background:${x.c}"></i>${esc(x.name)}</span>`).join('')}</div>`;
 
-// 纵轴取个整数：1、2、2.5、3、4、5、6、8 乘 10 的几次方，柱子尽量顶满
+// 纵轴取个整数：1、2、3、4、5、6、8、10 乘 10 的几次方（件数不出现 2.5 这种小数刻度）
 function kbNice(x) {
   if (x <= 0) return 1;
   const m = 10 ** Math.floor(Math.log10(x));
-  return [1, 2, 2.5, 3, 4, 5, 6, 8, 10].map((k) => k * m).find((v) => v >= x);
+  return [1, 2, 3, 4, 5, 6, 8, 10].map((k) => k * m).find((v) => v >= x);
 }
 
 // 柱状图：cols = [{ label, sub, segs:[{v,c,name}], tip, href, now }]；能叠几段，柱顶写合计，指上去看提示
@@ -95,7 +97,8 @@ function kbBars({ cols, height = 200, fmt = kbN, caps, avg = null, anim = true }
   const showCap = caps ?? n <= 16;
   const peak = Math.max(...tot);
   const every = n > 24 ? Math.ceil(n / 12) : n > 16 ? 2 : 1;
-  const grid = [0, 0.5, 1].map((f) => `<i style="top:${(1 - f) * 100}%"><span>${fmt(Math.round(top * f * 100) / 100)}</span></i>`).join('');
+  const mid = Math.ceil(top / 2);
+  const grid = [...new Set([0, mid, top])].map((v) => `<i style="top:${(1 - v / top) * 100}%"><span>${fmt(v)}</span></i>`).join('');
   const avgLine = avg !== null && avg > 0 ? `<div class="kb-avg" style="top:${(1 - avg / top) * 100}%"><span>均</span></div>` : '';
   const body = cols.map((c, i) => {
     const h = (tot[i] / top) * 100;

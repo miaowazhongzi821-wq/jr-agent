@@ -211,7 +211,7 @@ function blMonthChart(items) {
   return kbPanel({
     title: '每月买的外链',
     sub: `${BL.site ? `只看 ${esc(BL.site)} · ` : ''}按发出的月份，等发的按下单月份${older ? ` · 更早或没写日期的 ${older} 条` : ''}`,
-    body: `${kbLegend(BL_IDX.map(([, name, c]) => ({ name, c })))}${kbBars({ cols: kbTrim(cols, 6), height: 190 })}`,
+    body: `${kbLegend(BL_IDX.map(([, name, c]) => ({ name, c })))}${kbBars({ cols: kbTrim(cols, 3), height: 190 })}`,
     cls: 'kb-chart',
   });
 }

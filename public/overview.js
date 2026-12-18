@@ -102,8 +102,8 @@ async function renderOverviewBoard({ fresh = false } = {}) {
       <div class="kb-sec ov-sec"><h2>各站<small class="ov-n"></small></h2><span class="grow"></span>
         <label class="tv-search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><input type="search" data-tv-q placeholder="按 / 搜索站点或项目" aria-label="搜索站点或项目" autocomplete="off"></label>
       </div>
-      <div class="ov-panel"><div class="ov-wrap"></div></div>
-      <div class="none" data-tv-none hidden>没有对得上的站点</div>
+      <div class="ov-panel"><div class="ov-wrap"></div><span class="ov-scroll-hint">可横向滚动 →</span></div>
+      <div class="kb-empty" data-tv-none hidden>没有匹配的站点，换个词试试，或清除搜索。</div>
       <details class="kb-foot ov-foot"><summary>数据说明</summary><p class="ov-foot-t"></p></details>
     </div>`;
     ovBind();
@@ -114,7 +114,7 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   } catch (e) {
     if (seq === OV.seq && $('.ov-page')) {
       $('.ov-board').innerHTML = '';
-      $('.ov-wrap').innerHTML = `<div class="empty ov-empty"><b>读不到站点名单</b>${esc(e.message)}</div>`;
+      $('.ov-wrap').innerHTML = `<div class="empty ov-empty"><b>读不到站点名单</b><span>${esc(e.message)}</span><button type="button" class="btn small" data-ov-retry>重试</button></div>`;
     }
     return;
   }
@@ -122,7 +122,9 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   OV.sites = list.sites;
   OV.gfsStatus = list.gfsStatus;
   OV.enabled = Array.isArray(list.parts) ? list.parts : OV_PARTS;
-  OV.parts = {};
+  OV.stale = OV.partsRange === OV.range && Object.keys(OV.parts).length > 0;
+  if (!OV.stale) OV.parts = {};
+  OV.partsRange = OV.range;
   if (!OV.sites.length && OV.gfsStatus === 'loading' && (OV.retry = (OV.retry || 0) + 1) <= 5) {
     $('.ov-lede').textContent = '正在读取 GFS 站点名单…';
     setTimeout(() => { if (seq === OV.seq && state.route?.name === 'overview') renderOverviewBoard({ fresh }); }, 2000);
@@ -134,18 +136,21 @@ async function renderOverviewBoard({ fresh = false } = {}) {
     $('.ov-lede').textContent = unavailable ? 'GFS 站点暂未读齐，不代表没有站点。' : '站点名单暂为空。';
     $('.ov-board').innerHTML = '';
     $('.ov-wrap').innerHTML = unavailable
-      ? '<div class="empty ov-empty"><b>暂未读到站点</b>可到<a href="#/connect?to=sites">接数据</a>核对连接，或稍后刷新。</div>'
-      : '<div class="empty ov-empty"><b>还没有可显示的站点</b>可在<a href="#/connect?to=sites">接数据</a>添加本地站点，或在<a href="#/settings?section=workspace">设置</a>中选中已连接的 GFS 站点。</div>';
+      ? '<div class="empty ov-empty"><b>暂未读到站点</b><span>GFS 站点还没读齐，不代表没有站点。</span><a class="btn small" href="#/connect?to=sites">核对连接</a></div>'
+      : '<div class="empty ov-empty"><b>还没有可显示的站点</b><span>添加本地站点，或选中已连接的 GFS 站点，这里就会有数。</span><span><a class="btn small primary" href="#/connect?to=sites">去接数据</a> <a class="btn small" href="#/settings?section=workspace">选 GFS 站点</a></span></div>';
     return;
   }
   ovPaint();
   // 只拉已配置的各路（没接的 Plausible/GA4 等不拉、不报错），回来一路填一路
-  for (const src of OV_PARTS.filter((k) => OV.enabled.includes(k))) {
+  OV.pending = new Set(OV_PARTS.filter((k) => OV.enabled.includes(k)));
+  ovLede(OV.sites.filter((x) => x.status === 'live'), OV.sites.filter((x) => x.status === 'paused'));
+  for (const src of OV.pending) {
     api(`/api/overview/part?src=${src}&range=${OV.range}${fresh ? '&fresh=1' : ''}`)
       .then((p) => p, (e) => ({ src, status: 'error', why: e.message }))
       .then((p) => {
         if (seq !== OV.seq || state.route?.name !== 'overview' || state.route.workspacePanel) return;
         OV.parts[src] = p;
+        OV.pending?.delete(src);
         ovPaint();
       });
   }
@@ -189,12 +194,20 @@ function ovBind() {
     if (t) sortBy(t.dataset.ovSort);
   });
   const wrap = $('.ov-wrap');
+  const scrollHint = () => {
+    const panel = wrap.closest('.ov-panel');
+    if (panel) panel.classList.toggle('can-scroll', wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 24);
+  };
+  wrap.addEventListener('scroll', scrollHint, { passive: true });
+  addEventListener('resize', scrollHint);
+  OV.scrollHint = scrollHint;
   wrap.addEventListener('click', (ev) => {
     const th = ev.target.closest('[data-ov-sort]');
     if (th) {
       sortBy(th.dataset.ovSort);
       return;
     }
+    if (ev.target.closest('[data-ov-retry]')) { renderOverviewBoard({ fresh: true }); return; }
     if (ev.target.closest('[data-ov-paused]')) {
       OV.showPaused = !OV.showPaused;
       ovPaint();
@@ -488,6 +501,7 @@ function ovPaint() {
   </table>`;
   wrap.scrollLeft = keepX;
   wrap.scrollTop = keepY;
+  OV.scrollHint?.();
   tvIconBind(wrap);
   ovFilter();
   const board = $('.ov-board');
@@ -500,10 +514,17 @@ function ovPaint() {
 /** 页头一句话（只写数：几个站、过期的待办、有毛病的外链）和最下面收起来的说明（各列是哪几天） */
 function ovLede(live, paused) {
   const P = OV.parts;
-  const waiting = OV_PARTS.filter((k) => ovEnabled().includes(k) && !P[k]);
+  const waiting = OV.pending ? [...OV.pending] : OV_PARTS.filter((k) => ovEnabled().includes(k) && !P[k]);
   const failed = OV_PARTS.filter((k) => ovEnabled().includes(k) && P[k] && P[k].status === 'error');
   const st = $('.ov-state');
-  if (st) st.textContent = waiting.length ? `还在读：${waiting.map((k) => OV_PART_CN[k]).join('、')}` : failed.length ? `读不到：${failed.map((k) => OV_PART_CN[k]).join('、')}` : '';
+  if (st) {
+    const totalParts = OV_PARTS.filter((k) => ovEnabled().includes(k)).length;
+    st.classList.toggle('busy', waiting.length > 0);
+    st.textContent = waiting.length
+      ? `${OV.stale ? '更新中' : '还在读'}（${totalParts - waiting.length}/${totalParts} 路）：${waiting.map((k) => OV_PART_CN[k]).join('、')}`
+      : failed.length ? `读不到：${failed.map((k) => OV_PART_CN[k]).join('、')}` : '';
+    if (!waiting.length) OV.stale = false;
+  }
   if (!waiting.length) {
     const b = $('[data-ov-refresh]');
     if (b) b.disabled = false;

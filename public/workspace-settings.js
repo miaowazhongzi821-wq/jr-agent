@@ -112,11 +112,11 @@ function renderConnections(r) {
   const list = rows(r.mcpConnections);
   if (!list.length) { const p = el('p','暂无连接。'); p.className='hint'; box.append(p); return; }
   for (const c of list) {
-    const row = el('div'); row.className = 'ws-check-row';
-    const info = el('span');
+    const row = el('div'); row.className = 'ws-conn-row';
+    const info = el('span'); info.className = 'ws-conn-info';
     info.append(el('strong',str(c.label)||str(c.key)),
       el('small',(str(c.host)||'本机') + ' · ' + (c.tokenConfigured ? '令牌已配置' : '未配置令牌')));
-    const status = el('span'); status.className = 'hint';
+    const status = el('span'); status.className = 'ws-conn-status'; status.setAttribute('role','status');
     const test = el('button','测试连接'); test.type = 'button';
     test.addEventListener('click', async () => {
       test.disabled = true; status.textContent = '测试中…';
@@ -150,7 +150,16 @@ function renderConnections(r) {
     box.append(row);
   }
 }
+for (const module of modules) {
+  $('form-'+module)?.addEventListener('input', () => {
+    panel.querySelector('#ws-tab-'+module)?.classList.add('dirty');
+  });
+  $('form-'+module)?.addEventListener('change', () => {
+    panel.querySelector('#ws-tab-'+module)?.classList.add('dirty');
+  });
+}
 function hydrate(r, module = 'all') {
+  for (const m of modules) if (module === 'all' || module === m) panel.querySelector('#ws-tab-'+m)?.classList.remove('dirty');
   const use = key => module === 'all' || module === key;
   const gfs = r.gfs || {}, ops = r.ops || {};
   if (use('gfs')) {
@@ -197,7 +206,7 @@ async function call(path,options) {
     headers:{Accept:'application/json',...(options?.headers || {})}});
   const data = await r.json();
   if (signal.aborted || document.documentElement.classList.contains('pv-on')) throw Error();
-  if (!data || typeof data !== 'object' || Array.isArray(data) || !r.ok && data.status !== 'not_configured') throw Error();
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !r.ok && data.status !== 'not_configured') throw Object.assign(Error(), { status: r.status });
   return data;
 }
 $('gfs-action').addEventListener('change',() => credentials('gfs'));
@@ -329,11 +338,29 @@ for (const module of modules) $('form-'+module).addEventListener('submit', async
     say(status,module === 'gfs' ? 'GFS 已保存。请在「站点范围」读取授权站点。' : '本分类已保存。');
   }
 });
-(async () => {
+async function loadSettings() {
+  const box = $('status');
+  box.className = ''; box.replaceChildren(el('span','正在读取设置…'));
   try {
     const r = await call(settings);
     if (!r.gfs || !r.ops || !r.mcp) throw Error();
-    hydrate(r); $('settings').hidden = false; $('status').hidden = true;
-  } catch {say('status','暂时无法读取设置，请刷新重试。');}
-})();
+    hydrate(r); $('settings').hidden = false; box.hidden = true;
+  } catch (e) {
+    const demo = document.documentElement.dataset.demo === '1';
+    box.hidden = false; box.className = 'ws-error'; box.replaceChildren();
+    const title = el('b', demo ? '示例里不读真实连接设置' : e.status === 403 ? '没有读取连接设置的权限' : '暂时无法读取设置');
+    const text = el('span', demo ? 'GFS、MCP 的连接和令牌只在你自己的实例里看，示例不会碰真实配置。其他设置分区照常能看。'
+      : e.status === 403 ? '连接与运营设置需要管理员权限。换管理员账号登录后再来，或先看其他设置分区。'
+      : '可能是服务刚重启或网络抖了一下。重试一次，还不行就稍后再来。');
+    const row = el('div'); row.className = 'row';
+    if (!demo) {
+      const retry = el('button','重试'); retry.type = 'button';
+      retry.addEventListener('click', loadSettings); row.append(retry);
+    }
+    const go = el('a','看数据连接设置'); go.className = 'btn small'; go.href = '#/settings?section=data';
+    row.append(go);
+    box.append(title, text, row);
+  }
+}
+loadSettings();
 }

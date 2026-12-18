@@ -1,44 +1,105 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>登录 · 无限♾️Agent</title>
+<title>登录 · inf-agent</title>
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="icons/inf-mark.svg" sizes="any" type="image/svg+xml">
+<script>
+  // 跟主站同一套深浅色：先读主站存的选择，没有就跟系统
+  try {
+    const t = localStorage.getItem('jot-theme-v3');
+    document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t
+      : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch {}
+</script>
 <style>
-  :root { color-scheme: light dark; --bg:#f6f6f4; --card:#fff; --text:#1c1c1a; --muted:#6b6b66; --line:#e2e2dc; --accent:#2563eb; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#161614; --card:#1f1f1d; --text:#f0f0ec; --muted:#a3a39b; --line:#33332f; } }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100dvh; display:grid; place-items:center; background:var(--bg); color:var(--text);
-    font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; padding:20px; }
-  .card { width:min(360px,100%); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:32px 28px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  p.sub { margin:0 0 24px; color:var(--muted); font-size:14px; }
-  label { display:block; font-size:14px; margin:16px 0 6px; }
-  input { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:transparent; color:inherit; font:inherit; }
-  input:focus { outline:2px solid var(--accent); outline-offset:1px; border-color:transparent; }
-  button { width:100%; margin-top:24px; padding:12px; border:0; border-radius:10px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
-  button:disabled { opacity:.55; cursor:wait; }
-  .err { display:none; margin-top:16px; padding:10px 12px; border-radius:10px; background:#dc26261a; color:#dc2626; font-size:14px; }
-  .note { margin-top:18px; color:var(--muted); font-size:13px; text-align:center; }
+  :root {
+    color-scheme: dark;
+    --bg:#181715; --card:#211f1d; --text:#f0ede7; --muted:#a8a296;
+    --line:rgba(255,246,230,.12); --fill:rgba(255,246,230,.055);
+    --now:#f2b661; --now-ink:#241a08; --over:#f27d72;
+    --shadow:inset 0 1px 0 rgba(255,246,230,.05),0 24px 60px -24px rgba(0,0,0,.8);
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg:#f6f6f3; --card:#fff; --text:#1d1c1a; --muted:#625e55;
+    --line:rgba(44,38,24,.14); --fill:rgba(44,38,24,.05);
+    --now:#a35c08; --now-ink:#fff8ec; --over:#c4352b;
+    --shadow:0 1px 2px rgba(44,38,24,.06),0 24px 50px -28px rgba(44,38,24,.35);
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; min-height:100dvh; display:grid; place-items:center; padding:20px;
+    background:radial-gradient(720px 420px at 50% -8%, color-mix(in srgb, var(--now) 13%, transparent), transparent 70%), var(--bg);
+    color:var(--text); font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .card { width:min(380px,100%); background:var(--card); border:1px solid var(--line); border-radius:20px; padding:34px 30px 28px; box-shadow:var(--shadow); }
+  .brand { display:flex; align-items:center; gap:11px; margin-bottom:22px; }
+  .brand img { width:34px; height:34px; border-radius:9px; }
+  .brand b { font-size:19px; font-weight:680; letter-spacing:-.015em; }
+  h1 { font-size:24px; font-weight:660; letter-spacing:-.02em; margin:0 0 5px; }
+  p.sub { margin:0 0 8px; color:var(--muted); font-size:14px; }
+  label { display:block; font-size:13.5px; font-weight:550; margin:18px 0 7px; }
+  .pw { position:relative; }
+  input {
+    width:100%; min-height:46px; padding:11px 14px; border:1px solid var(--line); border-radius:11px;
+    background:var(--fill); color:inherit; font:inherit; font-size:15px;
+  }
+  .pw input { padding-right:64px; }
+  input:focus { outline:none; border-color:var(--now); box-shadow:0 0 0 3px color-mix(in srgb, var(--now) 32%, transparent); }
+  .toggle {
+    position:absolute; right:6px; top:50%; transform:translateY(-50%); min-height:34px; padding:0 10px;
+    border:0; border-radius:8px; background:transparent; color:var(--muted); font:inherit; font-size:13px; cursor:pointer;
+  }
+  .toggle:hover { color:var(--text); background:var(--fill); }
+  button.submit {
+    width:100%; min-height:48px; margin-top:26px; border:0; border-radius:11px;
+    background:var(--now); color:var(--now-ink); font:inherit; font-weight:680; cursor:pointer;
+    transition:opacity .12s, transform .12s;
+  }
+  button.submit:hover { opacity:.9; }
+  button.submit:active { transform:scale(.99); }
+  button.submit:disabled { opacity:.55; cursor:wait; }
+  .err {
+    display:none; margin-top:16px; padding:11px 13px; border-radius:11px; font-size:14px;
+    background:color-mix(in srgb, var(--over) 13%, transparent); color:var(--over);
+  }
+  .note { margin:18px 0 0; color:var(--muted); font-size:13px; line-height:1.7; text-align:center; }
+  .note code { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--fill); padding:2px 6px; border-radius:5px; }
 </style>
 </head>
 <body>
 <main class="card">
-  <h1>无限♾️Agent</h1>
-  <p class="sub">登录后继续管理你的站点</p>
+  <div class="brand"><img src="icons/inf-mark.svg" alt="" aria-hidden="true"><b>inf-agent</b></div>
+  <h1>登录</h1>
+  <p class="sub">登录后继续管理你的站点，登录状态会记住 30 天。</p>
   <form id="f" autocomplete="on">
     <label for="u">用户名</label>
     <input id="u" name="username" autocomplete="username" autocapitalize="none" required autofocus>
     <label for="p">密码</label>
-    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <div class="pw">
+      <input id="p" name="password" type="password" autocomplete="current-password" required>
+      <button type="button" class="toggle" id="toggle" aria-pressed="false">显示</button>
+    </div>
     <div class="err" id="err" role="alert"></div>
-    <button id="b" type="submit">登录</button>
+    <button id="b" class="submit" type="submit">登录</button>
   </form>
-  <p class="note">登录状态会记住 30 天</p>
+  <p class="note">忘记密码？到服务器上改登录配置（见仓库 <code>docs/LOGIN.md</code>），改完重启服务再登录。</p>
 </main>
 <script>
   const f = document.getElementById('f'), err = document.getElementById('err'), b = document.getElementById('b');
+  const pw = document.getElementById('p'), toggle = document.getElementById('toggle');
+  toggle.addEventListener('click', () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    toggle.textContent = show ? '隐藏' : '显示';
+    toggle.setAttribute('aria-pressed', String(show));
+    pw.focus();
+  });
   const next = new URLSearchParams(location.search).get('next');
   let saved = null; try { saved = sessionStorage.getItem('inf-next'); } catch {}
   const cand = next || saved;
@@ -51,14 +112,14 @@
       const r = await fetch('/api/auth/login', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user: document.getElementById('u').value.trim(), password: document.getElementById('p').value }),
+        body: JSON.stringify({ user: document.getElementById('u').value.trim(), password: pw.value }),
       });
       if (r.ok) { try { sessionStorage.removeItem('inf-next'); } catch {} location.replace(dest); return; }
       err.textContent = r.status === 429 ? '尝试太多次了，等一会儿再试。' : '用户名或密码不对。';
     } catch { err.textContent = '连不上服务，稍后再试。'; }
     err.style.display = 'block';
     b.disabled = false; b.textContent = '登录';
-    document.getElementById('p').select();
+    pw.select();
   });
 </script>
 </body>

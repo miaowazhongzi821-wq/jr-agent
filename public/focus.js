@@ -106,7 +106,7 @@ function fxBoard(d) {
   const chart = (title, k, unit, c) => {
     const cols = w.map((r) => ({ label: kbMd(r.week), now: r.week === last, segs: [{ v: r[k], c, name: title }], tip: `${fxMD(r.week)}那周：${r[k]} ${unit}` }));
     const sum4 = w.slice(-4).reduce((a, r) => a + r[k], 0);
-    return kbPanel({ title, sub: `一周一根 · 近 4 周 <b>${kbN(sum4)}</b> ${unit}`, body: kbBars({ cols: kbTrim(cols, 8), height: 170 }), cls: 'kb-chart' });
+    return kbPanel({ title, sub: `一周一根 · 近 4 周 <b>${kbN(sum4)}</b> ${unit}`, body: kbBars({ cols: kbTrim(cols, 3), height: 170 }), cls: 'kb-chart' });
   };
   return `<div class="kb">${tiles}<div class="kb-row even">${chart('每周做完的待办', 'done', '件', 'var(--ink-3)')}${chart('每周 agent 用上经验和准则', 'used', '次', 'var(--ink-3)')}</div></div>`;
 }

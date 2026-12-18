@@ -22,6 +22,15 @@ const $ = id => root.querySelector('#opsv-' + id);
   let requested = /^eng_[A-Za-z0-9_-]{1,100}$/.test(requestedEngine || '') && /^s_[A-Za-z0-9_-]{1,100}$/.test(requestedSite || '') ?
     { engineId:requestedEngine, siteId:requestedSite } : null;
   const notice = text => { $('notice').textContent = text; $('notice').hidden = !text; };
+  const showError = (kind) => {
+    const demo = document.documentElement.dataset.demo === '1';
+    $('error-title').textContent = demo ? '示例里没有运营台账' : kind === 403 ? '没有读取运营数据的权限' : '暂时无法加载运营数据';
+    $('error-text').textContent = demo ? '站点运营数据只在你自己的实例里看。任务卡在示例里照常能看。'
+      : kind === 403 ? '站点运营需要管理员权限。换管理员账号登录后再来。'
+      : '可能是服务刚重启或网络抖了一下。重试一次，还不行就稍后再来。';
+    $('error').hidden = false; notice('');
+  };
+  $('retry').addEventListener('click', () => { $('error').hidden = true; load(); });
   const empty = text => node('p', text, 'empty');
   function siteLabel(entry) {
     const site = inventory.find(item => key(item) === key(entry));
@@ -97,22 +106,22 @@ const $ = id => root.querySelector('#opsv-' + id);
     const initial = requested;
     const chosen = initial || inventory.find(x => key(x) === siteSelector.value);
     const query = chosen ? '?' + new URLSearchParams({engineId:str(chosen.engineId),siteId:str(chosen.siteId)}) : '';
-    $('reload').disabled = true; $('sections').hidden = true; notice('正在加载运营数据…');
+    $('reload').disabled = true; $('sections').hidden = true; $('error').hidden = true; notice('正在加载运营数据…');
     try {
       const response = await fetch('/api/ops/dashboard' + query,{signal:AbortSignal.any([current.signal,lifetime]),cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
       const result = await response.json();
       if (current.signal.aborted || lifetime.aborted) return;
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error();
-      if (!response.ok && !['partial','not_configured'].includes(result.status)) throw Error();
+      if (!response.ok && !['partial','not_configured'].includes(result.status)) throw Object.assign(Error(), { status: response.status });
       if (!chosen || initial) setSites(list(result.sites));
       if (initial && inventory.some(x => key(x) === key(initial))) {
         siteSelector.value = key(initial);
         requested = null;
       }
-      notice(noticeLabels.get(result.status) || '');
-      if (result.status !== 'error') render(result);
-    } catch {
-      if (!current.signal.aborted && !lifetime.aborted) notice(noticeLabels.get('error'));
+      if (result.status === 'error') showError();
+      else { notice(noticeLabels.get(result.status) || ''); render(result); }
+    } catch (e) {
+      if (!current.signal.aborted && !lifetime.aborted) showError(e.status);
     } finally {
       if (active === current) $('reload').disabled = false;
     }

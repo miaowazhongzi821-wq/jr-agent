@@ -168,7 +168,7 @@ try {
   await phone.goto(address+'/#/settings?section=workspace');
   await phone.getByRole('tab',{name:'GFS 连接',exact:true}).waitFor({state:'visible'});
   assert.equal(await phone.locator('iframe').count(),0);
-  assert.ok(await phone.getByRole('button',{name:'保存本分类',exact:true}).isVisible());
+  assert.ok(await phone.getByRole('button',{name:'保存',exact:true}).isVisible());
   await phone.close();
 
   // Select all authorized sites once in the isolated fixture so both the

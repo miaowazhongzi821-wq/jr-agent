@@ -33,12 +33,12 @@ try {
  assert.equal(await chat.isChecked(),false);
  assert.equal(await page.locator('[data-st-hide=orders]').isChecked(),false);
  assert.equal(await page.locator('[data-st-hide=settings]').count(),0);
- await proj.uncheck();await audit.uncheck();await page.getByRole('button',{name:'保存此模块',exact:true}).click();
+ await proj.uncheck();await audit.uncheck();await page.getByRole('button',{name:'保存',exact:true}).click();
  await page.getByText('已保存',{exact:true}).waitFor();
  assert.equal(await page.locator('#tabs [data-tab=projects]').getAttribute('hidden'),'');
  await page.reload();
  await proj.waitFor();assert.equal(await proj.isChecked(),false);assert.equal(await audit.isChecked(),false);
- await page.getByRole('button',{name:'恢复默认布局'}).click();await page.getByRole('button',{name:'保存此模块',exact:true}).click();
+ await page.getByRole('button',{name:'恢复默认布局'}).click();await page.getByRole('button',{name:'保存',exact:true}).click();
  await page.getByText('已保存',{exact:true}).waitFor();
  assert.equal(await page.locator('#tabs [data-tab=projects]').getAttribute('hidden'),null);
  await more.locator('summary').click();

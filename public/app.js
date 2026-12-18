@@ -123,8 +123,13 @@ const pref = {
   },
 };
 
+const TAB_TITLES = { home: '首页', overview: '总览', todos: '待办', traffic: '流量', settings: '设置',
+  audit: '审查', data: '数据', works: '作品', users: '用户', orders: '订单', mail: '客服邮件',
+  links: '外链', chat: '对话', day: '今天', month: '日历', lessons: '经验', sop: 'SOP',
+  styles: '样式', archive: '归档', review: '复盘', connect: '接数据', site: '站点总表', projects: '项目' };
 function setTab(tab) {
   document.documentElement.dataset.page = tab;
+  document.title = TAB_TITLES[tab] ? `${TAB_TITLES[tab]} · inf-agent` : 'inf-agent';
   document.querySelectorAll('#tabs a[data-tab]').forEach((a) => {
     const active = a.dataset.tab === tab;
     a.classList.toggle('on', active);
@@ -363,8 +368,8 @@ document.addEventListener('focusin', (ev) => {
 });
 
 // ---------- 左侧栏 ----------
-// 没做完几件：和待办页那一格同一个数。等批的还没答应做，不算在里面，另外写
-const todoTotal = (o) => o.todos.overdue.length + o.todos.today.length + o.todos.upcoming.length + o.todos.undated.length;
+// 没做完几件：侧栏、首页、待办页同一个数——含等批（等批也还没做完，单独标出来）
+const todoTotal = (o) => o.todos.overdue.length + o.todos.today.length + o.todos.upcoming.length + o.todos.undated.length + (o.todos.proposed?.length || 0);
 const RECENT_FOLD = 'jot-recent-fold-v1';
 const IMG_ICON = '<svg viewBox="0 0 16 16" aria-label="带图片"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1"/><path d="m3 11.5 3-2.5 2 1.5 2.5-2.5 2.5 2.5"/></svg>';
 
@@ -545,7 +550,7 @@ async function paintHome() {
   paintInfStart(o);
   meta.innerHTML = `<div class="home-stats">
       <a href="#/day">今天记了 <b>${day.entries.length}</b> 条</a>
-      <a href="#/todos">待办 <b>${todoTotal(o)}</b> 件${o.todos.overdue.length ? `<span class="over">，${o.todos.overdue.length} 件过期</span>` : ''}${o.todos.proposed?.length ? `<span class="over">，${o.todos.proposed.length} 件等批</span>` : ''}</a>
+      <a href="#/todos">待办 <b>${todoTotal(o)}</b> 件${o.todos.overdue.length ? `<span class="over">，${o.todos.overdue.length} 件过期</span>` : ''}${o.todos.proposed?.length ? `<span class="now">，其中 ${o.todos.proposed.length} 件等批</span>` : ''}</a>
       ${o.focus?.active ? `<a href="#/focus">主线 <b>${o.focus.active}</b> 件在推进${o.focus.verify ? `<span class="now">，${o.focus.verify} 件等你验证</span>` : ''}</a>` : ''}
       ${sop.daily.length ? `<a href="#/day">今天的 SOP <b>${sopDone}</b>/${sop.daily.length}</a>` : ''}
     </div>
@@ -1824,11 +1829,11 @@ const tdWho = (x) => {
 };
 // 列表按“为什么还没做”分组（服务端 todoCategory 判定）：可执行的不用等，卡住的写清卡谁/卡什么
 const TD_CATS = [
-  ['ready', '可执行', 'now', '不用等谁，agent 现在就能做（含等批的，你或 agent 都可批）'],
-  ['devin', '卡 devin', 'over', '要你本人核查、操作、拍板或补信息，agent 代替不了'],
-  ['data', '卡数据', '', '等搜索/流量数据到位再判断，现在下结论证据不够'],
-  ['external', '卡对方', '', '等对方回复或审核结果，到了再跟进'],
-  ['observe', '保护期观察', '', '刚改过，等数据复测，现在动会污染判断'],
+  ['ready', '可执行', 'now', '不用等谁，agent 现在就能做（含等批的，你或 agent 都可批）', 'var(--cc3)'],
+  ['devin', '卡 devin', 'over', '要你本人核查、操作、拍板或补信息，agent 代替不了', 'var(--cc8)'],
+  ['data', '卡数据', '', '等搜索/流量数据到位再判断，现在下结论证据不够', 'var(--cc7)'],
+  ['external', '卡对方', '', '等对方回复或审核结果，到了再跟进', 'var(--cc4)'],
+  ['observe', '保护期观察', '', '刚改过，等数据复测，现在动会污染判断', 'var(--ink-4)'],
 ];
 const tdCat = (x) => TD_CATS.some(([k]) => k === x.category?.key) ? x.category : { key: 'ready', label: '可执行', reason: '现在就能做' };
 const tdCatChip = (x) => { const c = tdCat(x); return `<span class="tchip cat-${c.key}">${esc(c.label)}</span>`; };
@@ -1877,23 +1882,23 @@ function paintTodoPage(o = state.overview) {
     })),
   ], { hero: true });
 
-  // 图：还没做完的是哪几周记下的，一周一根，按状态叠
+  // 图：还没做完的是哪几周记下的，一周一根，按五类（为什么没做）叠，和卡片同一套词
   const weeks = kbLastWeeks(12);
-  const byWeek = new Map(weeks.map((w) => [w, Object.fromEntries(TD_KINDS.map(([k]) => [k, 0]))]));
+  const byWeek = new Map(weeks.map((w) => [w, Object.fromEntries(TD_CATS.map(([k]) => [k, 0]))]));
   let older = 0;
-  inPj(all).forEach((x) => {
+  inPj([...asks, ...all]).forEach((x) => {
     const w = byWeek.get(kbWeekOf(x.captured));
-    if (w) w[tdKind(x)] += 1; else older += 1;
+    if (w) w[tdCat(x).key] += 1; else older += 1;
   });
   const thisWeek = weeks.at(-1);
-  const cols = weeks.map((w) => ({
+  const cols = kbTrim(weeks.map((w) => ({
     label: kbMd(w), now: w === thisWeek,
-    segs: TD_KINDS.map(([k, name, c]) => ({ v: byWeek.get(w)[k], c, name })),
-  }));
+    segs: TD_CATS.map(([k, name, , , c]) => ({ v: byWeek.get(w)[k], c, name })),
+  })), 3);
   const chart = kbPanel({
     title: '还没做完的，是哪几周记下的',
-    sub: `${T.pj ? `只看 ${esc(T.pj)} · ` : ''}${T.who ? `${PJ_WHO[T.who]}的 · ` : ''}一周一根，按现在的状态分色${older ? ` · 更早的还有 ${older} 件` : ''}`,
-    body: `${kbLegend(TD_KINDS.map(([, name, c]) => ({ name, c })))}${kbBars({ cols: kbTrim(cols, 8), height: 210 })}`,
+    sub: `${T.pj ? `只看 ${esc(T.pj)} · ` : ''}${T.who ? `${PJ_WHO[T.who]}的 · ` : ''}一周一根，按为什么没做分色${older ? ` · 更早的还有 ${older} 件` : ''}`,
+    body: `${kbLegend(TD_CATS.map(([, name, , , c]) => ({ name, c })))}${kbBars({ cols, height: cols.length <= 4 ? 150 : 210 })}`,
     cls: 'kb-chart',
   });
 
@@ -2060,7 +2065,7 @@ function paintLessons() {
   const chart = kbPanel({
     title: '每周新学到几条',
     sub: `${L.key ? `只看 ${esc(nameOf(L.key))} · ` : ''}一周一根，按坑、打法、习惯分色`,
-    body: `${kbLegend(LS_KINDS.map(([k, c]) => ({ name: d.kinds[k], c })))}${kbBars({ cols: kbTrim(cols, 8), height: 210 })}`,
+    body: `${kbLegend(LS_KINDS.map(([k, c]) => ({ name: d.kinds[k], c })))}${kbBars({ cols: kbTrim(cols, 3), height: 170 })}`,
     cls: 'kb-chart',
   });
 
@@ -3677,7 +3682,7 @@ function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
   const withDomain = rows.filter(row => row.domain);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区';
   panel.innerHTML = `<h2 class="pj-g">GFS PVUV<small>只读</small></h2>
-    <p class="pj-hidden">这是 GFS 的浏览与访客统计，不计入 Google、Bing 搜索点击。选一个站直接看数据；时间按你的时区（${esc(tz)}）显示。</p>
+    <p class="tv-gfs-intro">这是 GFS 的浏览与访客统计，不计入 Google、Bing 搜索点击。选一个站直接看数据；时间按你的时区（${esc(tz)}）显示。</p>
     ${withDomain.length ? `<div class="dv-bar tv-tbar">
       <div class="tv-left"><label>站点 <select data-tv-gfs-site aria-label="选择 GFS 站点">${withDomain.map((row, i) =>
         `<option value="${i}">${esc(row.label)}（${esc(row.domain)}）</option>`).join('')}</select></label></div>
@@ -3686,10 +3691,10 @@ function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
         <button data-tv-gfs-period="30d" aria-pressed="false">近 30 天</button></div></div>
     </div>
     <div data-tv-gfs-detail aria-live="polite"><p class="pj-hidden" role="status">正在读取 PVUV…</p></div>
-    <div>${withDomain.map(row => `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc([row.domain,row.engineLabel].join(' · '))}</span></div>
-    <a class="link" href="#/site/${encodeURIComponent(row.domain)}?gfsEngine=${encodeURIComponent(row.engineId)}&amp;gfsSite=${encodeURIComponent(row.siteId)}">查看访客与版本</a></div>`).join('')}</div>` : ''}
-    ${failed || denied || unavailable || !withDomain.length || rows.length !== withDomain.length ? `<p role="status" class="pj-hidden">${denied ? '当前没有读取 GFS 设置的权限。' : failed ? '暂时无法确认 GFS 站点，不代表流量为零。' : unavailable ? `${unavailable} 个已选站点暂不可读。` : rows.length !== withDomain.length ? '缺少可核对域名的站点不能打开流量详情。' : configured ? '还没有选中可读的 GFS 站点。' : '尚未配置 GFS 只读连接。'}</p>` : ''}
-    <a href="#/settings?section=workspace">管理 GFS 连接和站点范围</a>`;
+    <div class="tv-gfs-sites">${withDomain.map(row => `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc([row.domain,row.engineLabel].join(' · '))}</span></div>
+    <a class="btn small" href="#/site/${encodeURIComponent(row.domain)}?gfsEngine=${encodeURIComponent(row.engineId)}&amp;gfsSite=${encodeURIComponent(row.siteId)}">查看访客与版本</a></div>`).join('')}</div>` : ''}
+    ${failed || denied || unavailable || !withDomain.length || rows.length !== withDomain.length ? `<p role="status" class="tv-gfs-note">${denied ? '当前没有读取 GFS 设置的权限。' : failed ? '暂时无法确认 GFS 站点，不代表流量为零。' : unavailable ? `${unavailable} 个已选站点暂不可读。` : rows.length !== withDomain.length ? '缺少可核对域名的站点不能打开流量详情。' : configured ? '还没有选中可读的 GFS 站点。' : '尚未配置 GFS 只读连接。'}</p>` : ''}
+    <div class="tv-gfs-foot"><a class="btn small" href="#/settings?section=workspace">管理 GFS 连接和站点范围</a></div>`;
   if (!withDomain.length) return;
   const sel = panel.querySelector('[data-tv-gfs-site]');
   const detail = panel.querySelector('[data-tv-gfs-detail]');
@@ -3765,8 +3770,8 @@ function renderGfsTraffic() {
   state.route = { name:'traffic' };
   setTab('traffic');
   view.innerHTML = `${tvHead('gfs', '从已选站点打开 GFS 访问数据。不同来源各自配置，不合并口径。')}
-    <section class="pj-table kb-list gfs-project-private" data-tv-gfs hidden></section>
-    <section class="pj-table kb-list" data-tv-source-status aria-label="其他流量来源">
+    <section class="pj-table kb-list tv-gfs-panel gfs-project-private" data-tv-gfs hidden></section>
+    <section class="pj-table kb-list tv-src-panel" data-tv-source-status aria-label="其他流量来源">
       <h2 class="pj-g">其他流量来源</h2><p class="pj-hidden" role="status">正在读取来源配置…</p>
     </section>`;
   pjGfsLoad($('[data-tv-gfs]'), tvPaintGfs, true);
@@ -3776,10 +3781,17 @@ function renderGfsTraffic() {
     const config = d?.modules?.sources || {};
     $('.pj-hidden',status).remove();
     for (const [key,label] of TV_SRCS.filter(([key]) => key !== 'gfs' && !(['plausible','ga4'].includes(key) && !config[key]?.on))) {
-      const row = document.createElement('p'); row.className = 'pj-hidden';
-      const link = document.createElement('a'); link.href = '#/connect?to=' + key;
-      const source = config[key]; link.textContent = source?.on ? '核对' : '查看配置';
-      row.append(label + '：' + (!source ? '状态未确认' : source.on ? '检测到配置或归档，数据需单独核对' : '未检测到独立配置') + '。',link);
+      const source = config[key];
+      const row = document.createElement('div'); row.className = 'tv-src-row';
+      const dot = document.createElement('span'); dot.className = 'tv-src-dot' + (source?.on ? ' on' : '');
+      const main = document.createElement('div'); main.className = 'tv-src-main';
+      const name = document.createElement('b'); name.textContent = label;
+      const desc = document.createElement('span');
+      desc.textContent = !source ? '状态未确认' : source.on ? '已配置，数据需单独核对' : '未检测到独立配置';
+      main.append(name, desc);
+      const link = document.createElement('a'); link.className = 'btn small'; link.href = '#/connect?to=' + key;
+      link.textContent = source?.on ? '核对配置' : '查看配置';
+      row.append(dot, main, link);
       status.append(row);
     }
   }).catch(() => {
@@ -3849,7 +3861,7 @@ async function renderTraffic({ fresh = false } = {}) {
       <div class="tv-tools"><div class="seg" role="group" aria-label="怎么排">${seg('cards', '卡片')}${seg('table', '表格')}</div>${dvSeg(d.days)}<button class="text-btn" data-dv-refresh>刷新</button></div>
     </div>
     ${body}
-    <div class="none" data-tv-none hidden>没有对得上的站点</div>
+    <div class="kb-empty" data-tv-none hidden>没有匹配的站点，换个词试试，或清除搜索。</div>
     ${kbFoot(`<p>${today ? TV_TODAY_NOTE : TV_NOTE}${good.length ? esc(dvAge(good[0].fetched_at)) + '。' : ''}</p>`)}
   </div>`;
   dvBind(renderTraffic);
@@ -5638,6 +5650,7 @@ async function navigate() {
     else if (r.name === 'settings') await renderSettings(r.q);
     else if (r.name === 'connect') await renderConnect(r.q);
     else {
+      toast('没这个页面，先回首页');
       location.hash = '#/';
       return;
     }
