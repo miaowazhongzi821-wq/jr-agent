@@ -51,6 +51,7 @@ const { DatabaseSync } = await import('node:sqlite');
   };
   each('2026-08-01', '2026-11-22', (d) => day.run('a.com', d, 2, 20));
   each('2026-11-18', '2026-11-22', (d) => day.run('b.com', d, 1, 10));
+  day.run('b.com','2026-10-10',0,0);
   each('2026-11-01', '2026-11-22', (d) => day.run('d.com', d, 50, 500));
   const wk = db.prepare('insert into weekly values (?, ?, ?, ?, ?, ?, ?, ?)');
   // 11/13 那周（11/13–11/19）
@@ -105,10 +106,11 @@ test('总览：按点击排，没归档的站列在 missing，暂停的站不出
   assert.equal(a.top.share, 5 / 6);
   // b.com 11/18 才有数：之前两天是 null，不算 0；上一段整段都没有
   const b = d.sites[1];
-  assert.equal(b.first_date, '2026-11-18');
+  assert.equal(b.first_date, '2026-10-10');
   assert.deepEqual(b.series.slice(0, 3).map((p) => p.clicks), [null, null, 1]);
   assert.deepEqual(b.now, { clicks: 5, impressions: 50, ctr: 0.1 });
-  assert.deepEqual(b.prev, { clicks: 0, impressions: 0, ctr: null });
+  assert.deepEqual(b.prev, { clicks: null, impressions: null, ctr: null });
+  assert.deepEqual(b.coverage, {archived:5,requested:7});
 });
 
 test('总览：时间段只有 7 天 / 30 天 / 3 个月，别的退回 7 天', async () => {
@@ -139,7 +141,7 @@ test('单站：总数、每天的走势、拿来比的那段', async () => {
   assert.equal(y.prev_to, '2025-11-22');
   assert.equal(y.prev_series.length, 7);
   assert.ok(y.prev_series.every((p) => p.clicks === null));
-  assert.deepEqual(y.prev, { clicks: 0, impressions: 0, ctr: null });
+  assert.deepEqual(y.prev, { clicks: null, impressions: null, ctr: null });
 
   // 自定义时间段和自定义对比；结束日期超过最新一天就截到最新一天
   const c = await bingSite({ site: 'a.com', range: 'custom', from: '2026-11-01', to: '2026-12-31', cmp: 'custom', pf: '2026-10-01', pt: '2026-10-10' });
@@ -289,4 +291,16 @@ test('接口：/api/bing/overview、/site、/table', async (t) => {
   const miss = await get('/api/bing/site?site=c.com');
   assert.equal(miss.status, 404);
   assert.match(miss.body.error, /Bing Webmaster Tools/);
+});
+
+
+test('Bing keeps explicit zero and unarchived dates distinct in mismatched comparison windows', async () => {
+  const r = await bingSite({site:'b.com',range:'custom',from:'2026-10-09',to:'2026-10-11',cmp:'custom',
+    pf:'2026-11-28',pt:'2026-11-29'});
+  assert.deepEqual(r.series.map(x=>x.clicks),[null,0,null]);
+  assert.deepEqual(r.coverage,{archived:1,requested:3});
+  assert.equal(r.now.clicks,0);
+  assert.equal(r.last_date,'2026-11-22');
+  assert.deepEqual(r.prev_series.map(x=>[x.t,x.clicks]),[['2026-11-28',null],['2026-11-29',null]]);
+  assert.equal(r.prev.clicks,null);
 });

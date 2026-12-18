@@ -175,10 +175,10 @@ export function providerConnectStage({ demo, from, configured, broken, archive, 
   if (demo) return 'demo';
   if (from === 'own' && (broken || test?.stage === 'authorization_failed')) return 'authorization_failed';
   if (from === 'own' && test?.ok === false && test.stage !== 'unmatched') return 'check_failed';
-  if (archive?.latest_data_date) return 'archive_ready';
+  if (from === 'own' && test?.stage === 'unmatched') return 'unmatched';
+  if (archive?.latest_data_date) return from === 'own' && !configured ? 'history_only' : 'archive_ready';
   if (from !== 'own') return 'archive_unavailable';
   if (!configured) return 'not_configured';
-  if (test?.stage === 'unmatched') return 'unmatched';
   if (test?.stage === 'waiting_archive' || test?.ok === true) return 'waiting_archive';
   return 'configured';
 }
@@ -202,7 +202,12 @@ export function hubSearchEvidence(src, domain, overview) {
     test?.ok === false && test?.stage !== 'unmatched' ? 'check_failed' :
     test?.stage === 'unmatched' || sync?.missing?.some(x => matched(typeof x === 'string' ? x : x?.site)) ? 'unmatched' :
     missing?.waiting ? 'waiting_archive' : dated ? 'archive_only' : 'unverified';
-  return { stage, latest_data_date: typeof dated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dated) ? dated : null };
+  const syncMissing = sync?.missing?.some(x => matched(typeof x === 'string' ? x : x?.site));
+  const checked = stage === 'sync_failed' || (stage === 'unmatched' && test?.stage !== 'unmatched' && syncMissing) ? syncAt :
+    stage === 'check_failed' || (stage === 'authorization_failed' && test?.stage === 'authorization_failed') ||
+    (stage === 'unmatched' && test?.stage === 'unmatched') || (stage === 'waiting_archive' && test?.ok === true) ? test?.at : null;
+  return { stage, latest_data_date: typeof dated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dated) ? dated : null,
+    checked_at: typeof checked === 'string' && Number.isFinite(Date.parse(checked)) ? new Date(checked).toISOString() : null };
 }
 
 function gfsConnectStatus() {
@@ -250,7 +255,7 @@ function card(src, state, archive) {
 
 async function archiveInfo(src) {
   try {
-    const o = src === 'gsc' ? await gscOverview({ range: '7d', coverage: true }) : await bingOverview({ range: '7d', coverage: true });
+    const o = src === 'gsc' ? await gscOverview({ range: '7d', coverage: true, refresh: false }) : await bingOverview({ range: '7d', coverage: true, refresh: false });
     if (!o.available) return { available: false, reason: o.reason || null };
     const dated = o.sites.filter(s => typeof s.latest_data_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.latest_data_date))
       .map(s => ({ site: s.site, latest_data_date: s.latest_data_date }))

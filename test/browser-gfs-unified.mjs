@@ -8,7 +8,7 @@ import {join} from 'node:path';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assets=fileURLToPath(new URL('../public', import.meta.url));
-const requested=[];
+const requested=[], detailRequests=[];
 const disabled={on:false,why:'测试未连接'};
 const parts={orders:disabled,data:disabled,works:disabled,traffic:disabled,ga4:disabled,gsc:{on:true},bing:disabled};
 let delayed;
@@ -22,11 +22,20 @@ const server=createServer(async(req,res)=>{
     requested.push([domain,engineId,siteId]);
     if(domain==='denied.example') { delayed=res; return; }
     const gfs=engineId ? {engineId,siteId,engineLabel:engineId==='eng_alpha'?'Alpha':'Beta'} : null;
-    return json(res,{domain,parts,...(gfs?{gfs,gfsRemoteAmbiguous:domain==='collision.example'}:{})});
+    const search = domain==='ordinary.example' ? {} : {
+      gsc:{stage:'authorization_failed',latest_data_date:'2025-11-30',checked_at:'2025-12-02T12:00:00.000Z'},
+      bing:{stage:'archive_only',latest_data_date:'2025-11-23'},
+    };
+    const ops=gfs ? {registered:true,latestCollection:{result:'blocked',at:'2025-12-01T18:30:00.000Z'}} : {};
+    return json(res,{domain,parts,search,ops,...(gfs?{gfs,gfsRemoteAmbiguous:domain==='collision.example'}:{})});
   }
   if(url.pathname==='/api/gfs/portfolio/site') {
     const engineId=url.searchParams.get('engineId'),id=url.searchParams.get('id');
-    return json(res,{status:'ready',site:{engineId,id},pvuv:{status:'ready',pv:0,uv:null,uvClean:3,sessions:null},
+    const period=url.searchParams.get('period');
+    detailRequests.push([engineId,id,period]);
+    const pvuv=period==='30d' ? {status:'ready',pv:null,uv:null,uvClean:null,sessions:null} :
+      {status:'ready',pv:0,uv:null,uvClean:3,sessions:null};
+    return json(res,{status:'ready',site:{engineId,id},pvuv,
       release:{status:'ready',liveVersion:engineId==='eng_alpha'?null:12,history:[]}});
   }
   if(url.pathname==='/api/workspace/settings') return json(res,{
@@ -69,12 +78,21 @@ try {
   assert.equal(await page.getByRole('link',{name:'打开Google 搜索',exact:true}).getAttribute('href'),'#/gsc/ordinary.example');
   assert.equal(await page.locator('.hub iframe').count(),0);
   assert.equal(await page.locator('[data-hub="gsc"]').count(),1);
+  await page.getByRole('region',{name:'优先事项'}).getByText(/没有足够证据/).waitFor();
 
   await page.goto(url('selected.example','eng_alpha','s_alpha'));
   const gfs=page.locator('[data-hub="gfs-native"]');
   await gfs.getByText('未读到发布版本').waitFor();
   assert.match(await gfs.innerText(),/浏览\s+0.*访客\s+—/s);
   await page.getByRole('link',{name:'打开Google 搜索',exact:true}).waitFor();
+  const priorities=page.getByRole('region',{name:'优先事项'});
+  await priorities.getByText(/最近检查 2025-12-02 12:00 UTC/).waitFor();
+  await priorities.getByText(/归档截至 2025-11-23/).waitFor();
+  assert.equal(await priorities.locator('li').count(),3);
+  assert.equal(await priorities.getByRole('link',{name:'检查连接'}).getAttribute('href'),'#/connect?to=gsc');
+  assert.equal(await priorities.getByRole('link',{name:'打开此站归档'}).getAttribute('href'),'#/bing/selected.example');
+  assert.equal(await priorities.getByRole('link',{name:'打开此站运营记录'}).getAttribute('href'),'#/todos?section=ops&engineId=eng_alpha&siteId=s_alpha');
+  assert.equal(await priorities.getByText('检查 GFS 访客统计').count(),0,'genuine zero is not missing');
 
   const phone=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await phone.goto(url('collision.example','eng_alpha','s_alpha'));
@@ -86,6 +104,13 @@ try {
   await phone.goto(url('collision.example','eng_beta','s_beta'));
   await mobile.getByText('v12',{exact:true}).waitFor();
   assert.equal(await mobile.count(),1);
+  const phonePriority = phone.getByRole('region',{name:'优先事项'});
+  assert.equal(await phonePriority.getByText(/Google|Bing/).count(),0,'no cross-engine search evidence');
+  assert.equal(await phonePriority.getByRole('link',{name:'打开此站运营记录'}).getAttribute('href'),'#/todos?section=ops&engineId=eng_beta&siteId=s_beta');
+  await phone.getByRole('combobox',{name:'GFS 统计时间范围'}).selectOption('30d');
+  await phonePriority.getByText(/没有返回可用指标，不计为 0/).waitFor();
+  assert.deepEqual(detailRequests.at(-1),['eng_beta','s_beta','30d']);
+  assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 
   await page.goto(url('denied.example','eng_alpha','s_alpha'));
   await page.waitForFunction(()=>document.querySelector('.hub-body')?.textContent.includes('正在看'));
@@ -106,6 +131,7 @@ try {
   await sideGfs.click();
   const rows=page.locator('[data-tv-gfs]');
   await rows.getByText('站点甲').waitFor();
+  await rows.getByRole('link',{name:'查看访客与版本'}).nth(1).waitFor();
   assert.equal(await rows.getByRole('link',{name:'查看访客与版本'}).count(),2);
   assert.equal(await rows.getByText('未验证站').count(),0);
   await rows.getByText('1 个已选站点暂不可读。').waitFor();

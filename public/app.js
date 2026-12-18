@@ -2174,43 +2174,96 @@ function pjDid(p) {
     const g = pjCommit(c);
     return `<div class="pj-c pj-did" data-l="最近做的"><span${g.tip ? ` title="${esc(g.tip)}"` : ''}>${esc(g.label)}：${esc(g.text)}</span>${foot(c.date)}</div>`;
   }
-  return `<div class="pj-c pj-did" data-l="最近做的"><span class="pj-nil">${p.last ? `上次动是 ${esc(pjDay(p.last))}` : '还没有动静'}</span></div>`;
+  return `<div class="pj-c pj-did" data-l="最近做的"><span class="pj-nil">${p.last ? `上次动是 ${esc(pjDay(p.last))}` : '暂无本地活动记录'}</span></div>`;
+}
+
+function pjGfsHref(p) {
+  return p.domain
+    ? `#/site/${encodeURIComponent(p.domain)}?${new URLSearchParams({gfsEngine:p.engineId,gfsSite:p.siteId})}`
+    : '';
+}
+
+function pjGfsState(p) {
+  if (p.status === 'paused') return '已暂停';
+  if (p.status === 'archived') return '已归档';
+  if (p.status === 'live' && p.domainReady === true) return '已上线';
+  if (p.status === 'unpublished' || p.status === 'draft') return '未上线';
+  if (p.status === 'live' && p.domainReady === false) return '域名未就绪';
+  return '上线状态未确认';
+}
+
+function pjGfsBadge(p) {
+  const href = pjGfsHref(p);
+  const version = p.liveVersion ? `${p.status === 'live' ? '线上' : '发布记录'} v${p.liveVersion}` : '暂无线上版本记录';
+  const status = pjGfsState(p);
+  return `<span class="pj-gfs-tag gfs-project-private"><span><b>GFS</b> · ${esc(p.engineLabel)} · ${esc(status)} · ${esc(version)}</span>${
+    href ? `<a href="${esc(href)}" aria-label="查看 ${esc(p.label)}（${esc(p.engineLabel)}）的站点数据和版本">数据与版本</a>`
+      : '<small>域名未配置</small>'}</span>`;
 }
 
 function pjRow(p, n) {
+  const remote = p.remote;
+  const href = remote ? pjGfsHref(remote) : pjHref(p.name);
   const state = [p.stage, n.wait && `在等 ${n.wait}`, n.miss && `缺信息 ${n.miss}`].filter(Boolean).join(' · ');
-  return `<div class="pj-row" data-pj="${esc(p.name)}">
-    <div class="pj-name">${pjIcon(p)}<div><a class="pj-go" href="${pjHref(p.name)}">${esc(p.name)}</a>${state ? `<small>${esc(state)}</small>` : ''}${p.goal ? `<small class="pj-aim" title="${esc(p.goal)}">${esc(p.goal)}</small>` : ''}</div></div>
-    <div class="pj-c pj-act" data-l="干活波动"></div>
-    <div class="pj-tv" data-l="日均访客">${p.traffic_sites?.length ? '<i class="pj-sk"></i>' : '<span class="pj-nil">–</span>'}</div>
-    ${pjCell(n.you, p.name, 'you', p.asks)}
-    ${pjCell(n.agent, p.name, 'agent')}
-    ${pjDid(p)}
+  return `<div class="pj-row${remote ? ' gfs-project-private pj-remote' : ''}" ${
+    remote ? `data-gfs-project="${esc(JSON.stringify([remote.engineId, remote.siteId]))}"` : `data-pj="${esc(p.name)}"`}>
+    <div class="pj-name">${pjIcon(p)}<div>${href ? `<a class="pj-go" href="${esc(href)}">${esc(p.name)}</a>` : `<b class="pj-go">${esc(p.name)}</b>`}
+    ${state ? `<small>${esc(state)}</small>` : ''}${remote?.domain && remote.domain !== p.name ? `<small>${esc(remote.domain)}</small>` : ''}
+    ${p.goal ? `<small class="pj-aim" title="${esc(p.goal)}">${esc(p.goal)}</small>` : ''}${p.gfs?.map(pjGfsBadge).join('') || ''}</div></div>
+    <div class="pj-c pj-act" data-l="活动"></div>
+    <div class="pj-tv" data-l="日均访客">${!remote && p.traffic_sites?.length ? '<i class="pj-sk"></i>' : ''}</div>
+    ${remote ? '' : pjCell(n.you, p.name, 'you', p.asks) + pjCell(n.agent, p.name, 'agent') + pjDid(p)}
   </div>`;
 }
 
 const PJ_EMPTY = { you: [], agent: [], wait: 0, miss: 0, due: 0 };
-const PJ_HEAD = '<div class="pj-row pj-hd" aria-hidden="true"><span>项目</span><span data-pa-head>干活波动</span><span class="r">日均访客</span><span>等你做</span><span>能交给 agent</span><span>最近做的</span></div>';
+const PJ_HEAD = '<div class="pj-row pj-hd" aria-hidden="true"><span>项目 / 站点</span><span data-pa-head>干活波动</span><span class="r">日均访客</span><span>等你做</span><span>能交给 agent</span><span>最近做的</span></div>';
+const pjPair = (x) => JSON.stringify([x.engineId, x.siteId]);
 
-/** 三组：到期的先看，然后是在推进的，再是停下来的；完全没动静的收在最下面 */
+// Remote identities never resolve by domain/name. The backend identifies exact
+// proven ownership via its registry. A pure cache projection is not a local project.
+function pjProjectRows(local, hiddenGfsRefs, remote) {
+  const hidden = new Set((hiddenGfsRefs || []).map(pjPair));
+  const byPair = new Map(remote.filter(p=>!hidden.has(pjPair(p))).map(p=>[pjPair(p),p]));
+  const localRefs = new Map();
+  for (const p of local) {
+    if (p.gfs_projection_only) continue;
+    for (const ref of p.gfs_refs || []) localRefs.set(pjPair(ref),(localRefs.get(pjPair(ref)) || 0) + 1);
+  }
+  const rows=local.filter(p=>!p.gfs_projection_only).map(p=>{
+    const gfs=[];
+    for (const ref of p.gfs_refs || []) {
+      const key=pjPair(ref), item=byPair.get(key);
+      if (item && localRefs.get(key)===1 && item.domain===ref.domain) {
+        gfs.push(item);byPair.delete(key);
+      }
+    }
+    return {...p,gfs};
+  });
+  return [...rows,...[...byPair.values()].sort((a,b)=>a.label.localeCompare(b.label,'zh-CN')).map(remote=>({
+    name:remote.label,remote,gfs:[remote],traffic_sites:[],
+  }))];
+}
+
 function pjGroups(list, needs) {
-  const due = list.filter((p) => needs.get(p.name)?.due);
-  const rest = list.filter((p) => !due.includes(p));
-  return {
-    main: [
-      ['有到期的', due, 'over'],
-      ['在推进', rest.filter((p) => p.quiet !== null && p.quiet <= 7), ''],
-      ['停下来了', rest.filter((p) => p.quiet !== null && p.quiet > 7 && p.status.kind !== 'idle'), ''],
-    ].filter(([, xs]) => xs.length),
-    idle: rest.filter((p) => p.status.kind === 'idle'),
-  };
+  const groups = [
+    ['有到期的', [], 'over'], ['在推进', [], ''], ['项目与站点', [], ''], ['已暂停或归档', [], ''],
+  ];
+  for (const p of list) {
+    const lifecycle = p.gfs?.length ? p.gfs.every(x=>['paused','archived'].includes(x.status)) : false;
+    const at = !p.remote && needs.get(p.name)?.due ? 0
+      : p.stage === '暂停' || lifecycle ? 3
+      : !p.remote && p.quiet != null && p.quiet <= 7 ? 1 : 2;
+    groups[at][1].push(p);
+  }
+  return groups.filter(([, rows])=>rows.length);
 }
 
 function pjLede(list, needs) {
-  if (!list.length) return '还没有项目。在下面加一个，或者把没归类的文件夹归成项目。';
+  if (!list.length) return '当前没有可显示的项目。可以添加项目，或在设置里连接站点。';
   const sum = (k) => [...needs.values()].reduce((a, n) => a + n[k].length, 0);
   const due = list.filter((p) => needs.get(p.name)?.due).length;
-  return `等你做的 <b>${sum('you')}</b> 件，能交给 agent 的 <b>${sum('agent')}</b> 件${due ? `；<b class="over">${due}</b> 个项目有到期的` : ''}。`;
+  return `共 <b>${list.length}</b> 个项目与站点。等你做的 <b>${sum('you')}</b> 件，能交给 agent 的 <b>${sum('agent')}</b> 件${due ? `；<b class="over">${due}</b> 个项目有到期的` : ''}。`;
 }
 
 // GFS rows are a read-only projection of saved scope and current inventory;
@@ -2233,26 +2286,26 @@ function selectedGfsProjects(settings, portfolio) {
     if (!chosen) continue;
     selected.delete(pair(site.engineId, site.id));
     const label = [chosen.label, site.name, site.domain].find((s) => typeof s === 'string' && s.trim()) || '未命名站点';
-    const domain = typeof site.domain === 'string' && /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/i.test(site.domain) ? site.domain : '';
-    rows.push({ label, domain, engineId: site.engineId, siteId: site.id, engineLabel: engines.get(site.engineId) || 'GFS 引擎' });
+    const domain = typeof site.domain === 'string' && /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/i.test(site.domain) ? site.domain.toLowerCase().replace(/^www\./,'') : '';
+    rows.push({ label, domain, engineId: site.engineId, siteId: site.id, engineLabel: engines.get(site.engineId) || 'GFS 引擎',
+      status: typeof site.status === 'string' ? site.status : null,
+      domainReady: typeof site.domainReady === 'boolean' ? site.domainReady : null,
+      liveVersion: Number.isSafeInteger(site.liveVersion) && site.liveVersion > 0 ? site.liveVersion : null });
   }
   return { rows, unavailable: selected.size };
 }
 
-function pjGfsPaint(panel, snapshot) {
-  const { rows, unavailable, failed } = snapshot;
-  panel.hidden = !rows.length && !unavailable && !failed;
-  panel.innerHTML = `<h2 class="pj-g">GFS 站点项目<small>只读</small></h2>
-    <p class="pj-hidden">按已保存的选择只读显示当前可读的站点，不会改动本地项目。<a class="link" href="#/settings?section=workspace">管理 GFS 站点范围</a></p>
-    ${rows.map((p) => `<div class="pj-lrow" data-gfs-project="${esc(JSON.stringify([p.engineId, p.siteId]))}">
-      <div><b>${esc(p.label)}</b><span>${esc([p.domain, p.engineLabel].filter(Boolean).join(' · '))}</span></div>
-      ${p.domain ? `<a class="link" href="#/site/${encodeURIComponent(p.domain)}?gfsEngine=${encodeURIComponent(p.engineId)}&amp;gfsSite=${encodeURIComponent(p.siteId)}">站点总表</a>` : ''}
-    </div>`).join('')}
-    ${unavailable || failed ? `<p role="status" class="pj-hidden">${failed ? '暂时无法核对 GFS 项目权限。' : `${unavailable} 个已选站点暂不可读。`}本地项目不受影响。</p>` : ''}`;
+function pjGfsPaint(panel, {rows,unavailable,failed,denied}) {
+  panel.hidden = !unavailable && !failed && !denied;
+  if (panel.hidden) {panel.replaceChildren();return;}
+  const problem = denied ? '没有读取 GFS 站点的权限。'
+    : failed ? '暂时无法读取 GFS 站点。' : `${unavailable} 个已选站点暂不可读。`;
+  panel.innerHTML = `<p role="status">${problem} <a class="link" href="#/settings?section=workspace">检查 GFS 连接</a></p>`;
 }
 
+let pjListMount;
 let pjGfsMount;
-function pjGfsLoad(panel = $('[data-pj-gfs]'), render = pjGfsPaint, paintEmpty = false) {
+function pjGfsLoad(panel, render = pjGfsPaint, paintEmpty = false, clear = () => {}) {
   pjGfsMount?.();
   if (!panel) return;
   const root = document.documentElement;
@@ -2263,6 +2316,7 @@ function pjGfsLoad(panel = $('[data-pj-gfs]'), render = pjGfsPaint, paintEmpty =
     controller = null;
     panel.hidden = true;
     panel.replaceChildren();
+    if (panel.isConnected) clear();
   };
   const get = async (url, signal) => {
     if (!allowed() || signal.aborted) throw Error();
@@ -2312,15 +2366,15 @@ async function renderProjects({ refresh = false } = {}) {
   if (state.route?.name !== 'projects' || state.route.arg) return;
   const raw = JSON.stringify([d, o.todos]);
   if (state.pjRaw === raw && $('.pj-page')) {
-    if (!refresh) pjGfsLoad();
+    if (!refresh) pjListMount?.();
     return pjTvList();
   }
   state.pjRaw = raw;
   const first = !$('[data-pa-list]');
-  const open = Object.fromEntries(['.pj-idle', '.pj-manage'].map((k) => [k, $(k)?.open || false]));
+  const manageWasOpen = $('.pj-manage')?.open;
+  const localProjects = d.projects.filter(p => !p.gfs_projection_only);
   const needs = pjNeeds(o);
-  const row = (p) => pjRow(p, needs.get(p.name) || PJ_EMPTY);
-  const { main, idle } = pjGroups(d.projects, needs);
+
   // 没归到项目的待办：也是要做的，放在表的最后一行，不然没人看得见
   const none = needs.get(PJ_NONE);
   const noneRow = none ? `<div class="pj-row pj-none">
@@ -2341,13 +2395,12 @@ async function renderProjects({ refresh = false } = {}) {
       <input name="name" maxlength="40" placeholder="新项目名，比如 my-new-site" aria-label="新项目名" autocomplete="off">
       <button class="btn small">加项目</button>
     </form>`;
-  const manageOpen = open['.pj-manage'] || !d.projects.length;
+  const manageOpen = manageWasOpen ?? !localProjects.length;
   view.innerHTML = `<div class="pj-page">
-    <div class="page-head"><div class="ph-title"><h1>项目</h1></div><p class="lede">${pjLede(d.projects, needs)}</p></div>
+    <div class="page-head"><div class="ph-title"><h1>项目</h1></div><p class="lede">${pjLede(localProjects, needs)}</p></div>
     ${d.projects.some((p) => Object.keys(p.acts).length) ? '<section class="od-chart pa" data-pa-list></section>' : ''}
-    ${main.length || noneRow ? `<div class="pj-table kb-list">${PJ_HEAD}${main.map(([title, xs, cls]) => `<h2 class="pj-g${cls ? ` ${cls}` : ''}">${title}<small>${xs.length}</small></h2>${xs.map(row).join('')}`).join('')}${noneRow ? `<h2 class="pj-g">其他</h2>${noneRow}` : ''}</div>` : ''}
-    ${idle.length ? `<details class="pj-idle"${open['.pj-idle'] ? ' open' : ''}><summary>还没动静或已经停了的 ${idle.length} 个</summary><div class="pj-table kb-list">${idle.map(row).join('')}</div></details>` : ''}
-    <section class="pj-table kb-list" data-pj-gfs hidden></section>
+    <div class="pj-table kb-list" data-project-list></div>
+    <section class="pj-gfs-status gfs-project-private" data-pj-gfs hidden></section>
     <details class="pj-idle pj-manage"${manageOpen ? ' open' : ''}><summary>加项目、归类文件夹${d.loose.length ? `（${d.loose.length} 个文件夹没归类）` : ''}</summary>
       ${add}
       ${loose}
@@ -2358,11 +2411,29 @@ async function renderProjects({ refresh = false } = {}) {
       <p>“干活波动”数的是动静：一次提交、一次和 agent 的对话、一条记录、一件办完的待办各算一次，和日历看板一样数。上面的图按项目分色，近 30 天动得最多的 6 个各有颜色，其余的和那天太少画不出来的都算在灰色里；每行的小柱子按这个项目自己最高那天画，看的是起伏，多少看下面的数。文件夹名以项目名开头（忽略大小写和符号）就算进这个项目，比如 my-app-v2 算 my-app。</p>
       <p data-pj-tv-note hidden>日均访客是最近 ${PJ_TV_DAYS} 个完整日的，箭头和再往前 ${PJ_TV_DAYS} 天比；一个项目有几个站的加在一起，指上去看各站。域名按文件夹名对上项目。每个站的来源和走势在<a class="link" href="#/traffic">流量</a>。</p>`, '说明')}
   </div>`;
-  tvIconBind();
-  pjGfsLoad();
-  PA.list = d.projects;
-  paListPaint(first);
-  pjTvList();
+  const table = $('[data-project-list]');
+  const lede = $('.pj-page .lede');
+  const panel = $('[data-pj-gfs]');
+  const paintList = (remote, animate = false) => {
+    const rows = pjProjectRows(d.projects, d.hidden_gfs_refs, remote);
+    const groups = pjGroups(rows, needs);
+    table.hidden = !groups.length && !noneRow;
+    table.innerHTML = groups.length || noneRow ? PJ_HEAD + groups.map(([title, xs, cls]) =>
+      `<h2 class="pj-g${cls ? ` ${cls}` : ''}">${title}<small>${xs.length}</small></h2>${
+        xs.map(p => pjRow(p, (p.remote ? null : needs.get(p.name)) || PJ_EMPTY)).join('')}`).join('')
+        + (noneRow ? `<h2 class="pj-g">其他</h2>${noneRow}` : '') : '';
+    lede.innerHTML = pjLede(rows, needs);
+    tvIconBind();
+    PA.list = localProjects;
+    paListPaint(animate);
+    pjTvList();
+  };
+  paintList([], first);
+  pjListMount = () => pjGfsLoad(panel, (node, snap) => {
+    paintList(snap.rows);
+    pjGfsPaint(node, snap);
+  }, true, () => paintList([]));
+  pjListMount();
   view.querySelectorAll('[data-loose]').forEach((el) => el.addEventListener('change', async () => {
     const folder = el.dataset.loose;
     const v = el.value;
@@ -2720,7 +2791,7 @@ const pjSearchHead = (site, href, many) => (many ? `<div class="pj-tvs-h"><a cla
 
 function pjGscSite(s, many) {
   const head = pjSearchHead(s.site, gsHref(s.site, '7d'), many || s.missing);
-  if (s.missing) return `<div class="pj-tvs">${head}<div class="pj-tvs-m">GSC 读不到，没有归档。要在这个站的 GSC → 设置 → 用户和权限，把只读服务账号加成“受限”用户</div></div>`;
+  if (s.missing) return `<div class="pj-tvs">${head}<div class="pj-tvs-m">这个站暂时没有 GSC 搜索归档。请在数据连接里核对站点和同步记录。</div></div>`;
   const n = s.now;
   const q = s.queries.map((x) => `<tr><td>${esc(x.query)}</td><td>${tvN(pjNum(x.clicks))}</td><td>${tvN(pjNum(x.impressions))}</td><td>${gscPos(x.position)}</td></tr>`).join('');
   return `<div class="pj-tvs">${head}
@@ -2740,30 +2811,53 @@ function pjBingSite(s, prevTo, many) {
 }
 
 async function pjSearchFill(d) {
-  const boxes = { google: $('[data-pj-google]'), bing: $('[data-pj-bing]') };
-  if (!boxes.google) return;
-  const [google, bing] = await Promise.allSettled([
-    api(`/api/gsc/projects?days=${PJ_TV_DAYS}`),
-    api('/api/bing/overview?range=7d'),
-  ]);
-  if (!document.contains(boxes.google)) return;
-  const paint = (key, title, data, href, body, note) => {
-    boxes[key].hidden = false;
-    boxes[key].innerHTML = `${pjHd(title, `${esc(gscMd(data.from))} – ${esc(gscMd(data.to))}`, href ? `<a class="text-btn" href="${href}">看报告</a>` : '')}${body}
-      <details class="kb-fold"><summary>怎么算的</summary><p class="pj-tvs-m">${note}</p></details>`;
-  };
-  const g = google.value;
-  const gs = g?.available ? g.projects[d.name] || [] : [];
-  if (gs.length) {
-    paint('google', 'Google 搜索', g, gs.length === 1 && !gs[0].missing ? gsHref(gs[0].site, '7d') : '', gs.map((s) => pjGscSite(s, gs.length > 1)).join(''),
-      '按太平洋时间分天，只算 Google 已经补完数的日子，所以比今天晚三四天，和总览同一段。箭头和再往前 7 天比。');
-  }
-  const b = bing.value;
-  const bs = b?.available ? [...b.sites, ...b.missing].filter((s) => s.project === d.name) : [];
-  if (bs.length) {
-    paint('bing', 'Bing 搜索', b, bs.length === 1 && bs[0].now ? bgHref(bs[0].site, '7d') : '', bs.map((s) => pjBingSite(s, b.prev_to, bs.length > 1)).join(''),
-      '按 UTC 分天。涨跌对比上一个 7 天。');
-  }
+  const sources = [
+    { key: 'google', to: 'gsc', title: 'Google 搜索', endpoint: `/api/gsc/projects?days=${PJ_TV_DAYS}`,
+      report: gsHref, rows: (data) => Object.hasOwn(data.projects, d.name) ? data.projects[d.name] : [],
+      render: (s, many) => pjGscSite(s, many),
+      emptyArchive: ['还没有 GSC 归档', '归档里还没有数据'],
+      note: '按太平洋时间分天，只算 Google 已经补完数的日子，所以比今天晚三四天，和总览同一段。箭头和再往前 7 天比。' },
+    { key: 'bing', to: 'bing', title: 'Bing 搜索', endpoint: '/api/bing/overview?range=7d',
+      report: bgHref, rows: (data) => data.sites.concat(data.missing).filter((s) => s.project === d.name),
+      render: (s, many, data) => pjBingSite(s, data.prev_to, many),
+      emptyArchive: ['还没有 Bing 归档', 'Bing 归档是空的'],
+      note: '按 UTC 分天。涨跌对比上一个 7 天。' },
+  ];
+  await Promise.all(sources.map(async ({ key, to, title, endpoint, report, rows, render, emptyArchive, note }) => {
+    const box = $(`[data-pj-${key}]`);
+    if (!box) return;
+    const settings = `<a class="text-btn" href="#/connect?to=${to}">查看数据连接</a>`;
+    const paint = (caption, body, actions = settings) => {
+      if (!document.contains(box)) return;
+      box.hidden = false;
+      box.innerHTML = pjHd(title, caption, actions) + body;
+    };
+    const show = (message, description) => paint('', `<p class="pj-tvs-m"><b>${message}</b> · ${description}</p>`);
+    show('正在读取', '正在查找此项目的搜索归档。');
+    try {
+      const data = await api(endpoint);
+      if (data?.available === false && emptyArchive.includes(data.reason)) {
+        show('暂无搜索归档', '可在数据连接里核对站点匹配和同步进度。');
+        return;
+      }
+      if (data?.available !== true) throw Error();
+      const sites = rows(data);
+      if (!sites.length) {
+        show('未匹配到项目', '现有搜索归档里没有与此项目对应的站点。');
+        return;
+      }
+      const hasReport = (s) => s.now != null && !s.missing;
+      const date = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+      const caption = date(data.from) && date(data.to) ? `${gscMd(data.from)} – ${gscMd(data.to)}` : '';
+      const actions = sites.length === 1 && hasReport(sites[0])
+        ? `<a class="text-btn" href="${report(sites[0].site, '7d')}">看报告</a>`
+        : sites.every(hasReport) ? '' : settings;
+      paint(caption, sites.map((s) => render(s, sites.length > 1, data)).join('') +
+        `<details class="kb-fold"><summary>怎么算的</summary><p class="pj-tvs-m">${note}</p></details>`, actions);
+    } catch {
+      show('读取失败', '暂时无法读取搜索归档。可到数据连接检查状态后再试。');
+    }
+  }));
 }
 
 /** 右上的两块：等你做的、能交给 agent 的，各列最急的几件，能直接勾；全部在待办页 */

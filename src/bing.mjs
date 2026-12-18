@@ -78,8 +78,8 @@ function windowOf(a, range, { from: cf, to: ct, cmp, pf, pt } = {}) {
   if (range === 'custom') {
     if (!DATE.test(cf || '') || !DATE.test(ct || '') || cf > ct) throw new BingError('自定义时间段要写开始和结束日期（YYYY-MM-DD），开始不能晚于结束');
     from = cf;
-    to = ct > latest ? latest : ct;
-    if (from > to) from = to;
+    // Do not substitute an earlier date when the whole requested window is unarchived.
+    to = cf > latest ? ct : ct > latest ? latest : ct;
     if (daysBetween(from, to) > 800) throw new BingError('时间段太长');
   } else if (range.endsWith('d')) from = addDays(to, -(Number(range.slice(0, -1)) - 1));
   else from = addDays(addMonths(to, -Number(range.slice(0, -1))), 1);
@@ -107,18 +107,23 @@ const pack = (r) => ({
   ctr: r?.impressions ? r.clicks / r.impressions : null,
 });
 
-/** 每天的序列：没数据的日子补 0；这个站在 Bing 有数据之前的日子是 null（图上断开，不算 0） */
-function fill(keys, rows, first) {
-  const by = new Map(rows.map((r) => [r.t, r]));
-  return keys.map((t) => (first && t >= first ? { t, ...pack(by.get(t)) } : { t, clicks: null, impressions: null, ctr: null }));
+// No stored provider row is unknown. Explicit zero-valued rows remain zero.
+function fill(keys, rows) {
+  const by = new Map(rows.map(r => [r.t, r]));
+  return keys.map(t => ({ t, ...(by.has(t) ? pack(by.get(t)) : unknown()) }));
 }
+const unknown = () => ({ clicks: null, impressions: null, ctr: null });
+const coverageOf = series => ({ archived: series.filter(p => p.clicks !== null && p.impressions !== null).length, requested: series.length });
 const sum = (series) => {
   const t = { clicks: 0, impressions: 0 };
+  let observed = false;
   for (const p of series) {
-    t.clicks += p.clicks ?? 0;
-    t.impressions += p.impressions ?? 0;
+    if (p.clicks === null || p.impressions === null) continue;
+    observed = true;
+    t.clicks += p.clicks;
+    t.impressions += p.impressions;
   }
-  return pack(t);
+  return observed ? pack(t) : unknown();
 };
 
 function firstDates(a) {
@@ -166,7 +171,8 @@ function checkSite(a, raw) {
  * 流量页的 Bing 总览：每个在运营的站一张卡。range 只有 7d / 30d / 3m。
  * { available, range, from, to, prev_from, prev_to, updated_at, sites: [{ site, project, now, prev, series, top, first_date }], missing: [{ site, project, waiting? }] }
  */
-export async function bingOverview({ range = '7d', coverage = false } = {}) {
+export async function bingOverview({ range = '7d', coverage = false, refresh = true } = {}) {
+  if (refresh) await refreshGfsRegistry({maxWait: 1800});
   const r = ['7d', '30d', '3m'].includes(range) ? range : '7d';
   return withArchive((a) => {
     const w = windowOf(a, r);
@@ -201,7 +207,8 @@ export async function bingOverview({ range = '7d', coverage = false } = {}) {
         missing.push(item);
         continue;
       }
-      const series = fill(w.keys, now.get(site) || [], first.get(site));
+      const series = fill(w.keys, now.get(site) || []);
+      const prevSeries = fill(w.prev_keys, prev.get(site) || []);
       const top = tops.get(site);
       const all = totals.get(site) ?? 0;
       sites.push({
@@ -209,7 +216,9 @@ export async function bingOverview({ range = '7d', coverage = false } = {}) {
         project: owner[site] || null,
         ...(latestBySite ? { latest_data_date: latestBySite.get(site) || null } : {}),
         now: sum(series),
-        prev: sum(fill(w.prev_keys, prev.get(site) || [], first.get(site))),
+        prev: sum(prevSeries),
+        coverage: coverageOf(series),
+        prev_coverage: coverageOf(prevSeries),
         series,
         top: top ? { query: top.key, clicks: top.clicks, impressions: top.impressions, share: all ? top.clicks / all : null } : null,
         first_date: first.get(site),
@@ -233,8 +242,8 @@ export async function bingSite({ site: raw, range = '3m', from, to, cmp, pf, pt 
     const w = windowOf(a, r, { from, to, cmp: c, pf, pt });
     const first = a.db.prepare('select min(date) as d, max(date) as l from site_daily where site = ?').get(site);
     const rows = (f, t) => a.db.prepare('select date as t, clicks, impressions from site_daily where site = ? and date between ? and ?').all(site, f, t);
-    const series = fill(w.keys, rows(w.from, w.to), first.d);
-    const prevSeries = fill(w.prev_keys, rows(w.prev_from, w.prev_to), first.d);
+    const series = fill(w.keys, rows(w.from, w.to));
+    const prevSeries = fill(w.prev_keys, rows(w.prev_from, w.prev_to));
     const meta = a.db.prepare('select bing_url, error from site_meta where site = ?').get(site) || {};
     const weeks = weeksOf(a, site, w.from, w.to);
     return {
@@ -246,6 +255,8 @@ export async function bingSite({ site: raw, range = '3m', from, to, cmp, pf, pt 
       ...strip(w),
       now: sum(series),
       prev: sum(prevSeries),
+      coverage: coverageOf(series),
+      prev_coverage: coverageOf(prevSeries),
       series,
       ...(c && { prev_series: prevSeries }),
       first_date: first.d,
@@ -266,6 +277,7 @@ const likeArg = (v) => `%${String(v).replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
  * weeks 是实际算进来的那几周 { from, to, n }，一周都没有时是 null、rows 为空
  */
 export async function bingTable({ site: raw, range = '3m', from, to, cmp, pf, pt, dim = 'query', q = '', sort, dir, offset = 0, limit = 10 } = {}) {
+  await refreshGfsRegistry({maxWait: 1800});
   const r = rangeOf(range);
   const c = cmpOf(cmp);
   if (!DIMS.includes(dim)) throw new BingError('dim 只能是 query / page（设备、国家 Bing 接口不给）');

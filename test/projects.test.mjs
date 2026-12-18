@@ -157,7 +157,7 @@ test('项目进度接口', async (t) => {
   assert.deepEqual(by.blue.folders.map((f) => f.folder), ['widget（Blue)']);
   assert.deepEqual(by.quietone.status, { kind: 'quiet', label: '10 天没动' });
   assert.equal(by.quietone.quiet, 10);
-  assert.deepEqual(by['井然管家'].status, { kind: 'idle', label: '还没有动静' });
+  assert.deepEqual(by['井然管家'].status, { kind: 'idle', label: '暂无活动记录' });
   assert.deepEqual(o.loose.map((l) => l.folder), ['random-tool']);
   assert.equal(o.loose[0].git, 1);
   assert.deepEqual(o.stages, ['想法', '开发中', '已上线', '推广中', '维护', '暂停']);

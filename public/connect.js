@@ -210,18 +210,19 @@ function cnSync(src, c, node) {
     if (!s.ok) line = `${when}，<b>出错了</b>：${esc(s.error || '')}`;
     else if (s.skipped) line = `${when} · 另一个同步正在跑，这次跳过了。`;
     else if (s.sites === 0) line = `${when} · 未匹配可同步的运营站点，不代表搜索流量是 0。先点“试一下”核对域名与授权。`;
+    else if (s.rows === 0) line = `${when} · 已请求数据源，但没有新增归档记录，不代表零流量。`;
     else if (Number.isSafeInteger(s.sites) && s.sites > 0) line = `${when} · 处理了 ${s.sites} 个站；到搜索报表核对实际归档日期。`;
     else line = `${when} · 未返回站点统计，先查看搜索报表或再试一次。`;
   } else line = `还没同步过。${src === 'gsc' ? '第一次要往回补 16 个月，几分钟' : '第一次把 Bing 给的几个月都拉下来，一两分钟'}。`;
   const missing = s.missing?.length ? `<br>${src === 'gsc' ? 'GSC 读不到、没拉的' : 'Bing 里没有或没验证、没拉的'}：${s.missing.map(esc).join('、')}` : '';
-  const auto = s.auto ? `inf-agent 开着时${esc(s.every)}自动拉一次。` : '';
+  const auto = s.auto ? `inf-agent 开着时${esc(s.every)}自动拉一次。` : '自动同步未开启；可以先点「现在同步」读取首批数据。';
   const btn = c.can_sync ? `<button type="button" class="btn small" data-cn-sync="${src}"${s.running ? ' disabled' : ''}>现在同步</button>` : '';
   return `<div class="st-row cn-sync" id="cnSync-${src}">${btn}<span class="st-hint">${line}${missing}${line && auto ? '<br>' : ''}${auto}</span></div>`;
 }
 
 function cnSearchHeader(key, title, c) {
   const label = {
-    demo: '示例归档', archive_ready: '归档有数据', archive_unavailable: '归档暂无数据',
+    demo: '示例归档', archive_ready: '归档有数据', history_only: '仅历史归档，未设取数凭据', archive_unavailable: '归档暂无数据',
     not_configured: '未配置', configured: '已配置，未验证',
     waiting_archive: '站点已匹配，待入库', unmatched: '没有匹配的运营站点',
     authorization_failed: '授权被拒或凭证无效', check_failed: '上次检查未通过',
@@ -233,10 +234,11 @@ function cnSearchHeader(key, title, c) {
 function cnSearchCoverage(src, c) {
   const a = c.archive;
   if (!a?.latest_data_date) return '<p class="st-hint cn-source-note">还未看到已入库的日期；未入库不等于零流量。</p>';
-  const rows = (a.coverage || []).map(r => `<li><a href="#/${src}/${encodeURIComponent(r.site)}">${esc(r.site)}</a><time datetime="${esc(r.latest_data_date)}">${esc(r.latest_data_date)}</time></li>`).join('');
+  const stale = date => Date.now() - Date.parse(date + 'T00:00:00Z') > ((src === 'gsc' ? 7 : 14) + 1) * 864e5;
+  const rows = (a.coverage || []).map(r => `<li><a href="#/${src}/${encodeURIComponent(r.site)}">${esc(r.site)}</a><time datetime="${esc(r.latest_data_date)}">${esc(r.latest_data_date)}${stale(r.latest_data_date) ? ' · 日期较旧' : ''}</time></li>`).join('');
   const live = !c.configured && c.from === 'own'
     ? '这是已有的历史归档，当前没有配置自动取数凭证。'
-    : '这是归档中实际存有记录的最后一天，不等于最新可用日期。';
+    : '这是归档中实际存有记录的最后一天，不等于最新可用日期。日期较旧不代表流量为零。';
   return `<div class="cn-coverage"><b>归档最新有数据：<time datetime="${esc(a.latest_data_date)}">${esc(a.latest_data_date)}</time></b>
     <p class="st-hint">${live}${src === 'gsc' ? ' Google 最近的日期可能尚未定稿。' : ' Bing 的搜索词按周更新。'}</p>
     ${rows ? `<details><summary>看各站最新日期（最多 30 个）</summary><ul>${rows}</ul></details>` : ''}</div>`;
@@ -330,13 +332,14 @@ function cnGfsCard(g = {}) {
   const status = g.status || 'not_configured';
   const labels = {
     demo: '示例，不查生产', not_configured: '未配置', unselected: '已配置，待选站点',
-    loading: '正在核对站点', ready: '已核对站点', partial: '部分站点待核对', unavailable: '暂未读到已选站点',
+    loading: '正在核对站点', ready: '已核对站点', partial: '部分站点待核对', unavailable: '暂未读到已选站点', authorization_failed: 'GFS 授权被拒',
   };
   const ready = status === 'ready' || (status === 'partial' && g.usable > 0);
   const body = ready ? `已核对 ${g.usable} 个可用站点${g.unavailable > 0 ? `，${g.unavailable} 个待核对` : ''}。打开选定站点查看它的 PVUV 访客统计。`
     : status === 'demo' ? '示例不会连接真实 GFS 引擎。'
       : status === 'unselected' ? '前往工作区，选择要同步的站点。'
         : status === 'loading' ? '正在核对选中的站点，请稍后刷新。'
+          : status === 'authorization_failed' ? 'GFS 拒绝了当前网关凭据，请核对用于读取引擎的独立凭据和访问范围。'
           : status === 'unavailable' ? '此次未读到可用站点，并不代表站点或访问量为零。'
             : '前往工作区连接 GFS。选中的可用站点会自动加入，无需再手动加站。';
   return `<section class="st-card cn-card cn-gfs" id="cn-gfs">

@@ -127,3 +127,17 @@ test('Audio pilot separates attribution, export entry and download initiation fo
   const reached=await readAudioOpsFunnel(p,mock({...replies,pvuv_report:{...replies.pvuv_report,options:{mode:'reached',traffic:'clean'}}}));
   assert.equal(reached.status,'error');
 });
+
+
+test('a gateway HTTP authorization rejection does not look like missing traffic', async () => {
+  for (const status of [401,403]) {
+    let count = 0;
+    const fetch = async () => {
+      count++;
+      return new Response('private diagnostic', {status});
+    };
+    const r = await readGfsPortfolio({env},{fetch});
+    assert.deepEqual(r, {engines:[],sites:[],status:'error',reason:'gfs_authorization_failed'});
+    assert.equal(count, 1);
+  }
+});

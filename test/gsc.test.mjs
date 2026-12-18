@@ -269,7 +269,8 @@ test('GSC 总览：按天补齐没数据的日子，按点击排，暂停的不�
   const [a, two] = d.sites;
   assert.equal(a.project, 'demoimg');
   assert.equal(a.series.length, 7);
-  assert.deepEqual(a.series[1], { t: '2026-11-16', clicks: 0, impressions: 0, ctr: null, position: null });
+  assert.deepEqual(a.series[1], { t: '2026-11-16', clicks: null, impressions: null, ctr: null, position: null });
+  assert.deepEqual(a.coverage, {archived:6,requested:7});
   assert.equal(a.now.clicks, 8 + 10 + 11 + 12 + 13 + 14);
   assert.equal(a.now.position, 5);
   assert.equal(a.prev.clicks, 1 + 2 + 3 + 4 + 5 + 6 + 7);
@@ -292,7 +293,7 @@ test('GSC 总览：24 小时按最新那个整点往回 24 个小时，和再往
   assert.equal(a.incomplete_from, '2026-11-22T20:00:00Z');
   assert.equal(a.top.query, 'nano banana');
   const two = d.sites.find((s) => s.site === 'demoimg-two.app');
-  assert.equal(two.now.clicks, 0); // 没有按小时的数据，补 0
+  assert.equal(two.now.clicks, null); // 没有按小时的数据，不是零
   // 归档里还没有按小时的表：说清楚，不报 500
   process.env.JOT_GSC_DB = path.join(tmp, 'gsc.sqlite');
   await assert.rejects(gscOverview({ range: '24h' }), (e) => e.status === 404);
@@ -387,9 +388,29 @@ test('site_search 工具：站名认得出，两边各写各的，读不到只�
 
   const word = await searchTool({ site: 'DEMOIMG.ai', engine: 'google', q: 'nano' });
   assert.match(word, /含“nano”的查询词（共 2 个）/);
-  assert.match(word, /点击 96（前一段 0）/, '前一段是 0 只写 0');
+  assert.match(word, /点击 96（前一段 -）/, '没有前一段记录，不显示为 0');
   assert.ok(!word.includes('Bing 搜索') && !word.includes('点击最多的网页'), '只看 Google；筛了词就不列网页');
   assert.match(await searchTool({ site: 'demo3d.ai', engine: 'google' }), /Google 搜索：读不到（demo3d\.ai 没有 GSC 归档/);
   await assert.rejects(searchTool({ site: 'nope' }), /站点档案里没有“nope”/);
   await assert.rejects(searchTool({}), /请用 site 写站点域名/);
+});
+
+
+test('GSC explicitly stored zero differs from an unarchived future day', async () => {
+  await useFull();
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(FULL);
+  db.prepare('insert into site_daily values (?, ?, 0, 0, 0, 0)').run('demoimg-two.app','2026-11-19');
+  try {
+    const d = await gscSite({site:'demoimg-two.app',range:'custom',from:'2026-11-19',to:'2026-11-20',cmp:true});
+    assert.deepEqual(d.series.map(r=>r.clicks),[0,null]);
+    assert.equal(d.now.clicks,0);
+    assert.deepEqual(d.coverage,{archived:1,requested:2});
+    assert.equal(d.prev.clicks,null);
+    const f = await gscSite({site:'demoimg-two.app',range:'custom',from:'2026-11-28',to:'2026-11-29'});
+    assert.deepEqual(f.series.map(r=>[r.t,r.clicks]),[['2026-11-28',null],['2026-11-29',null]]);
+  } finally {
+    db.prepare('delete from site_daily where site = ? and date = ?').run('demoimg-two.app','2026-11-19');
+    db.close();
+  }
 });

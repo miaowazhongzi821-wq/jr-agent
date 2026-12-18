@@ -199,7 +199,7 @@ async function bgLoad() {
   }
   BG.data = d;
   $('.gs-pj').innerHTML = d.project ? `项目 <a href="#/projects/${encodeURIComponent(d.project)}">${esc(d.project)}</a>` : '';
-  $('.bg-upd').textContent = d.updated_at ? `上次更新：${gsAge(d.updated_at)}，数据到 ${gsDay(d.to)}` : '';
+  $('.bg-upd').textContent = [d.updated_at && `上次更新：${gsAge(d.updated_at)}`, d.last_date && `归档到 ${gsDay(d.last_date)}`, gsCoverageText(d)].filter(Boolean).join(' · ');
   $('[data-bg-open]').href = bgBingUrl(d.bing_url);
   bgBar();
   bgTiles();
@@ -217,7 +217,7 @@ function bgTiles() {
     return `<button class="bg-tile gs-${m.k}${on ? ' on' : ''}" data-bg-m="${m.k}" aria-pressed="${on}" title="${esc(m.tip)}">
       <span class="bg-tl"><i class="gs-cb">${on ? GS_ICON.check : ''}</i>${m.label}</span>
       <b${m.cnt ? tvTitle(gsInt(v)) : ''}>${gsN(m, gsTileVal(m, v))}</b>
-      <span class="bg-td">${gsDelta(m, v, d.prev[m.k])}<span>${bgVs()} ${gsN(m, gsTileVal(m, d.prev[m.k]))}</span></span>
+      <span class="bg-td">${gsDelta(m, v, gsCompare(d,m.k))}<span>${bgVs()} ${gsN(m, gsTileVal(m, d.prev[m.k]))}</span></span>
     </button>`;
   }).join('');
 }
@@ -244,7 +244,7 @@ function bgChart() {
   gsPlot(box, {
     series: d.series,
     sel,
-    prev: d.prev_series || null,
+    prev: d.prev_series?.length === d.series.length && !gsIncomplete(d.coverage) && !gsIncomplete(d.prev_coverage) ? d.prev_series : null,
     key: (p) => gsKeyText('day', p.t),
     prevKey: (p) => `${gsKeyText('day', p.t)}（${vs}）`,
     prevNote: `虚的淡线是${vs}`,

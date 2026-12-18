@@ -16,6 +16,7 @@ import { AICODING, addDays, config, DATA, localDate } from './config.mjs';
 import { buildFeed, latestOf } from './pj-feed.mjs';
 import { redact } from './redact.mjs';
 import { registrySite, registrySites } from './registry.mjs';
+import { canonicalSiteDomain } from './gfs-site-registry.mjs';
 import { capturedDate, firstLine } from './store.mjs';
 
 export const STAGES = ['想法', '开发中', '已上线', '推广中', '维护', '暂停'];
@@ -206,9 +207,8 @@ function guessDomain(d, names, s, folders) {
  * 代码文件夹在项目页手动归过的按手动的（归成“不算项目”也照办）；档案写了项目的用档案的；都没有就按名字认。
  * 还是对不上、又在运营的站，自己算一个项目：档案写了项目名就用那个，没写用域名。暂停的站不自动加。
  */
-function siteOwners(s) {
+function siteOwners(s, regs = registrySites()) {
   const own = ownNames(s);
-  const regs = registrySites();
   const folders = regs.length ? topFolders() : [];
   const of = new Map();
   const auto = [];
@@ -293,7 +293,8 @@ async function gather(index) {
   const today = localDate();
   const start = addDays(today, -(WINDOW - 1));
   const s = readSettings();
-  const names = projectNames(s);
+  const registry = registrySites();
+  const { names, of } = siteOwners(s, registry);
   const resolve = makeResolver(s, names);
   const buckets = new Map();
   const get = (name) => {
@@ -332,7 +333,7 @@ async function gather(index) {
     const n = d.project && (names.includes(d.project) ? d.project : matchName(d.project, names));
     if (n) get(n).asks.push({ summary: safe(d.summary), days_open: d.days_open });
   }
-  return { today, s, names, of: siteOwners(s).of, buckets, loose, zh: commitZh() };
+  return { today, s, names, of, registry, buckets, loose, zh: commitZh() };
 }
 
 /** 最近 30 天的动态：一件事一条（pj-feed.mjs） */
@@ -346,10 +347,10 @@ function summarize(b, { today, s, of }, feed) {
   const overdue = b.todos.filter((t) => t.due && t.due < today).length;
   const status = overdue
     ? { kind: 'over', label: `过期 ${overdue} 件` }
-    : quiet === null ? { kind: 'idle', label: '还没有动静' }
+    : quiet === null ? { kind: 'idle', label: '暂无活动记录' }
     : quiet <= 7 ? { kind: 'active', label: '在推进' }
     : quiet <= 30 ? { kind: 'quiet', label: `${quiet} 天没动` }
-    : { kind: 'idle', label: '停了' };
+    : { kind: 'idle', label: `${quiet} 天无活动记录` };
   // 干活波动：哪天动了几下，分 [提交, 对话, 记录, 办完的待办]；没动的日子不列。和日历看板一样数
   const acts = {};
   for (const x of all) if (x.date <= today) (acts[x.date] ??= [0, 0, 0, 0])[ACT[x.kind]] += 1;
@@ -383,7 +384,22 @@ const RANK = { over: 0, active: 1, quiet: 2, idle: 3 };
 /** 项目列表：有过期的排前面，然后按最后动的时间 */
 export async function projectsOverview(index) {
   const g = await gather(index);
-  const list = [...g.buckets.values()].map((b) => summarize(b, g, feedOf(b, g)));
+  const local = siteOwners(g.s, g.registry.filter(r => !r.gfsOnly));
+  const localNames = new Set([...local.names, ...local.of.values()]);
+  const gfs = new Map();
+  for (const r of g.registry) {
+    const name = g.of.get(r.domain);
+    if (name && r.gfs) {
+      if (!gfs.has(name)) gfs.set(name, []);
+      gfs.get(name).push({ engineId:r.gfs.engineId, siteId:r.gfs.siteId, domain:canonicalSiteDomain(r.domain) });
+    }
+  }
+  const list = [...g.buckets.values()].map((b) => {
+    const refs = gfs.get(b.name);
+    const hasLocal = localNames.has(b.name) || b.rows.length || b.entries.length || b.tasks.length ||
+      b.todos.length || b.folders.size || b.asks.length || Object.hasOwn(g.s.meta, b.name);
+    return { ...summarize(b, g, feedOf(b, g)), ...(refs?.length ? { gfs_refs:refs, gfs_projection_only: !hasLocal } : {}) };
+  });
   const visible = list
     .filter((p) => !p.hidden)
     .sort((a, b) => RANK[a.status.kind] - RANK[b.status.kind] || String(b.last || '').localeCompare(String(a.last || '')) || a.name.localeCompare(b.name));
@@ -396,7 +412,7 @@ export async function projectsOverview(index) {
     })
     .filter((l) => l.last >= since)
     .sort((a, b) => b.last.localeCompare(a.last));
-  return { today: g.today, projects: visible, hidden: list.filter((p) => p.hidden).map((p) => p.name), loose, stages: STAGES, names: g.names };
+  return { today: g.today, projects: visible, hidden: list.filter((p) => p.hidden).map((p) => p.name), hidden_gfs_refs: list.filter(p=>p.hidden).flatMap(p=>p.gfs_refs || []), loose, stages: STAGES, names: g.names };
 }
 
 /** 一个项目的详情：最近 30 天的动态（一件事一条）、待办、记录、待拍板、算进来的文件夹 */

@@ -107,7 +107,10 @@ export function refreshGfsRegistry({ maxWait = Infinity } = {}) {
       const { readGfsPortfolio } = await import('../integrations/dot-mcp/gfs-portfolio.mjs');
       const inventory = await readGfsPortfolio();
       if (started !== generation) return;
-      if (!['ready', 'partial'].includes(inventory.status)) { status = 'unavailable'; return; }
+      if (!['ready', 'partial'].includes(inventory.status)) {
+        status = inventory.reason === 'gfs_authorization_failed' ? 'authorization_failed' : 'unavailable';
+        return;
+      }
       const rows = projectGfsRegistry(chosen, inventory);
       last = { key, rows, until: Date.now() + ttl };
       status = inventory.status;

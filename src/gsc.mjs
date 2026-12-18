@@ -95,8 +95,8 @@ function windowOf(a, range, { from: cf, to: ct } = {}) {
   if (range === 'custom') {
     if (!DATE.test(cf || '') || !DATE.test(ct || '') || cf > ct) throw new GscError('自定义时间段要写开始和结束日期（YYYY-MM-DD），开始不能晚于结束');
     from = cf;
-    to = ct > latest ? latest : ct;
-    if (from > to) from = to;
+    // Do not substitute an earlier date when the whole requested window is unarchived.
+    to = cf > latest ? ct : ct > latest ? latest : ct;
     if (daysBetween(from, to) > 800) throw new GscError('时间段太长');
   } else if (range.endsWith('d')) from = addDays(to, -(Number(range.slice(0, -1)) - 1));
   else from = addMonths(to, -Number(range.slice(0, -1)));
@@ -114,19 +114,24 @@ const pack = (r) => ({
   position: r?.impressions ? r.pw / r.impressions : null,
 });
 
-// 按 key（日期或小时）合计好的行补成连续的序列，没数据的日子是 0
+// No stored provider row is unknown. Explicit zero-valued rows remain zero.
 function fill(keys, rows) {
-  const by = new Map(rows.map((r) => [r.t, r]));
-  return keys.map((t) => ({ t, ...pack(by.get(t)) }));
+  const by = new Map(rows.map(r => [r.t, r]));
+  return keys.map(t => ({ t, ...(by.has(t) ? pack(by.get(t)) : unknown()) }));
 }
+const unknown = () => ({ clicks: null, impressions: null, ctr: null, position: null });
+const coverageOf = series => ({ archived: series.filter(p => p.clicks !== null && p.impressions !== null).length, requested: series.length });
 const sum = (series) => {
   const t = { clicks: 0, impressions: 0, pw: 0 };
+  let observed = false;
   for (const p of series) {
+    if (p.clicks === null || p.impressions === null) continue;
+    observed = true;
     t.clicks += p.clicks;
     t.impressions += p.impressions;
     if (p.position !== null) t.pw += p.position * p.impressions;
   }
-  return pack(t);
+  return observed ? pack(t) : unknown();
 };
 
 const likeArg = (v) => `%${String(v).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -223,7 +228,8 @@ async function withArchive(fn, empty) {
  * settled：只算 GSC 已经补完数的日子（7d 就是补完数的最后 7 天），要和前一段比涨跌时用。
  * 站点按点击、再按展示排。missing 是档案里在运营、但归档里没有的（多半是 GSC 读不到）
  */
-export async function gscOverview({ range = '7d', from, to, settled = false, coverage = false } = {}) {
+export async function gscOverview({ range = '7d', from, to, settled = false, coverage = false, refresh = true } = {}) {
+  if (refresh) await refreshGfsRegistry({maxWait: 1800});
   const r = rangeOf(range);
   return withArchive((a) => {
     const { live, owner } = liveOwners();
@@ -257,6 +263,7 @@ export async function gscOverview({ range = '7d', from, to, settled = false, cov
         continue;
       }
       const series = fill(w.keys, now.get(site) || []);
+      const prevSeries = fill(w.prev_keys, prev.get(site) || []);
       const total = sum(series);
       const top = tops.get(site);
       const m = metaOf(a, site);
@@ -265,7 +272,9 @@ export async function gscOverview({ range = '7d', from, to, settled = false, cov
         project: owner[site] || null,
         ...(latestBySite ? { latest_data_date: latestBySite.get(site) || null } : {}),
         now: total,
-        prev: sum(fill(w.prev_keys, prev.get(site) || [])),
+        prev: sum(prevSeries),
+        coverage: coverageOf(series),
+        prev_coverage: coverageOf(prevSeries),
         series,
         top: top ? { query: top.key, clicks: top.clicks, share: total.clicks ? top.clicks / total.clicks : null } : null,
         incomplete_from: (hour ? m.incomplete_hour : m.incomplete_date) || null,
@@ -301,11 +310,14 @@ export async function gscSite({ site: raw, range = '28d', from, to, f, cmp = fal
       filter: filter && { ...filter, label: filterLabel(filter) },
       now: sum(series),
       prev: sum(prevSeries),
+      coverage: coverageOf(series),
+      prev_coverage: coverageOf(prevSeries),
       series,
       ...(cmp && { prev_series: prevSeries }),
       incomplete_from: (w.unit === 'hour' ? m.incomplete_hour : m.incomplete_date) || null,
       hourly_error: m.hourly_error || null,
       first_date: a.db.prepare('select min(date) as d from site_daily where site = ?').get(site)?.d || null,
+      latest_data_date: a.db.prepare('select max(date) as d from site_daily where site = ?').get(site)?.d || null,
       updated_at: updatedAt(a),
     };
   }, {});
@@ -341,6 +353,7 @@ function filterLabel(f) {
  * { dim, rows: [{ key, label?, code?, clicks, impressions, ctr, position, prev? }], total, offset, limit, unavailable? }
  */
 export async function gscTable({ site: raw, range = '28d', from, to, f, dim = 'query', q = '', sort, dir, offset = 0, limit = 10, cmp = false } = {}) {
+  await refreshGfsRegistry({maxWait: 1800});
   const r = rangeOf(range);
   const filter = parseFilter(f);
   if (![...DIMS, 'date'].includes(dim)) throw new GscError('dim 只能是 query / page / country / device / date');

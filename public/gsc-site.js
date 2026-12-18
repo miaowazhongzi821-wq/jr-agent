@@ -155,7 +155,7 @@ function gsSparkAxis(m, s, side, key) {
 }
 function gsSpark(pts, sel, { area = false, when = (p) => gsMD(p.t), axes = 0 } = {}) {
   const n = pts.length;
-  if (!n) return '<div class="dv-chart none">没有数据</div>';
+  if (!n || !pts.some(p=>sel.some(m=>p[m.k] != null))) return '<div class="dv-chart none">没有可显示的归档记录</div>';
   const x = (i) => ((i + 0.5) / n) * 100;
   const ok = (v) => v !== null && v !== undefined;
   const scaled = sel.length <= axes ? gsSparkScales(pts, sel) : null;
@@ -218,13 +218,22 @@ function gsSpark(pts, sel, { area = false, when = (p) => gsMD(p.t), axes = 0 } =
 
 const gsWhen = (d) => (p) => (d.unit === 'hour' ? gsKeyText('hour', p.t) : gsMD(p.t));
 
+const gsIncomplete = c => c && c.archived !== c.requested;
+const gsCompare = (d, metric) => gsIncomplete(d.coverage) || gsIncomplete(d.prev_coverage) ? null : d.prev?.[metric];
+function gsCoverageText(d) {
+  if (!gsIncomplete(d.coverage) && !gsIncomplete(d.prev_coverage)) return '';
+  if (d.coverage?.archived === 0) return '所选时段尚无已存档记录，不等于零流量。';
+  if (!gsIncomplete(d.coverage)) return '上一段归档不全，暂不比较。';
+  const unit = d.unit === 'hour' ? '小时' : '天';
+  return `仅有 ${d.coverage.archived}/${d.coverage.requested} ${unit}的归档记录，只合计已有记录，不做涨跌对比。`;
+}
 function gsCard(s, d, sel, cfg = GS_OV.gsc) {
   const q = esc(`${s.site} ${s.project || ''}`.toLowerCase());
   const pj = s.project && s.project !== s.site ? `<span class="tv-pj">${esc(s.project)}</span>` : '';
   const n = s.now;
   const top = s.error ? `读不到：${esc(s.error)}` : s.top ? `${cfg.topLabel} ${esc(s.top.query)}${s.top.share === null ? '' : ` ${pjPct(s.top.share)}`}` : cfg.noTop;
   const m0 = sel[0];
-  const pv = (k) => s.prev?.[k];
+  const pv = (k) => gsCompare(s, k);
   // 选一项：和访客卡片一样一行大数；选几项：并排几列，每列带颜色标记
   const nums = sel.length === 1
     ? `<div class="tv-cf"><span class="tv-num"><b>${gsOvVal(m0, n[m0.k])}</b> ${m0.unit || GS_UNIT[m0.k]}</span>${gsDelta(m0, n[m0.k], pv(m0.k))}</div>`
@@ -233,6 +242,7 @@ function gsCard(s, d, sel, cfg = GS_OV.gsc) {
   return `<a class="tv-card gs-card" href="${cfg.href(s.site, d.range)}" data-q="${q}">
     <div class="tv-ch">${tvIcon(s.site)}<b class="tv-dom">${esc(s.site)}</b>${pj}</div>
     ${gsSpark(s.series, sel, { area: true, when: gsWhen(d), axes: 2 })}
+    ${gsCoverageText({...s,unit:d.unit}) ? `<div class="tv-cs">${gsCoverageText({...s,unit:d.unit})}</div>` : ''}
     ${nums}
     ${rest ? `<div class="tv-cs">${rest}</div>` : ''}
     <div class="tv-cs">${top}</div>
@@ -242,12 +252,12 @@ function gsCard(s, d, sel, cfg = GS_OV.gsc) {
 function gsRow(s, d, sel, cfg = GS_OV.gsc) {
   const q = esc(`${s.site} ${s.project || ''}`.toLowerCase());
   const cells = sel.map((m) => `<div class="dv-cell" data-l="${gsShort(m)}">
-      <b>${gsOvVal(m, s.now[m.k])}</b>${gsDelta(m, s.now[m.k], s.prev?.[m.k])}
+      <b>${gsOvVal(m, s.now[m.k])}</b>${gsDelta(m, s.now[m.k], gsCompare(s,m.k))}
       ${gsSpark(s.series, [m], { when: gsWhen(d) })}
     </div>`).join('');
   const top = s.top ? `<div class="dv-cell tv-src" data-l="${cfg.topLabel}"><b title="${esc(s.top.query)}">${esc(s.top.query)}</b><span class="dv-d">${s.top.share === null ? '' : pjPct(s.top.share)}</span></div>` : `<div class="dv-cell" data-l="${cfg.topLabel}"><span class="dv-d"${s.error ? ` title="${esc(s.error)}"` : ''}>${s.error ? '读不到' : '–'}</span></div>`;
   return `<a class="dv-row" href="${cfg.href(s.site, d.range)}" data-q="${q}">
-    <div class="dv-name"><b>${tvIcon(s.site)}${esc(s.site)}</b>${s.project && s.project !== s.site ? `<span>${esc(s.project)}</span>` : ''}</div>
+    <div class="dv-name"><b>${tvIcon(s.site)}${esc(s.site)}</b>${s.project && s.project !== s.site ? `<span>${esc(s.project)}</span>` : ''}${gsCoverageText({...s,unit:d.unit}) ? `<span>${gsCoverageText({...s,unit:d.unit})}</span>` : ''}</div>
     ${cells}${top}
   </a>`;
 }
@@ -288,10 +298,12 @@ function gsOvPaint(d, src) {
   let lede;
   if (cfg.lede) lede = cfg.lede(d, by);
   else {
-    const now = d.sites.reduce((a, s) => a + s.now.clicks, 0);
+    const recorded = d.sites.filter(s => s.now.clicks !== null);
+    const partial = d.missing.length > 0 || d.sites.some(s=>gsIncomplete(s.coverage) || gsIncomplete(s.prev_coverage));
+    const now = recorded.reduce((a, s) => a + s.now.clicks, 0);
     const prev = d.sites.reduce((a, s) => a + s.prev.clicks, 0);
     const impr = d.sites.reduce((a, s) => a + s.now.impressions, 0);
-    lede = `<b>${d.sites.length}</b> 个站点，${cfg.rangeText[d.range]}（${esc(gsSpan(d))}${d.unit === 'hour' ? '，本机时间' : ''}）${cfg.engine}的点击加起来 <b>${tvN(gsInt(now))}</b>，比再往前一段 ${dvDelta({ tk: 'v' }, { v: now }, { v: prev })}；展示 <b>${tvN(gsBig(impr))}</b>。按${gsShort(by)}排。`;
+    lede = `<b>${d.sites.length}</b> 个站点，${cfg.rangeText[d.range]}（${esc(gsSpan(d))}${d.unit === 'hour' ? '，本机时间' : ''}）${cfg.engine}：${recorded.length ? `已归档的点击 <b>${tvN(gsInt(now))}</b>；展示 <b>${tvN(gsBig(impr))}</b>。` : '所选时段尚无已存档记录，不等于零流量。'}${partial ? '部分站点或日期缺档，不做涨跌对比。' : recorded.length ? `比再往前一段 ${dvDelta({ tk: 'v' }, { v: now }, { v: prev })}。` : ''}按${gsShort(by)}排。`;
   }
   const mode = tvView();
   const q = $('[data-tv-q]')?.value || '';
@@ -306,8 +318,8 @@ function gsOvPaint(d, src) {
     body = `<div class="tv-grid">${shown.map((s) => gsCard(s, d, sel, cfg)).join('')}</div>`;
     if (folded.length) body += fold(0, cfg.foldLabel(folded.length), `<div class="tv-grid">${folded.map((s) => gsCard(s, d, sel, cfg)).join('')}</div>`);
   } else {
-    const quiet = shown.filter((s) => !nv(s, by.k));
-    const busy = shown.filter((s) => nv(s, by.k));
+    const quiet = shown.filter((s) => s.now?.[by.k] === 0 && !gsIncomplete(s.coverage));
+    const busy = shown.filter((s) => !quiet.includes(s));
     body = `<div class="dv-table">${hd}${busy.map((s) => gsRow(s, d, sel, cfg)).join('')}</div>`;
     if (quiet.length) body += fold(0, `这段时间没有${gsShort(by)}的 ${quiet.length} 个站`, `<div class="dv-table">${quiet.map((s) => gsRow(s, d, sel, cfg)).join('')}</div>`);
     if (folded.length) body += fold(quiet.length ? 1 : 0, cfg.foldLabel(folded.length), `<div class="dv-table">${folded.map((s) => gsRow(s, d, sel, cfg)).join('')}</div>`);
@@ -510,7 +522,7 @@ async function gsLoad() {
   }
   GS.data = d;
   $('.gs-pj').innerHTML = d.project ? `项目 <a href="#/projects/${encodeURIComponent(d.project)}">${esc(d.project)}</a>` : '';
-  $('.gs-upd').textContent = d.updated_at ? `上次更新：${gsAge(d.updated_at)}` : '';
+  $('.gs-upd').textContent = [d.updated_at && `上次更新：${gsAge(d.updated_at)}`, d.latest_data_date && `归档到 ${gsDay(d.latest_data_date)}`, gsCoverageText(d)].filter(Boolean).join(' · ');
   gsBar();
   gsTiles();
   gsChart();
@@ -525,7 +537,7 @@ function gsTiles() {
     return `<button class="gs-tile gs-${m.k}${on ? ' on' : ''}" data-gs-m="${m.k}" aria-pressed="${on}">
       <span class="gs-tl"><i class="gs-cb">${on ? GS_ICON.check : ''}</i>${m.label}</span>
       <b${m.cnt ? tvTitle(gsInt(v)) : ''}>${gsN(m, gsTileVal(m, v))}</b>
-      <span class="gs-td">${d.prev ? `${gsDelta(m, v, d.prev[m.k])}<span class="gs-tp">上一段 ${gsN(m, gsTileVal(m, d.prev[m.k]))}</span>` : ''}</span>
+      <span class="gs-td">${d.prev ? `${gsDelta(m, v, gsCompare(d,m.k))}<span class="gs-tp">上一段 ${gsN(m, gsTileVal(m, d.prev[m.k]))}</span>` : ''}</span>
     </button>`;
   }).join('');
 }
@@ -576,7 +588,7 @@ function gsChart() {
   gsPlot(box, {
     series: d.series,
     sel,
-    prev: d.prev_series || null,
+    prev: gsIncomplete(d.coverage) || gsIncomplete(d.prev_coverage) ? null : d.prev_series || null,
     inc: d.incomplete_from ? d.series.findIndex((p) => p.t >= d.incomplete_from) : -1,
     key: (p) => gsKeyText(d.unit, p.t),
     xl: gsXLabels(d),

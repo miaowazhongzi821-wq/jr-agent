@@ -15,6 +15,7 @@ const hostname = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{
 const goodName = x => typeof x === 'string' && x.length <= 120 && !/[\x00-\x1f\x7f]/.test(x) ? x : null;
 const count = x => Number.isSafeInteger(x) && x >= 0 ? x : null;
 const version = x => count(x) > 0 ? x : null;
+class GfsAuthorizationError extends Error {}
 const err = reason => ({ status: 'error', reason });
 const timestamp = x => {
   const t = typeof x === 'number' ? x : typeof x === 'string' && /^\d{4}-\d\d-\d\dT/.test(x) ? Date.parse(x) : NaN;
@@ -80,6 +81,7 @@ export async function publicGfsFetch(url, init) {
   });
 }
 async function session(url, token, fetcher, operation) {
+  let denied = false;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), LIMIT);
   const client = new Client({ name: 'jr-agent-gfs-portfolio-reader', version: '1.0.0' });
@@ -90,14 +92,23 @@ async function session(url, token, fetcher, operation) {
       if (target.href !== url.href) throw Error();
       const signal = init.signal ? AbortSignal.any([abort.signal, init.signal]) : abort.signal;
       const result = await fetcher(target, { ...init, redirect: 'error', signal });
+      if (result.status === 401 || result.status === 403) {
+        denied = true;
+        throw new GfsAuthorizationError();
+      }
       if (result.redirected || (result.status >= 300 && result.status < 400)) throw Error();
       return result;
     },
   });
   try {
     await client.connect(transport, { signal: abort.signal, timeout: LIMIT });
-    return await operation(async (name, args) => decode(await client.callTool(
+    const output = await operation(async (name, args) => decode(await client.callTool(
       { name, arguments: args }, undefined, { signal: abort.signal, timeout: LIMIT })));
+    if (denied) throw new GfsAuthorizationError();
+    return output;
+  } catch (e) {
+    if (denied) throw new GfsAuthorizationError();
+    throw e;
   } finally {
     clearTimeout(timer);
     abort.abort();
@@ -173,7 +184,7 @@ async function configured(env, deps, operation) {
       return err('invalid_gfs_mcp_configuration');
     }
     return await session(url, token, deps.fetch ?? publicGfsFetch, operation);
-  } catch { return err('gfs_portfolio_read_failed'); }
+  } catch (e) { return err(e instanceof GfsAuthorizationError ? 'gfs_authorization_failed' : 'gfs_portfolio_read_failed'); }
 }
 export async function readGfsPortfolio({ env = effectiveWorkspaceEnv() } = {}, deps = {}) {
   const result = await configured(env, deps, readInventory);

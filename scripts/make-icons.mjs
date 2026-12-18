@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 生成“添加到桌面 / 主屏幕”用的图标（public/icons/*.png）。零依赖：照侧栏那个“井”字标记逐像素画，每像素 4×4 采样抗锯齿。
+// 生成侧栏、标签页以及“添加到桌面 / 主屏幕”的统一图标。零依赖：SVG 和 PNG 共用一组曲线。
 // 改了颜色或形状再跑一次：node scripts/make-icons.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,12 +8,33 @@ import { fileURLToPath } from 'node:url';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'icons');
 const BG = [0x1f, 0x1d, 0x1b];
-const INK = [0xf0, 0xed, 0xe7];
-const AMBER = [0xf2, 0xb6, 0x61];
+const INK = [0xf4, 0xc1, 0x76];
 
-// 标记按 32×32 的格子画（和 index.html 里的 favicon 一样）
-const LINES = [[12, 6, 12, 26], [20, 6, 20, 26], [6, 12, 26, 12], [6, 20, 26, 20]];
-const STROKE = 1.6;
+// 32×32 的无限标记：两侧保持一致，缩到浏览器标签页也能认出来。
+const START = [16, 16];
+const CURVES = [
+  [13.7, 12.7, 12.2, 10.4, 9.7, 10.4],
+  [2.2, 10.4, 2.2, 21.6, 9.7, 21.6],
+  [12.2, 21.6, 13.7, 19.3, 16, 16],
+  [18.3, 12.7, 19.8, 10.4, 22.3, 10.4],
+  [29.8, 10.4, 29.8, 21.6, 22.3, 21.6],
+  [19.8, 21.6, 18.3, 19.3, 16, 16],
+];
+const STROKE = 2.6;
+const LINES = [];
+let prev = START;
+for (const c of CURVES) {
+  const [x0, y0] = prev;
+  for (let i = 1; i <= 24; i++) {
+    const t = i / 24, u = 1 - t;
+    const next = [
+      u**3*x0 + 3*u*u*t*c[0] + 3*u*t*t*c[2] + t**3*c[4],
+      u**3*y0 + 3*u*u*t*c[1] + 3*u*t*t*c[3] + t**3*c[5],
+    ];
+    LINES.push([...prev, ...next]);
+    prev = next;
+  }
+}
 
 function segDist(px, py, [x1, y1, x2, y2]) {
   const dx = x2 - x1;
@@ -30,8 +51,7 @@ function inRoundRect(px, py, x, y, w, h, r) {
 /** 在 32 格坐标里取一点的颜色：[r,g,b,a]；rounded=false 时背景铺满（maskable、苹果图标） */
 function sample(u, v, rounded) {
   if (rounded && !inRoundRect(u, v, 0, 0, 32, 32, 7)) return [0, 0, 0, 0];
-  if (inRoundRect(u, v, 14, 14, 4, 4, 1)) return [...AMBER, 255];
-  if (LINES.some((l) => segDist(u, v, l) <= STROKE / 2)) return [...INK, 255];
+  if (u >= 2 && u <= 30 && v >= 9 && v <= 23 && LINES.some((l) => segDist(u, v, l) <= STROKE / 2)) return [...INK, 255];
   return [...BG, 255];
 }
 
@@ -95,8 +115,19 @@ function png(w, h, rgba) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
+function svg() {
+  const hex = (rgb) => '#' + Buffer.from(rgb).toString('hex');
+  const pathData = 'M' + START.join(' ') + CURVES.map(c => 'C' + c.join(' ')).join('') + 'Z';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="${hex(BG)}"/>
+  <path d="${pathData}" fill="none" stroke="${hex(INK)}" stroke-width="${STROKE}" stroke-linejoin="round"/>
+</svg>
+`;
+}
+
 fs.mkdirSync(OUT, { recursive: true });
 const files = {
+  'inf-mark.svg': svg(),
   'icon-192.png': draw(192),
   'icon-512.png': draw(512),
   'maskable-512.png': draw(512, { rounded: false, scale: 0.8 }),

@@ -55,12 +55,12 @@ test('Bing 接上了还在等第一批数：原因说清楚', () => {
 
 test('site search evidence keeps actual archive dates separate from provider access and last failure', () => {
   const sample = { sites: [{site:'a.com',latest_data_date:'2026-12-02'}] };
-  assert.deepEqual(hubSearchEvidence('bing','a.com',sample), {stage:'not_configured',latest_data_date:'2026-12-02'});
+  assert.deepEqual(hubSearchEvidence('bing','a.com',sample), {stage:'not_configured',latest_data_date:'2026-12-02',checked_at:null});
   fs.mkdirSync(path.dirname(KEYS.bing), { recursive:true });
   fs.writeFileSync(KEYS.bing, 'fake_fixture_key_value');
   assert.equal(hubSearchEvidence('bing','a.com',sample).stage,'archive_only');
   remember('bing','sync',{finishedAt:'2026-12-15T12:00:00Z',ok:false,failed:[{site:'a.com'}]});
-  assert.deepEqual(hubSearchEvidence('bing','a.com',sample),{stage:'sync_failed',latest_data_date:'2026-12-02'});
+  assert.deepEqual(hubSearchEvidence('bing','a.com',sample),{stage:'sync_failed',latest_data_date:'2026-12-02',checked_at:'2026-12-15T12:00:00.000Z'});
   assert.equal(hubSearchEvidence('bing','b.com',sample).stage,'unverified');
   remember('bing','sync',{finishedAt:'2026-12-16T12:00:00Z',ok:true,missing:['a.com']});
   assert.equal(hubSearchEvidence('bing','a.com',sample).stage,'unmatched');

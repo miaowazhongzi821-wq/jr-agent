@@ -6,24 +6,27 @@ import { runInNewContext } from 'node:vm';
 const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const projectionSource = source.slice(source.indexOf('function selectedGfsProjects('), source.indexOf('function pjGfsPaint('));
 const project = runInNewContext(`${projectionSource}; selectedGfsProjects`);
+const classifySource = source.slice(source.indexOf('const pjPair ='), source.indexOf('function pjLede('));
+const classify = runInNewContext(`${classifySource}; ({pjProjectRows,pjGroups})`);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 test('projects show only saved, currently readable GFS identity pairs', () => {
   const local = [{ name: 'Site', domain: 'example.com' }];
+  const unknown = {status:null,domainReady:null,liveVersion:null};
   const settings = { ops: { sites: [
     { engineId: 'eng_a', siteId: 's_shared', label: 'Human label', domain: 'stale.example.com' },
     { engineId: 'eng_b', siteId: 's_shared' },
     { engineId: 'eng_c', siteId: 's_missing', label: 'Not readable' },
   ] } };
   const inventory = { engines: [{ id: 'eng_a', name: '主账号' }], sites: [
-    { engineId: 'eng_a', id: 's_shared', name: 'Remote A', domain: 'example.com' },
+    { engineId: 'eng_a', id: 's_shared', name: 'Remote A', domain: 'example.com', status:'live', domainReady:true, liveVersion:23 },
     { engineId: 'eng_b', id: 's_shared', name: 'Remote B', domain: 'example.com' },
     { engineId: 'eng_d', id: 's_shared', name: 'Not in scope', domain: 'example.com' },
     { engineId: 'eng_a', id: 's_shared', name: 'Duplicate', domain: 'example.com' },
   ] };
   assert.deepEqual(plain(project(settings, inventory)), { rows: [
-    { engineId: 'eng_a', siteId: 's_shared', label: 'Human label', domain: 'example.com', engineLabel: '主账号' },
-    { engineId: 'eng_b', siteId: 's_shared', label: 'Remote B', domain: 'example.com', engineLabel: 'GFS 引擎' },
+    { engineId: 'eng_a', siteId: 's_shared', label: 'Human label', domain: 'example.com', engineLabel: '主账号', status:'live', domainReady:true, liveVersion:23 },
+    { engineId: 'eng_b', siteId: 's_shared', label: 'Remote B', domain: 'example.com', engineLabel: 'GFS 引擎', ...unknown },
   ], unavailable: 1 });
   assert.equal(settings.ops.sites[0].domain, 'stale.example.com');
   assert.equal(inventory.sites.length, 4);
@@ -61,7 +64,7 @@ test('privacy mode skips, aborts, and clears the GFS project read; unmask reload
     fetch: (url, opts) => new Promise((resolve) => calls.push({ url, opts, done: (data) => resolve({ ok: true, json: async () => data }) })),
   });
   const tick = () => new Promise((resolve) => setImmediate(resolve));
-  load();
+  load(panel, (node,{rows})=>{node.innerHTML=rows.map(r=>r.label).join(',');});
   assert.equal(calls.length, 0);
   masked = false;
   callbacks[0]();
@@ -86,4 +89,28 @@ test('privacy mode skips, aborts, and clears the GFS project read; unmask reload
   callbacks[0]();
   assert.equal(panel.innerHTML, '');
   assert.equal(panel.hidden, true);
+});
+
+
+test('unified project rows hide cache projections, keep actual local work, and separate same-domain tuples',()=>{
+  const a={engineId:'eng_a',siteId:'s_shared',domain:'example.com',label:'GFS A',status:'live'};
+  const b={...a,engineId:'eng_b',label:'GFS B'};
+  const c={...a,engineId:'eng_c',label:'GFS C',status:'paused'};
+  const local=[
+    {name:'Auto A',gfs_projection_only:true,gfs_refs:[a]},
+    {name:'Manual B',gfs_refs:[b],quiet:null},
+    {name:'Echo of domain',domain:'example.com',quiet:null},
+    {name:'Old',quiet:150,status:{kind:'idle'}},
+    {name:'Manual paused',stage:'暂停',quiet:0},
+  ];
+  const projected=classify.pjProjectRows(local,[],[a,b,c]);
+  assert.deepEqual(plain(projected.map(r=>[r.name, r.gfs.map(ref=>ref.engineId)])),[
+    ['Manual B',['eng_b']],['Echo of domain',[]],['Old',[]],['Manual paused',[]],['GFS A',['eng_a']],['GFS C',['eng_c']],
+  ]);
+  const sameName=classify.pjProjectRows([{name:'Echo',gfs_refs:[a]},{name:'Other',gfs_refs:[a]}],[],[a]);
+  assert.equal(sameName.filter(r=>r.remote).length,1);
+  assert.equal(sameName.filter(r=>!r.remote&&r.gfs.length).length,0);
+  const groups=Object.fromEntries(classify.pjGroups(projected,new Map()).map(([title,rows])=>[title,rows.map(x=>x.name)]));
+  assert.deepEqual(plain(groups),{'项目与站点':['Manual B','Echo of domain','Old','GFS A'],'已暂停或归档':['Manual paused','GFS C']});
+  assert.deepEqual(plain(classify.pjProjectRows([], [c], [c])),[]);
 });
