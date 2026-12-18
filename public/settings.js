@@ -173,12 +173,62 @@ function stMountSystemUpdate(card) {
       status.textContent = pending ? '暂时连不上服务，正在等待重启后重新核验。' : '暂时无法读取更新状态，请重试。';
     } finally { busy = false; refresh.disabled = false; upgrade.disabled = pending; plan(); }
   }
+  // An HTML dialog stays in the workspace instead of opening a browser system prompt.
+  const dialog = create('dialog','','st-update-dialog');
+  const heading = create('h3','申请系统更新'); heading.id = 'stUpdateConfirmTitle';
+  const targetLine = create('p','','st-confirm-target');
+  const warning = create('p','更新会短暂重启服务。请先保存正在编辑的内容。','st-sub');
+  targetLine.id = 'stUpdateConfirmTarget'; warning.id = 'stUpdateConfirmWarning';
+  dialog.setAttribute('aria-labelledby',heading.id);
+  dialog.setAttribute('aria-describedby',targetLine.id+' '+warning.id);
+  const cancel = create('button','暂不更新','btn');
+  const submit = create('button','确认申请更新','btn primary');
+  cancel.type = submit.type = 'button'; cancel.autofocus = true;
+  const buttons = create('div','','st-confirm-actions'); buttons.append(cancel,submit);
+  dialog.append(heading,targetLine,warning,buttons); card.append(dialog);
+  let offer = null;
+  const closePrompt = () => {
+    offer = null;
+    if (dialog.open) dialog.close();
+    if (card.isConnected && !upgrade.disabled && !upgrade.hidden) upgrade.focus();
+  };
+  cancel.addEventListener('click',closePrompt);
+  dialog.addEventListener('cancel',e=>{e.preventDefault();closePrompt();});
+  status.tabIndex = -1;
   refresh.addEventListener('click', load);
-  upgrade.addEventListener('click', async () => {
+  upgrade.addEventListener('click', () => {
     if (busy || pending || snapshot?.enabled !== true || snapshot.canUpgrade !== true) return;
     const { version, digest } = snapshot.latest || {};
     if (typeof version !== 'string' || !version || typeof digest !== 'string' || !digest) return;
-    if (!window.confirm('确认以管理员身份申请升级到 ' + text(version,120) + '？更新会重启服务，请先保存正在编辑的内容。')) return;
+    if (dialog.open) return;
+    offer = {version,digest};
+    targetLine.textContent = '目标版本：' + text(version,120);
+    dialog.showModal(); cancel.focus();
+  });
+  submit.addEventListener('click', async () => {
+    if (busy || pending || !dialog.open || !offer || !card.isConnected) return;
+    const {version,digest} = offer;
+    busy = true; closePrompt();
+    status.textContent = '正在核对目标版本…'; status.focus();
+    refresh.disabled = true; upgrade.disabled = true;
+    // A later stable release or a request from another tab must not inherit this consent.
+    try {
+      const fresh = await api(endpoint);
+      if (!card.isConnected) return;
+      if (!fresh || typeof fresh.enabled !== 'boolean') throw Error();
+      paint(fresh);
+      if (fresh.enabled !== true || !fresh.canUpgrade || pending ||
+          fresh.latest?.version !== version || fresh.latest?.digest !== digest) {
+        if (!pending) status.textContent = '更新状态已变化，本次未提交。请核对最新版本后重新申请。';
+        return;
+      }
+    } catch {
+      snapshot = null; upgrade.hidden = true;
+      status.textContent = '无法核对目标版本，本次未提交。请刷新状态后重试。';
+      return;
+    } finally {
+      busy = false; refresh.disabled = false; upgrade.disabled = pending; plan();
+    }
     busy = true; pending = true; remember(version);
     pollUntil = Date.now() + 300_000;
     refresh.disabled = true; upgrade.disabled = true;

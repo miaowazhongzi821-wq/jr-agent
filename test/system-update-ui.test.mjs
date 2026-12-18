@@ -9,16 +9,17 @@ const fixture = { enabled:true, current:'v1.0.0', latest:{version:'v1.1.0',diges
 test('system settings gate update requests and verify the requested version after restart', async () => {
   assert.match(src, /section === 'system'\) stMountSystemUpdate/);
   const node = () => ({
-    children:[], listeners:{}, hidden:false, isConnected:true, setAttribute(){},
+    children:[], listeners:{}, hidden:false, isConnected:true, setAttribute(){}, focus(){},
+    showModal(){this.open=true;}, close(){this.open=false;},
     append(...items) { this.children.push(...items); },
     get firstChild() { return this.children[0]; },
     addEventListener(k, f) { this.listeners[k] = f; },
   });
   const card = node(), queue = [], writes = [], timers = [], session = new Map();
-  let allow = false;
+
   const { stMountSystemUpdate } = runInNewContext(src.split('function stMountSystemUpdate')[1]
     .split('function stAiCard')[0].replace(/^/, 'function stMountSystemUpdate') + '\n({stMountSystemUpdate})', {
-    document:{createElement:node}, window:{confirm:()=>allow},
+    document:{createElement:node},
     sessionStorage:{getItem:k=>session.get(k),setItem:(k,v)=>session.set(k,v),removeItem:k=>session.delete(k)},
     clearTimeout(){}, setTimeout(fn){timers.push(fn);return timers.length;},
     api:async (endpoint, options) => {
@@ -43,9 +44,21 @@ test('system settings gate update requests and verify the requested version afte
   assert.equal(upgrade.hidden,false);
   await upgrade.listeners.click();
   assert.equal(writes.length,0);
-  allow = true;
-  queue.push({...fixture,state:'queued'});
+  const prompt = card.children.at(-1), [cancel,confirm] = prompt.children.at(-1).children;
+  assert.equal(prompt.open,true);
+  cancel.listeners.click();
+  assert.equal(prompt.open,false);
   await upgrade.listeners.click();
+  queue.push({...fixture,latest:{...fixture.latest,digest:'sha256:different'}});
+  await confirm.listeners.click();
+  assert.match(status.textContent,/状态已变化/);
+  assert.equal(writes.length,0);
+  queue.push(fixture);
+  await refresh.listeners.click();
+  await upgrade.listeners.click();
+  queue.push(fixture,{...fixture,state:'queued'});
+  await Promise.all([confirm.listeners.click(),confirm.listeners.click()]);
+  assert.equal(writes.length,1);
   assert.equal(writes[0],'{"version":"v1.1.0","digest":"sha256:fixture"}');
   assert.doesNotMatch(status.textContent,/已验证/);
   assert.equal(pending.textContent,'已排队，尚未确认开始');
