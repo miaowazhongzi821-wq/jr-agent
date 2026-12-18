@@ -156,7 +156,7 @@ test('整理结果清洗：非法字段丢弃，字符串 null 视为空', () =>
   assert.equal(s.tasks.length, 2, '空标题和没编号的 done 丢掉');
   assert.deepEqual(
     { ...s.tasks[0] },
-    { action: 'new', ref: null, title: '做事', project: null, kind: null, executor: null, where: null, context: null, done_when: null, due: null, wait_until: null, wait_for: null, evidence: null },
+    { action: 'new', ref: null, title: '做事', project: null, kind: null, executor: null, where: null, context: null, done_when: null, due: null, wait_until: null, wait_for: null, evidence: null, complexity: null },
   );
   assert.equal(s.tasks[1].action, 'same');
   assert.equal(s.tasks[1].ref, 'T-0042');
