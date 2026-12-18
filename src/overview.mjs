@@ -18,6 +18,7 @@ import { mailList } from './mail.mjs';
 import { domainProjects, projectsOverview } from './projects.mjs';
 import { ga4Configured, plausibleConfigured } from './connect-files.mjs';
 import { sources } from './modules.mjs';
+import { siteType } from './sitetags.mjs';
 
 export const OVERVIEW_PARTS = ['biz', 'traffic', 'gfs', 'ga4', 'gsc', 'bing', 'links', 'mail', 'project'];
 const TIMEOUT = 45_000;
@@ -65,24 +66,26 @@ export function overviewSites() {
   const reg = registrySites();
   const owner = domainProjects(reg.map((s) => s.domain));
   const sites = reg
-    .map((s) => ({ domain: s.domain, status: s.status, project: owner[s.domain] || null, stats: s.stats, aliases: s.aliases,
+    .map((s) => ({ domain: s.domain, status: s.status, project: owner[s.domain] || null, stats: s.stats, aliases: s.aliases, type: siteType(s),
       ...(s.gfs ? { gfs: s.gfs, gfsOnly: s.gfsOnly === true } : {}) }))
     .sort((a, b) => (a.status === 'paused') - (b.status === 'paused') || a.domain.localeCompare(b.domain));
   return { sites, parts: overviewParts(reg) };
 }
 
 export async function overviewSitesWithGfs() {
-  await refreshGfsRegistry({ maxWait: registrySites().some((s) => !s.gfsOnly) ? 1800 : Infinity });
+  // 有缓存名单就秒回、后台刷新（stale-while-revalidate）；第一次没名单才等远程引擎，最多 1.8 秒
+  const have = registrySites().length > 0;
+  await refreshGfsRegistry({ maxWait: have ? 0 : 1800 });
   return { ...overviewSites(), gfsStatus: gfsRegistryStatus() };
 }
 
 // ---------- 各路 ----------
 // 每路返回 { window, rows: { 域名: {...} } }；某个站读不到写 rows[域名] = { error }；这一路整个没接就 throw none(原因)
 
-async function bizPart(fresh) {
+async function bizPart(fresh, days = 7) {
   const byStats = new Map(registrySites().filter((s) => s.stats).map((s) => [s.stats, s.domain]));
   if (!byStats.size) throw none('站点档案里没有写业务库（stats）的站');
-  const board = await sitesBoard({ days: 7, fresh });
+  const board = await sitesBoard({ days, fresh });
   const rows = {};
   let win = null;
   for (const s of board.sites) {
@@ -104,11 +107,11 @@ async function bizPart(fresh) {
     };
     if (!win && s.rows?.length) win = `${span(s.rows[0].day, s.rows.at(-1).day)}（UTC）`;
   }
-  return { window: win || '最近 7 个完整日（UTC）', rows };
+  return { window: win || `最近 ${days} 个完整日（UTC）`, rows };
 }
 
-async function trafficPart(fresh) {
-  const board = await trafficBoard({ days: 7, fresh });
+async function trafficPart(fresh, days = 7) {
+  const board = await trafficBoard({ days, fresh });
   if (!board.sites.length) throw none('Plausible 里还没有配置站点');
   const rows = {};
   let win = null;
@@ -128,12 +131,12 @@ async function trafficPart(fresh) {
     };
     if (!win && s.range) win = `${span(s.range.from, s.range.to)}（${s.timezone === 'Asia/Shanghai' ? '北京时间' : s.timezone || 'UTC'}）`;
   }
-  return { window: win || '最近 7 个完整日', rows };
+  return { window: win || `最近 ${days} 个完整日`, rows };
 }
 
-async function ga4Part(fresh) {
+async function ga4Part(fresh, range = '7d') {
   // 没装 GA4 脚本（404）算没接，不算出错
-  const ov = await ga4Overview({ range: '7d', fresh }).catch((e) => {
+  const ov = await ga4Overview({ range, fresh }).catch((e) => {
     throw e.status === 404 ? none(e.message) : e;
   });
   if (ov.available === false) throw none(ov.reason || '读不到 GA4');
@@ -151,12 +154,12 @@ async function ga4Part(fresh) {
       sessions: pair(s.now?.sessions, s.prev?.sessions),
     };
   }
-  return { window: ov.from ? `${span(ov.from, ov.to)}（站点时区）` : '最近 7 天', rows };
+  return { window: ov.from ? `${span(ov.from, ov.to)}（站点时区）` : '最近一段时间', rows };
 }
 
-async function gscPart() {
-  // 补完数的 7 天：最后两三天 GSC 还在补，和前一段比会像是跌了。项目页、全景页也是这一段
-  const ov = await gscOverview({ range: '7d', settled: true });
+async function gscPart(range = '7d') {
+  // 按天段用补完数的日子：最后两三天 GSC 还在补，和前一段比会像是跌了；24h 用按小时归档
+  const ov = await gscOverview({ range, settled: range !== '24h', refresh: false });
   if (!ov.available) throw none(ov.reason || '读不到 GSC 归档');
   const rows = {};
   for (const s of ov.sites || []) {
@@ -171,11 +174,11 @@ async function gscPart() {
   }
   // 档案里在运营、GSC 归档里还没有的站
   const missing = (ov.missing || []).map((m) => home(m.site)).filter(Boolean);
-  return { window: `${span(ov.from, ov.to)}（太平洋时间，补完数的 7 天）`, rows, missing, from: ov.from, to: ov.to };
+  return { window: range === '24h' ? '最近 24 小时（太平洋时间）' : `${span(ov.from, ov.to)}（太平洋时间，补完数）`, rows, missing, from: ov.from, to: ov.to };
 }
 
-async function bingPart() {
-  const ov = await bingOverview({ range: '7d' });
+async function bingPart(range = '7d') {
+  const ov = await bingOverview({ range, refresh: false });
   if (!ov.available) throw none(ov.reason || '读不到 Bing 归档');
   const rows = {};
   for (const s of ov.sites || []) {
@@ -188,7 +191,7 @@ async function bingPart() {
     };
   }
   const waiting = (ov.missing || []).filter((m) => m.waiting).map((m) => home(m.site)).filter(Boolean);
-  return { window: `${span(ov.from, ov.to)}（Bing 归档最新的 7 天）`, rows, waiting };
+  return { window: `${span(ov.from, ov.to)}（Bing 归档最新）`, rows, waiting };
 }
 
 function linksPart() {
@@ -262,21 +265,21 @@ async function projectPart(index) {
 
 // GFS PVUV：已选 GFS 站近 7 天访客（UV）和浏览（PV），一次批量读，缓存 15 分钟。
 // 没选站/没配置就诚实报 none，不填零。
-let gfsCache = null;
-async function gfsPart(fresh) {
-  if (!fresh && gfsCache && Date.now() - gfsCache.at < 15 * 60_000) return gfsCache.out;
+let gfsCache = {};
+async function gfsPart(fresh, days = 7) {
+  if (!fresh && gfsCache[days] && Date.now() - gfsCache[days].at < 15 * 60_000) return gfsCache[days].out;
   // 归档优先：日采落库的近 7 个完整日，能和 GSC 按日对齐；归档还没数据才实时读
   if (!fresh) {
     const { gfsArchiveSums } = await import('./gfs-archive.mjs');
-    const sums = await gfsArchiveSums({ days: 7 }).catch(() => null);
+    const sums = await gfsArchiveSums({ days }).catch(() => null);
     if (sums) {
       const rows = {};
       for (const [domain, r] of Object.entries(sums.rows)) {
-        rows[domain] = { uv: pair(r.uv, null), pv: pair(r.pv, null), uv_clean: r.uv_clean,
+        rows[domain] = { uv: pair(r.uv, sums.prev?.[domain]?.uv ?? null), pv: pair(r.pv, sums.prev?.[domain]?.pv ?? null), uv_clean: r.uv_clean,
           sessions: r.sessions, covered_days: r.covered, latest_data_date: r.last };
       }
-      const out = { window: `近 7 天（GFS PVUV 归档 ${sums.start}~${sums.end}）`, rows };
-      gfsCache = { at: Date.now(), out };
+      const out = { window: `近 ${days} 天（GFS PVUV 归档 ${sums.start}~${sums.end}）`, rows };
+      gfsCache[days] = { at: Date.now(), out };
       return out;
     }
   }
@@ -284,7 +287,7 @@ async function gfsPart(fresh) {
   const reg = registrySites().filter((s) => s.gfs?.siteId && s.gfs?.engineId);
   if (!reg.length) throw none('还没有选中的 GFS 站点');
   const { readGfsPvuvBulk } = await import('../integrations/dot-mcp/gfs-portfolio.mjs');
-  const bulk = await readGfsPvuvBulk({ sites: reg.map((s) => ({ id: s.gfs.siteId, engineId: s.gfs.engineId })), period: '7d' });
+  const bulk = await readGfsPvuvBulk({ sites: reg.map((s) => ({ id: s.gfs.siteId, engineId: s.gfs.engineId })), period: days === 1 ? '24h' : days === 30 ? '30d' : '7d' });
   if (bulk.status === 'not_configured') throw none('GFS 只读连接还没配置');
   if (bulk.status !== 'ready') throw new Error('GFS PVUV 暂时读不到');
   const rows = {};
@@ -293,18 +296,21 @@ async function gfsPart(fresh) {
     if (!r || r.status !== 'ready') { rows[s.domain] = { error: 'GFS PVUV 这几天没读到' }; continue; }
     rows[s.domain] = { uv: pair(r.uv, null), pv: pair(r.pv, null), uv_clean: r.uvClean, sessions: r.sessions };
   }
-  const out = { window: '近 7 天（GFS PVUV）', rows };
-  gfsCache = { at: Date.now(), out };
+  const out = { window: `近 ${days} 天（GFS PVUV）`, rows };
+  gfsCache[days] = { at: Date.now(), out };
   return out;
 }
 
+export const OVERVIEW_RANGES = { '24h': { days: 1, gsc: '24h', bing: '1d', ga4: 'yesterday', label: '24 小时' },
+  '7d': { days: 7, gsc: '7d', bing: '7d', ga4: '7d', label: '7 天' },
+  '30d': { days: 30, gsc: '28d', bing: '30d', ga4: '28d', label: '一个月' } };
 const PARTS = {
-  biz: ({ fresh }) => bizPart(fresh),
-  traffic: ({ fresh }) => trafficPart(fresh),
-  gfs: ({ fresh }) => gfsPart(fresh),
-  ga4: ({ fresh }) => ga4Part(fresh),
-  gsc: () => gscPart(),
-  bing: () => bingPart(),
+  biz: ({ fresh, r }) => bizPart(fresh, r.days),
+  traffic: ({ fresh, r }) => trafficPart(fresh, r.days),
+  gfs: ({ fresh, r }) => gfsPart(fresh, r.days),
+  ga4: ({ fresh, r }) => ga4Part(fresh, r.ga4),
+  gsc: ({ r }) => gscPart(r.gsc),
+  bing: ({ r }) => bingPart(r.bing),
   links: async () => linksPart(),
   mail: () => mailPart(),
   project: ({ index }) => projectPart(index),
@@ -314,15 +320,31 @@ const PARTS = {
  * 总表的一路数据。读成功 { src, status:'ok', window, rows, ... }；没接 { src, status:'none', why }；出错 { src, status:'error', why }。
  * 不认识的 src 是 400
  */
-export async function overviewPart(src, { index = null, fresh = false } = {}) {
+const partCache = new Map(); // src -> { at, out }；归档数据小时级更新，60 秒内重复打开总览直接回
+const PART_TTL = 60_000;
+export async function overviewPart(src, { index = null, fresh = false, range = '7d' } = {}) {
+  const r = OVERVIEW_RANGES[range] || OVERVIEW_RANGES['7d'];
+  const cacheKey = `${src}:${range}`;
+  if (!fresh && Object.hasOwn(PARTS, src)) {
+    const hit = partCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < PART_TTL) return hit.out;
+    if (hit?.pending) return hit.pending;
+  }
   if (!Object.hasOwn(PARTS, src)) throw Object.assign(new Error(`不认识的数据源：${String(src).slice(0, 20)}`), { status: 400 });
   // 没配置的可选来源直接回 none，不去拉数（拉了只会报错刷屏）
   if (src === 'traffic' && !plausibleConfigured()) return { src, status: 'none', why: 'Plausible 未配置' };
   if (src === 'ga4' && !ga4Configured()) return { src, status: 'none', why: 'GA4 未显式启用' };
-  try {
-    const out = await withTimeout(PARTS[src]({ index, fresh }));
-    return { src, status: 'ok', ...out, fetched_at: new Date().toISOString() };
-  } catch (e) {
-    return { src, status: e.none ? 'none' : 'error', why: e.message };
+  const run = (async () => {
+    try {
+      const out = await withTimeout(PARTS[src]({ index, fresh, r }));
+      return { src, status: 'ok', ...out, fetched_at: new Date().toISOString() };
+    } catch (e) {
+      return { src, status: e.none ? 'none' : 'error', why: e.message };
+    }
+  })();
+  if (!fresh) {
+    partCache.set(cacheKey, { at: Date.now(), pending: run });
+    run.then((out) => { if (out.status === 'ok') partCache.set(cacheKey, { at: Date.now(), out }); else partCache.delete(cacheKey); });
   }
+  return run;
 }

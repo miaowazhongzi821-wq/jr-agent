@@ -173,7 +173,7 @@ function checkSite(a, raw) {
  */
 export async function bingOverview({ range = '7d', coverage = false, refresh = true } = {}) {
   if (refresh) await refreshGfsRegistry({maxWait: 1800});
-  const r = ['7d', '30d', '3m'].includes(range) ? range : '7d';
+  const r = ['1d', '7d', '30d', '3m'].includes(range) ? range : '7d';
   return withArchive((a) => {
     const w = windowOf(a, r);
     const { live, owner } = liveOwners();

@@ -116,7 +116,7 @@ test('总览：GSC 用补完数的 7 天；外链按站合计；没接的写原�
   assert.deepEqual(g.rows['shop.com'].clicks, { now: 35, prev: 35 }, '还在补数的那天截掉，不显得跌了');
   assert.equal(g.rows['shop.com'].top, 'shop ai');
   assert.equal(g.to, shift(utcToday, -3));
-  assert.match(g.window, /补完数的 7 天/);
+  assert.match(g.window, /补完数/);
 
   const l = await overviewPart('links');
   assert.deepEqual(l.rows['shop.com'], { count: 2, published: 1, indexed: 1, not_indexed: 0, ordered: 1, problems: 0, unpaid: 0, spent_cents: 10000 });
@@ -129,4 +129,28 @@ test('总览：GSC 用补完数的 7 天；外链按站合计；没接的写原�
     assert.equal(p.rows, undefined);
   }
   await assert.rejects(overviewPart('nope'), (e) => e.status === 400);
+});
+
+test('总览：每站带类型标签；part 60 秒内走缓存，fresh 才重读', async () => {
+  const { sites } = overviewSites();
+  assert.ok(sites.every((s) => typeof s.type === 'string' && s.type), '每站都有类型');
+  const { siteType } = await import('../src/sitetags.mjs');
+  assert.equal(siteType({ domain: 'rogueduelist.wiki' }), 'wiki');
+  assert.equal(siteType({ domain: 'tubecalculators.com' }), '计算器');
+  assert.equal(siteType({ domain: 'longshotgame.net' }), '游戏');
+  assert.equal(siteType({ domain: 'x.com', category: '工具' }), '工具', '档案 category 优先');
+  const a = await overviewPart('gsc');
+  const b = await overviewPart('gsc');
+  assert.equal(a, b, '缓存期内同一份结果');
+  const c = await overviewPart('gsc', { fresh: true });
+  assert.notEqual(c, a, 'fresh 重读');
+});
+
+test('总览：时间范围 24h/7d/30d 各路按范围读，缓存按范围分开', async () => {
+  const g24 = await overviewPart('gsc', { range: '24h' });
+  assert.ok(['ok', 'none', 'error'].includes(g24.status));
+  const g30 = await overviewPart('gsc', { range: '30d' });
+  assert.equal(g30.status, 'ok');
+  assert.notEqual(g30, await overviewPart('gsc'));
+  assert.equal(g30, await overviewPart('gsc', { range: '30d' }), '同范围走缓存');
 });

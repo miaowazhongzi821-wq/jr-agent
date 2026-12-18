@@ -220,19 +220,10 @@ try {
     assert.equal(await layout.locator('iframe').count(),0);
     assert.ok(await layout.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
 
+    // 总览不再分「站点数据 / GFS 引擎」：旧链接落到同一张总表
     await layout.goto(address+'/#/overview?source=gfs');
-    await layout.getByRole('button',{name:'查看 IRMAA Calc 的详情',exact:true}).waitFor({state:'visible'});
-    assert.equal(await layout.locator('#gfp-groups article').count(),19);
-    await layout.getByRole('button',{name:'查看 IRMAA Calc 的详情',exact:true}).click();
-    const detail=layout.getByRole('dialog',{name:'IRMAA Calc',exact:true});
-    await detail.getByText('1,456',{exact:true}).waitFor({state:'visible'});
-    const dialog=await detail.boundingBox();
-    assert.ok(dialog.x>=0 && dialog.y>=0 && dialog.x+dialog.width<=width+1 && dialog.y+dialog.height<=861);
-    await detail.getByRole('button',{name:'关闭',exact:true}).click();
-    await layout.locator('#gfp-query').fill('IRMAA');
-    assert.equal(await layout.locator('#gfp-groups article').count(),1);
-    await layout.locator('#gfp-engine').selectOption('eng_alpha');
-    assert.match(await layout.locator('#gfp-notice').innerText(),/没有符合/);
+    await layout.locator('.ov-table').waitFor({state:'visible'});
+    assert.equal(await layout.getByRole('link',{name:'GFS 引擎',exact:true}).count(),0);
     assert.equal(await layout.locator('iframe').count(),0);
 
     await layout.goto(address+'/#/todos?section=ops');

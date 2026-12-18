@@ -50,7 +50,7 @@ test('blank GFS workspace serves the original shell and preserves integrated rou
     for (const dedicated of ['data-tab="gfs"', 'data-tab="ops"']) assert.ok(!shell.includes(dedicated), dedicated);
     assert.equal(await (await fetch(url + '/?workspace=local')).text(), shell);
     for (const [path, route] of [
-      ['/gfs-portfolio.html', '/#/overview?source=gfs'],
+      ['/gfs-portfolio.html', '/#/overview'],
       ['/ops-dashboard.html', '/#/todos?section=ops'],
       ['/workspace-settings.html', '/#/settings?section=workspace'],
       ['/dot-ir-analytics.html', '/#/traffic'],
@@ -62,8 +62,8 @@ test('blank GFS workspace serves the original shell and preserves integrated rou
       assert.equal(embedded.status, 302, path);
       assert.equal(embedded.headers.get('location'), route);
     }
-    for (const file of ['/gfs-portfolio.js', '/ops-dashboard.js']) assert.equal((await fetch(url + file)).status, 200);
-    assert.match(shell, /id="gfs-portfolio-template"/);
+    for (const file of ['/ops-dashboard.js']) assert.equal((await fetch(url + file)).status, 200);
+    assert.doesNotMatch(shell, /id="gfs-portfolio-template"/);
     assert.match(shell, /id="ops-dashboard-template"/);
     assert.doesNotMatch(shell, /ws-tab-pilot|IRMAA 单站连接/);
     const catalog = await fetch(url + '/api/gfs/portfolio');

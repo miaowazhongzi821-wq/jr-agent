@@ -6,6 +6,9 @@
 // 来源名、页面路径是访客浏览器上报的，谁都能伪造：页面上一律转义显示，给 Agent 时注明只当数据。
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import { DATA } from './config.mjs';
+import { registrySites } from './registry.mjs';
 import { plausibleSource } from './connect-files.mjs';
 import { redact } from './redact.mjs';
 
@@ -702,19 +705,52 @@ async function loadIcon(site) {
 /** 一个站点的图标 { type, buf }，拿不到是 null。拿到的留一天，拿不到的一小时后再试 */
 export async function siteIcon(site) {
   if (!isDomain(site)) throw bad('站点名不对');
-  const list = (await listTrafficSites()).map((s) => s.domain);
-  if (!list.includes(site)) throw Object.assign(new Error('没有这个站点'), { status: 404 });
+  // 总览/项目页的站都在注册表里（含 GFS 站）；只认 Plausible 名单会让 GFS 站图标全 404、只剩首字母
+  const known = registrySites().some((s) => s.domain === site || s.aliases?.includes(site))
+    || (await listTrafficSites()).some((s) => s.domain === site);
+  if (!known) throw Object.assign(new Error('没有这个站点'), { status: 404 });
   return domainIcon(site);
 }
 
 /** 任意域名的图标，和站点图标共用缓存。调用方自己先确认这个域名该不该去读（外链库只读记过的发布站） */
+const ICON_DIR = () => path.join(DATA, 'state', 'site-icons');
+const ICON_EXT = { 'image/png': 'png', 'image/x-icon': 'ico', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+/** 落盘缓存：重启不丢，7 天内直接用；拿不到的记 .miss，1 天内不重试 */
+function diskIcon(site) {
+  try {
+    for (const [type, ext] of Object.entries(ICON_EXT)) {
+      const f = path.join(ICON_DIR(), `${site}.${ext}`);
+      const st = fs.statSync(f);
+      if (Date.now() - st.mtimeMs < 7 * 864e5) return { type, buf: fs.readFileSync(f) };
+      return undefined; // 过期了，重新抓
+    }
+  } catch {}
+  try {
+    const st = fs.statSync(path.join(ICON_DIR(), `${site}.miss`));
+    if (Date.now() - st.mtimeMs < 864e5) return null;
+  } catch {}
+  return undefined;
+}
+function saveDiskIcon(site, icon) {
+  try {
+    fs.mkdirSync(ICON_DIR(), { recursive: true });
+    if (icon) fs.writeFileSync(path.join(ICON_DIR(), `${site}.${ICON_EXT[icon.type]}`), icon.buf);
+    else fs.writeFileSync(path.join(ICON_DIR(), `${site}.miss`), '');
+  } catch {}
+}
 export async function domainIcon(site) {
   if (!isDomain(site)) throw bad('站点名不对');
   const hit = icons.get(site);
   if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
+  const disk = diskIcon(site);
+  if (disk !== undefined) {
+    icons.set(site, { at: Date.now(), ttl: disk ? ICON_TTL : ICON_MISS_TTL, value: Promise.resolve(disk) });
+    return disk;
+  }
   const value = loadIcon(site).catch(() => null);
   icons.set(site, { at: Date.now(), ttl: ICON_TTL, value });
   const icon = await value;
+  saveDiskIcon(site, icon);
   if (!icon) icons.set(site, { at: Date.now(), ttl: ICON_MISS_TTL, value: Promise.resolve(null) });
   return icon;
 }

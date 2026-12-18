@@ -4709,12 +4709,6 @@ document.addEventListener('keydown', (ev) => {
     $('summary', pop).focus();
     return;
   }
-  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
-    ev.preventDefault();
-    $('#search').focus();
-    $('#search').select();
-    return;
-  }
   if (ev.key === 'Escape' && state.openEntryId && !ev.isComposing) return closeDrawer();
   // 对话页右边的读信栏：在它的回信框里打字时按 Esc 不关，免得一下子没了
   if (ev.key === 'Escape' && !ev.isComposing && !ev.defaultPrevented && $('#mailPane.on') && !ev.target.closest?.('#mailPane input, #mailPane textarea')) return globalThis.mpClose?.();
@@ -4730,19 +4724,6 @@ document.addEventListener('keydown', (ev) => {
   }
 });
 
-let searchTimer;
-// 侧栏收起时搜索框往右弹出来（position: fixed），要知道搜索图标现在在窗口的哪个高度：菜单可能滚过
-$('#search').addEventListener('focus', (ev) => {
-  const top = ev.target.closest('.sn-search')?.getBoundingClientRect().top;
-  if (Number.isFinite(top)) document.documentElement.style.setProperty('--sn-search-top', `${Math.round(top)}px`);
-});
-$('#search').addEventListener('input', (ev) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => {
-    const v = ev.target.value.trim();
-    location.hash = v ? `#/archive?q=${encodeURIComponent(v)}` : '#/archive';
-  }, 200);
-});
 
 // 主题：默认深色
 const THEME_KEY = 'jot-theme-v3';
@@ -5510,7 +5491,7 @@ function fadeView() {
 }
 
 const WORKSPACE_PANELS = {
-  overview: { title: '总览', tabs: [['站点数据', '#/overview'], ['GFS 引擎', '#/overview?source=gfs']], modules: { gfs: ['gfs-portfolio-template', initGfsPortfolio] } },
+  // 总览不再分「站点数据 / GFS 引擎」：所有站一张表（#/overview），旧链接跳过去
   todos: { title: '待办', tabs: [['任务卡', '#/todos'], ['站点运营', '#/todos?section=ops']], modules: { ops: ['ops-dashboard-template', initOpsDashboard] } },
 };
 function workspacePanelNav(name, active = 0) {
@@ -5571,7 +5552,7 @@ function renderWorkspacePanel(name, selected) {
 async function navigate() {
   const r = parseRoute();
   if (EMBED && hubEmbedLeave(r)) return;
-  const alias = {gfs: '#/overview?source=gfs', ops: '#/todos?section=ops'};
+  const alias = {gfs: '#/overview', ops: '#/todos?section=ops'};
   if (Object.hasOwn(alias, r.name)) {
     history.replaceState(null, '', alias[r.name]);
     return navigate();
@@ -5603,14 +5584,14 @@ async function navigate() {
       }
       return await renderDay(date);
     }
-    if (r.name === 'overview' && r.q.get('source') === 'gfs') renderWorkspacePanel('overview', 'gfs');
+    if (r.name === 'overview' && r.q.get('source') === 'gfs') { history.replaceState(null, '', '#/overview'); return navigate(); }
     else if (r.name === 'todos' && r.q.get('section') === 'ops') renderWorkspacePanel('todos', 'ops');
     else if (r.name === 'home') await renderHome();
     else if (r.name === 'month') await renderMonth(r.arg || ymOf(today()));
     else if (r.name === 'todos') await renderTodos();
     else if (r.name === 'lessons') await renderLessons();
     else if (r.name === 'focus') location.hash = '#/'; // 主线页 12/15 撤了
-    else if (r.name === 'projects') await (r.arg ? renderProject(r.arg) : renderProjects());
+    else if (r.name === 'projects') await (r.arg ? renderProject(r.arg) : (location.hash = '#/overview')); // 项目页与总览重复，列表并入总览
     else if (r.name === 'data') await (r.arg ? renderDataSite(r.arg) : renderData());
     else if (r.name === 'site') await (r.arg ? renderHub(r.arg) : (location.hash = '#/overview'));
     else if (r.name === 'pano') await (r.arg ? renderSitePanorama(r.arg) : (location.hash = '#/overview'));

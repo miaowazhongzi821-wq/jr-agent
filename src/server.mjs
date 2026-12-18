@@ -1,6 +1,7 @@
 // 本地服务：只绑 127.0.0.1；校验 Host 和 Origin，防止任意网页跨站读写本机数据。
 import fs from 'node:fs';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { activityRange, foldByProject } from './activity.mjs';
 import { addBacklink, checkAll, checkBacklink, checking, knownMedia, listBacklinks, listChannels, listFree, listOffers, removeBacklink, removeFree, restoreBacklink, restoreFree, updateBacklink, updateFree } from './backlinks.mjs';
@@ -81,7 +82,7 @@ const log = (m) => console.log(`[${new Date().toISOString()}] ${m}`);
 const DEMO = process.env.JOT_DEMO === '1';
 const GFS_WORKSPACE = !DEMO && process.env.JOT_WORKSPACE_MODE === 'gfs';
 const LEGACY_WORKSPACE_PAGES = new Map([
-  ['/gfs-portfolio.html', '/#/overview?source=gfs'],
+  ['/gfs-portfolio.html', '/#/overview'],
   ['/ops-dashboard.html', '/#/todos?section=ops'],
   ['/workspace-settings.html', '/#/settings?section=workspace'],
   ['/dot-ir-analytics.html', '/#/traffic'],
@@ -383,12 +384,30 @@ function send(res, status, body, headers = {}) {
   res.end(isBuf ? body : JSON.stringify(body));
 }
 
-function serveFile(res, base, rel, extraHeaders = {}) {
+// 静态文件：ETag 协商缓存 + gzip（压缩结果按 mtime 缓存）。
+// 以前全部 no-store 且不压缩，每次打开要重下 ~1.8MB JS/CSS，公网下就是慢的主因；
+// 现在浏览器带 ETag 回来只回 304，首次下载也只有压缩后的几百 KB。改了文件 mtime 变、ETag 变，不会拿到旧版。
+const gzCache = new Map();
+function serveFile(req, res, base, rel, extraHeaders = {}) {
   const abs = path.resolve(base, rel);
   if (abs !== base && !abs.startsWith(base + path.sep)) return send(res, 403, { error: 'forbidden' });
-  fs.readFile(abs, (err, buf) => {
-    if (err) return send(res, 404, { error: 'not found' });
-    send(res, 200, buf, { 'Content-Type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream', ...extraHeaders });
+  fs.stat(abs, (err, st) => {
+    if (err || !st.isFile()) return send(res, 404, { error: 'not found' });
+    const etag = `W/"${st.size}-${Math.round(st.mtimeMs)}"`;
+    const headers = { 'Content-Type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'private, max-age=0, must-revalidate', ETag: etag, ...extraHeaders };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    fs.readFile(abs, (e2, buf) => {
+      if (e2) return send(res, 404, { error: 'not found' });
+      const type = headers['Content-Type'];
+      if (buf.length > 1024 && /text|javascript|json|svg/.test(type) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+        const hit = gzCache.get(abs);
+        const gz = hit && hit.etag === etag ? hit.gz : zlib.gzipSync(buf, { level: 6 });
+        if (!hit || hit.etag !== etag) gzCache.set(abs, { etag, gz });
+        return send(res, 200, gz, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+      }
+      send(res, 200, buf, headers);
+    });
   });
 }
 
@@ -598,7 +617,7 @@ const routes = [
   // 站点全景：一个站在各处的数收成一页（按站点档案的域名，旧域名也认）
   // 总览：所有站一张总表（见 overview.mjs）。先拿站点名单，各数据源分开读，慢的不拖别的列
   ['GET', /^\/api\/overview\/sites$/, () => overviewSitesWithGfs()],
-  ['GET', /^\/api\/overview\/part$/, ({ q }) => overviewPart(String(q.get('src') || '').slice(0, 20), { index, fresh: q.get('fresh') === '1' })],
+  ['GET', /^\/api\/overview\/part$/, ({ q }) => overviewPart(String(q.get('src') || '').slice(0, 20), { index, fresh: q.get('fresh') === '1', range: q.get('range') || '7d' })],
   // 站点总表：只说这个站接了哪几样（见 hub.mjs），各块的数由页面里嵌的那一页自己读
   ['GET', /^\/api\/site\/hub$/, ({ q }) => siteHub(String(q.get('domain') || '').slice(0, 253),
     q.has('engineId') || q.has('siteId') ? { engineId: q.get('engineId'), siteId: q.get('siteId') } : null)],
@@ -1186,7 +1205,7 @@ function authGate(req, res, pathname, url) {
     return false;
   }
   if (pathname === '/login' && req.method === 'GET') {
-    serveFile(res, PUBLIC, 'login.html', { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
+    serveFile(req, res, PUBLIC, 'login.html', { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
     return true;
   }
   if (pathname.startsWith('/api/')) { send(res, 401, { error: 'unauthorized' }); return true; }
@@ -1432,7 +1451,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method !== 'GET') return send(res, 404, { error: 'not found' });
   // 粘贴来的 SVG 里可能带脚本：附件一律放进沙箱
-  if (pathname.startsWith('/assets/')) return serveFile(res, dirs.assets, pathname.slice('/assets/'.length), { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" });
+  if (pathname.startsWith('/assets/')) return serveFile(req, res, dirs.assets, pathname.slice('/assets/'.length), { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" });
   // 3D 查看器（public/vendor/model-viewer.min.js）要的两处：connect-src 的 blob: data:，读模型里嵌的贴图、页面换好格式的模型；
   // script-src 的 'wasm-unsafe-eval'，解 meshopt / zstd 压过的模型（解码器是内嵌的 WebAssembly）。只许编译 WebAssembly，不放开 eval
   const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'";
@@ -1442,7 +1461,7 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
   const file = pathname === '/' ? 'index.html' : pathname.slice(1);
-  return serveFile(res, PUBLIC, file, { 'Content-Security-Policy': csp });
+  return serveFile(req, res, PUBLIC, file, { 'Content-Security-Policy': csp });
 });
 
 server.on('error', (e) => {

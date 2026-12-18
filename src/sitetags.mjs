@@ -188,3 +188,30 @@ export async function suggestTags({ offline = false, sites = registrySites() } =
     };
   }));
 }
+
+// ---------- 站点类型（总览标签）：工具 / wiki / 游戏 / 计算器 / 测验 / 指南 / AI 工具 ----------
+// 档案 category 写了的为准；没写的按已知站表 + 域名词猜。猜不出来给「工具站」兜底不留空，
+// 档案里补 category 即可纠正（不改档案，只显示）。
+const KNOWN_TYPE = {
+  'longshotgame.net': '游戏', 'fermigame.fun': '游戏', 'nonogramgarden.app': '游戏',
+  'robloxcodex.com': '游戏指南', 'iknowyourage.lol': '游戏', 'bingocard.cc': '工具',
+  'tubecalculators.com': '计算器', '3dprintpricingcalc.com': '计算器',
+  'irmaacalc.xyz': '计算器', 'saversmatch.site': '计算器',
+  'audiotomidionline.com': '工具', 'stencilroom.xyz': '工具', 'oshareqr.com': '工具',
+  'drawfireworks.cc': '工具', 'sendfrostpost.com': '工具', 'myvisiongrid.com': 'AI 工具',
+  'aidancevideo.site': 'AI 工具', 'vicerra.app': '测验', 'jepa.click': '指南',
+};
+export function siteType(site) {
+  if (!site) return null;
+  if (site.category) return site.category;
+  const d = String(site.domain || '').toLowerCase();
+  if (KNOWN_TYPE[d]) return KNOWN_TYPE[d];
+  if (d.endsWith('.wiki')) return 'wiki';
+  const name = `${d} ${site.project || ''}`;
+  if (/calc|calculator/i.test(name)) return '计算器';
+  if (/quiz|test/i.test(name)) return '测验';
+  if (/game|play|puzzle/i.test(name)) return '游戏';
+  if (/wiki|guide|codex/i.test(name)) return '指南';
+  if (/\bai\b|ai[-.]/i.test(name)) return 'AI 工具';
+  return '工具';
+}

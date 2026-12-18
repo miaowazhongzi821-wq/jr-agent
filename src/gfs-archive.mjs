@@ -31,6 +31,10 @@ export async function gfsArchiveSums({ days = 7, now = Date.now() } = {}) {
         sum(uv_clean) as uv_clean, sum(sessions) as sessions, max(date) as last
       from site_daily where date >= ? and date <= ? group by site, engine_id`).all(start, end);
     if (!rows.length) return null;
+    const prevRows = db.prepare(`
+      select site, sum(pv) as pv, sum(uv) as uv from site_daily
+      where date >= ? and date < ? group by site`).all(dayStr(now - 2 * days * DAY), start);
+    const prev = Object.fromEntries(prevRows.map((r) => [r.site, { pv: r.pv || 0, uv: r.uv || 0 }]));
     const bySite = {};
     for (const r of rows) {
       const cur = bySite[r.site] ||= { site: r.site, covered: 0, pv: 0, uv: 0, uv_clean: 0, sessions: 0, last: r.last, engines: [] };
@@ -39,7 +43,7 @@ export async function gfsArchiveSums({ days = 7, now = Date.now() } = {}) {
       if (r.last > cur.last) cur.last = r.last;
       cur.engines.push(r.engine_id);
     }
-    return { start, end, days, rows: bySite };
+    return { start, end, days, rows: bySite, prev };
   } catch {
     return null;
   } finally {

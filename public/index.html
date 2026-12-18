@@ -74,10 +74,6 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.2h11M6.3 6.2v7.3M2.5 9.9h11"/></svg>
       <span class="sn-l">总览</span>
     </a>
-    <a class="sn-item" data-tab="projects" href="#/projects" title="项目：每个项目最近在做什么、下一步、多久没动">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5V9M6.3 13.5V4.5M9.7 13.5V7M13 13.5V2.5"/></svg>
-      <span class="sn-l">项目</span>
-    </a>
     <a class="sn-item" data-tab="todos" href="#/todos" title="待办">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m5.5 8 1.8 1.8 3.2-3.6"/></svg>
       <span class="sn-l">待办</span><span class="count" id="todoCount"></span>
@@ -116,11 +112,6 @@
     <details class="inf-nav-more">
       <summary class="sn-item"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h1m3.5 0h1M12 8h1"/></svg><span class="sn-l">更多</span></summary>
       <div class="inf-nav-extra">
-    <label class="sn-item sn-search" title="搜索手记和图片里的字（⌘K）">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-      <input id="search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索手记和图片里的字">
-      <kbd>⌘K</kbd>
-    </label>
     <a class="sn-item" data-tab="audit" href="#/audit" title="审查：每个站照一张清单逐项核对（能不能打开、法务页和邮箱、收录、统计、标题有没有乱改），没过的一键建任务">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11H4z"/><path d="m6 6.2 1 1 2-2.2M6 10.2h4"/></svg>
       <span class="sn-l">审查</span>
@@ -283,19 +274,6 @@
 </div>
 </template>
 
-<template id="gfs-portfolio-template">
-<section class="hero" aria-labelledby="gfp-title"><div><p class="eyebrow">GFS · 站群工作台</p><h2 id="gfp-title">GFS 引擎</h2><p>查看授权引擎的站点、发布版本和访问数据。</p></div><button id="gfp-reload" type="button">刷新列表</button></section>
-<div id="gfp-stats" class="stats" aria-label="站点统计" hidden></div>
-<section class="inventory" aria-labelledby="gfp-inventory-title">
-<div class="section-head"><div><p class="eyebrow">站点清单</p><h2 id="gfp-inventory-title">浏览站点</h2></div><div class="filters" id="gfp-filters" hidden><label>引擎<select id="gfp-engine" aria-label="引擎"></select></label><label>搜索站点<input id="gfp-query" type="search" placeholder="站名或域名"></label></div></div>
-<p id="gfp-notice" role="status" class="notice">正在加载站点…</p><div id="gfp-groups"></div>
-</section>
-<details id="gfp-connect" class="guide"><summary>连接 GFS 引擎</summary><p><a href="#/settings?section=workspace">打开网页设置</a>，填写 GFS 网关与只读令牌；保存后刷新。一个网关可以发现多个已授权的引擎。</p></details>
-<dialog id="gfp-site-dialog" aria-labelledby="gfp-site-title">
-<div class="dialog-head"><div><p class="eyebrow">站点详情</p><h2 id="gfp-site-title"></h2></div><button id="gfp-site-close" type="button">关闭</button></div>
-<div id="gfp-site-detail" aria-live="polite"></div>
-</dialog>
-</template>
 <template id="ops-dashboard-template">
 <section class="hero" aria-labelledby="opsv-title"><div><p class="eyebrow">只读运营视图</p><h2 id="opsv-title">站点进展</h2><p>看最近做了什么、采集到了什么，以及哪些任务仍待运行。</p></div><button id="opsv-reload" type="button">刷新</button></section>
   <section class="selector" aria-label="站点筛选" hidden><label for="opsv-site">按站点查看</label><select id="opsv-site"><option value="">全部站点</option></select></section>
@@ -306,7 +284,6 @@
     <section aria-labelledby="opsv-jobs-title"><h2 id="opsv-jobs-title">任务计划</h2><p class="hint">计划时间不等于已执行。已运行或已采集的结果须以实际记录为准。</p><div id="opsv-jobs" class="cards"></div></section>
   </div>
 </template>
-<script src="gfs-portfolio.js"></script>
 <script src="ops-dashboard.js"></script>
 <script src="app.js"></script>
 <script src="board.js"></script>

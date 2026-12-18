@@ -1,5 +1,5 @@
 // Read-only projection. Never materialize remote records in sites.json.
-const ttl = 20_000;
+const ttl = 60_000; // 过期只触发后台刷新，旧名单继续用（stale-while-revalidate），总览不被远程引擎拖住
 const validDomain = (s) => typeof s === 'string' && s.length <= 253 &&
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(s);
 export const canonicalSiteDomain = (s) => String(s || '').toLowerCase().replace(/^www\./, '');
@@ -63,7 +63,7 @@ export function mergeGfsRegistry(local, projected) {
 }
 
 export function currentGfsRegistry() {
-  return last && last.until > Date.now() ? last.rows : null;
+  return last ? last.rows : null;
 }
 
 export function selectGfsRegistryPair(projected, rawDomain, pair) {
@@ -104,8 +104,8 @@ export function refreshGfsRegistry({ maxWait = Infinity } = {}) {
       }
       const key = JSON.stringify([settings.gfs.host, (settings.gfs.instances || []).map(x => [x.id, x.host]), chosen]);
       if (last?.key === key && last.until > Date.now()) return;
-      last = null;
-      status = 'loading';
+      if (last?.key !== key) last = null; // 配置变了才清；同配置刷新期间旧名单照常显示
+      status = last ? status : 'loading';
       const { readGfsPortfolio } = await import('../integrations/dot-mcp/gfs-portfolio.mjs');
       const inventory = await readGfsPortfolio();
       if (started !== generation) return;
@@ -116,7 +116,7 @@ export function refreshGfsRegistry({ maxWait = Infinity } = {}) {
       const rows = projectGfsRegistry(chosen, inventory);
       last = { key, rows, until: Date.now() + ttl };
       status = inventory.status;
-    } catch { if (started === generation) { last = null; status = 'unavailable'; } }
+    } catch { if (started === generation && !last) status = 'unavailable'; }
   })().finally(() => { pending = null; });
   return waitFor(pending, maxWait);
 }

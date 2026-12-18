@@ -77,3 +77,21 @@
 @media (max-width: 640px) {
   .ov-wrap { max-height: calc(100dvh - 200px); }
 }
+
+/* 站点类型标签：工具 / wiki / 游戏 / 计算器…，跟在域名后面 */
+.ov-type { margin-left: 7px; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--ink-2); font-size: 11px; font-style: normal; font-weight: 500; vertical-align: 1px; white-space: nowrap; }
+
+/* 时间范围切换：24 小时 / 7 天 / 一个月 */
+.ov-range { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--fill); }
+.ov-range button { border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 12.5px; padding: 3px 12px; border-radius: 999px; cursor: pointer; }
+.ov-range button:hover { color: var(--ink); }
+.ov-range button.on { background: var(--raise); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+/* 表格美化：隔行浅底、行高收紧、数字右对齐成列、汇总行强调 */
+.ov-table tbody tr[data-href]:nth-child(even) > * { background-image: linear-gradient(color-mix(in srgb, var(--fill) 45%, transparent), color-mix(in srgb, var(--fill) 45%, transparent)); }
+.ov-table tbody tr[data-href]:hover > * { background-image: linear-gradient(var(--fill), var(--fill)); }
+.ov-table th, .ov-table td { padding-top: 9px; padding-bottom: 9px; }
+.ov-c { min-width: 92px; }
+.ov-site .tv-ic { width: 26px; height: 26px; flex: none; border-radius: 7px; }
+.ov-site .tv-ic img { border-radius: 7px; }
+.ov-total > * { border-bottom: 2px solid var(--line); }
+.ov-group-row > td { letter-spacing: .04em; }
