@@ -1,0 +1,49 @@
+# Optional single-site static Bearer resource server. Never route the legacy mcp service.
+services:
+  token-readonly:
+    image: "${JR_TOKEN_READONLY_IMAGE:?Set an independently reviewed static-token read-only image}"
+    pull_policy: never
+    profiles: ["token-readonly"]
+    command: ["node", "integrations/dot-mcp/token-readonly.mjs"]
+    user: "node"
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777"]
+    restart: "no"
+    pids_limit: 64
+    mem_limit: 256m
+    volumes:
+      - token_readonly_data:/var/lib/jr-agent:ro
+    networks:
+      - token_ingress
+    environment:
+      JOT_DATA: /var/lib/jr-agent
+      JOT_AI: none
+      JOT_CONNECT_SYNC: "0"
+      JR_MCP_TOKEN_PORT: "18878"
+      JR_TOKEN_RESOURCE_URL: "${JR_TOKEN_RESOURCE_URL:?Required for the scoped read-only service}"
+      JR_TOKEN_PROXY_IP: "${JR_TOKEN_PROXY_IP:?Required for the scoped read-only service}"
+      JR_RO_MCP_ENGINE_ID: "${JR_RO_MCP_ENGINE_ID:?Required for the scoped read-only service}"
+      JR_RO_MCP_SITE_ID: "${JR_RO_MCP_SITE_ID:?Required for the scoped read-only service}"
+      JR_RO_MCP_SITE_DOMAIN: "${JR_RO_MCP_SITE_DOMAIN:?Required for the scoped read-only service}"
+      DOT_GFS_PORTFOLIO_MCP_URL: "${JR_RO_MCP_GFS_URL:?Required for the scoped read-only service}"
+      DOT_GFS_PORTFOLIO_TOKEN_FILE: /run/secrets/token_gfs_token
+    secrets: ["token_gfs_token", "inf_client_token"]
+
+networks:
+  token_ingress:
+    external: true
+    name: "${JR_TOKEN_INGRESS_NETWORK:-jr-token-private-ingress}"
+
+volumes:
+  token_readonly_data:
+    external: true
+    name: "${JR_TOKEN_READONLY_VOLUME:-jr-token-readonly-snapshot}"
+
+secrets:
+  token_gfs_token:
+    file: "${JR_RO_MCP_GFS_HOST_TOKEN_FILE:?Set the scoped GFS token file}"
+  inf_client_token:
+    file: "${JR_MCP_CLIENT_TOKEN_FILE:?Set the private, dedicated client token file}"

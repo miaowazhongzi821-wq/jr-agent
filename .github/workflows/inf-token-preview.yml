@@ -1,0 +1,41 @@
+name: Verify inf-agent static-token candidate
+on:
+  push:
+    branches: [draft/inf-mcp-static-token]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'miaowazhongzi821-wq/jr-agent'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Test read-only protocol and credential rejection with synthetic fixtures
+        run: |
+          npm ci --prefix integrations/dot-mcp --omit=dev --ignore-scripts --no-audit --no-fund
+          node --test integrations/dot-mcp/token-readonly.test.mjs integrations/dot-mcp/oauth-*.test.mjs integrations/dot-mcp/readonly-site-tools.test.mjs
+      - name: Build and verify the independent Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull node:22-bookworm-slim
+          base="$(docker image inspect node:22-bookworm-slim --format '{{index .RepoDigests 0}}')"
+          [[ "$base" =~ ^(docker\.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
+          docker build --build-arg "NODE_IMAGE=$base" -f docker/Dockerfile.token-readonly -t inf-token-fixture:ci .
+          docker run --rm --network none --read-only --cap-drop ALL --entrypoint node inf-token-fixture:ci -e '
+            const fs=require("node:fs"), a=require("node:assert/strict");
+            a.notEqual(process.getuid(),0);
+            a(fs.existsSync("integrations/dot-mcp/token-readonly.mjs"));
+            a(!fs.existsSync("integrations/dot-mcp/server.mjs"));
+            a(!fs.existsSync("public/index.html"));
+          '
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL inf-token-fixture:ci
+          code=$?
+          set -e
+          test "$code" = 1

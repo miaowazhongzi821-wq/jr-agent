@@ -39,11 +39,11 @@ function json(res, code, data, headers = {}) {
   res.end(JSON.stringify(data));
 }
 
-export function createOAuthReadonlyServer({ auth, resource, proxyIp, buildToolServer, transportFor }) {
+export function createOAuthReadonlyServer({ auth, resource, proxyIp, buildToolServer, transportFor, exposeOAuthMetadata = true }) {
   const target = new URL(resource);
   if (target.protocol !== 'https:' || target.pathname !== MCP || target.search || target.hash ||
       target.username || target.password || target.href !== resource || isIP(proxyIp) !== 4) throw Error('Invalid MCP ingress configuration');
-  if (typeof auth?.authorize !== 'function' || typeof auth?.metadata !== 'function' ||
+  if (typeof auth?.authorize !== 'function' || (exposeOAuthMetadata && typeof auth?.metadata !== 'function') ||
       typeof buildToolServer !== 'function' || typeof transportFor !== 'function') throw Error('Incomplete MCP configuration');
   let inFlight = 0;
   const server = createServer({ requestTimeout:12_000, headersTimeout:5000, maxHeaderSize:16_384 }, async (req,res) => {
@@ -55,7 +55,7 @@ export function createOAuthReadonlyServer({ auth, resource, proxyIp, buildToolSe
       req.resume();
       return send(403,'Ingress denied');
     }
-    if (req.url !== MCP && req.url !== META) {
+    if (req.url !== MCP && (!exposeOAuthMetadata || req.url !== META)) {
       req.resume();
       return send(404,'Not found');
     }

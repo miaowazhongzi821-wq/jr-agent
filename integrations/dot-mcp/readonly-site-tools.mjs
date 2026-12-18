@@ -18,9 +18,11 @@ const safeDate = value => typeof value === 'string' &&
 const metric = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const response = result => ({content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
 const annotations = {readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true};
-const _meta = {securitySchemes:[{type:'oauth2',scopes:['jr_agent:read']}]};
+const oauthMeta = {securitySchemes:[{type:'oauth2',scopes:['jr_agent:read']}]};
 // env is server-owned configuration, never sourced from tool arguments.
-export function registerReadonlySiteTools(server, { env = process.env, deps = {} } = {}) {
+export function registerReadonlySiteTools(server, { env = process.env, deps = {}, authMode = 'oauth' } = {}) {
+  if (!['oauth','static-bearer'].includes(authMode)) throw new Error('Invalid authorization mode');
+  const toolMetadata = authMode === 'oauth' ? {_meta:oauthMeta} : {};
   const withScope = fn => async args => {
     try {
       const parsed = configuredSite(env);
@@ -36,7 +38,7 @@ export function registerReadonlySiteTools(server, { env = process.env, deps = {}
   server.registerTool('get_site_release', {
     title:'Read current published release',
     description:'Read confirmed live version, if available, and up to five published versions. Drafts and release notes are excluded.',
-    inputSchema:z.object({}).strict(), annotations, _meta,
+    inputSchema:z.object({}).strict(), annotations, ...toolMetadata,
   }, withScope(async (args, scope, gfsEnv) => {
     const d = await detail('release',args,scope,gfsEnv);
     if (!['ready','partial'].includes(d.status)) return unavailable(d);
@@ -45,7 +47,7 @@ export function registerReadonlySiteTools(server, { env = process.env, deps = {}
   server.registerTool('get_site_pvuv', {
     title:'Read aggregate site visits',
     description:'Read site-wide PVUV aggregate counts for 7 or 30 days. These are not official search clicks or customer-level records.',
-    inputSchema:z.object({period:period.optional()}).strict(), annotations, _meta,
+    inputSchema:z.object({period:period.optional()}).strict(), annotations, ...toolMetadata,
   }, withScope(async (args, scope, gfsEnv) => {
     const d = await detail('pvuv',args,scope,gfsEnv);
     if (d.status !== 'ready') return unavailable(d);
@@ -56,7 +58,7 @@ export function registerReadonlySiteTools(server, { env = process.env, deps = {}
   server.registerTool('list_site_operations', {
     title:'List recent site operations',
     description:'Read up to five operation kinds, statuses and dates for one authorized site. No notes or item contents are returned.',
-    inputSchema:z.object({limit:z.number().int().min(1).max(5).optional()}).strict(), annotations, _meta,
+    inputSchema:z.object({limit:z.number().int().min(1).max(5).optional()}).strict(), annotations, ...toolMetadata,
   }, withScope(async (args, scope) => {
     const ledgerEnv = {JOT_DATA:env.JOT_DATA, DOT_OPS_SITES_JSON:JSON.stringify([{...scope,label:'Readonly site'}])};
     const r = readOpsDashboard({engineId:scope.engineId,siteId:scope.siteId,env:ledgerEnv,limit:args.limit ?? 5,requireExisting:true});
