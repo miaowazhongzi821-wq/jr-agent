@@ -69,6 +69,14 @@ function stInstallHint() {
 
 function stMountSystemUpdate(card) {
   if (!card || card.firstChild) return;
+  // 示例态只留一句话：不列空标签、不给点了只会 403 的假按钮、也不发请求
+  if (document.documentElement.dataset.demo === '1' || state.overview?.setup?.demo) {
+    const h = document.createElement('h2'); h.id = 'stSystemUpdateHeading'; h.textContent = '系统更新';
+    const p = document.createElement('p'); p.className = 'st-sub'; p.setAttribute('role', 'status');
+    p.textContent = '示例里不读真实更新状态，回你的实例里看。';
+    card.append(h, p);
+    return;
+  }
   const create = (tag, text = '', classes = '') => {
     const n = document.createElement(tag); n.textContent = text; n.className = classes; return n;
   };
@@ -117,7 +125,7 @@ function stMountSystemUpdate(card) {
     current.textContent = d.current === 'local' ? '本地构建' : text(d.current,120) || '未确认';
     latest.textContent = text(change?.version,120) || '尚未读到稳定发布';
     const stamp = Date.parse(d.statusReportedAt || '');
-    checked.textContent = Number.isFinite(stamp) ? new Date(stamp).toISOString().replace('T',' ').slice(0,19)+' UTC'+(d.statusStale === true || d.state === 'stale' ? '（已过期）' : '') : '无有效记录';
+    checked.textContent = Number.isFinite(stamp) ? new Intl.DateTimeFormat('zh-CN',{timeZone:DISPLAY_TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(stamp))+'（'+DISPLAY_TZ+'）'+(d.statusStale === true || d.state === 'stale' ? '（已过期）' : '') : '无有效记录';
     lines.textContent = text(change?.summary); lines.hidden = !lines.textContent;
     const q = typeof d.requestState === 'string' ? d.requestState : d.requestState?.state;
     const phase = [q,d.state];

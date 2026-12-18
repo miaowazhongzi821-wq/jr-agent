@@ -1,7 +1,7 @@
 // 订单页：上面是看板（合计几格、每天一根的柱子、各项目排行），下面是流水（一单一张卡片，或者一单一行的简表）。
 // 数据来自 /api/orders（src/orders.mjs）：shipany 模板的站直接读业务库，库里没金额的站（demoimg.ai）来自飞书群的付款通知。
 // #/orders 是全部站，#/orders/<项目> 是一个项目：同一份数据、同一套样子，只是只算这个项目的单。
-// 时间段：左边按天看（前一天 / 后一天两个箭头加日期下拉，北京时间的天，柱子换成一小时一根），右边 7/14/30/90 天。
+// 时间段：左边按天看（前一天 / 后一天两个箭头加日期下拉，America/Chicago 的天，柱子换成一小时一根），右边 7/14/30/90 天。
 // 天数和数据页、流量页共用（dvDays，按天看是 1）；看的是过去哪一天只记在内存里（OD.day），重开回到今天。
 // “隐藏人数”打开时单数、金额一起藏（tvN）。流水上面的来源一行能点，只看这一类来源；搜索只管流水。
 // 看板和流水是连着的：点图例里一个项目（一个项目时是新客 / 老客）只看它，柱子、右边排行、流水一起变；
@@ -46,15 +46,14 @@ const odCountry = (cc) => {
 };
 const odName = (o) => o.domain || o.brand || o.site || '未知站点';
 const odProject = (o) => o.project || odName(o);
-const odDay = (iso) => toDate(new Date(iso));
-const odTime = (iso) => {
-  const d = new Date(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
-/** 12 月 6 日 周日 15:25:41 */
+// 时刻统一按 America/Chicago 分天/显示（DISPLAY_TZ，见 app.js），不跟浏览器所在时区走
+const odDay = (iso) => tzDateOf(iso);
+const odTime = (iso) => { const p = tzParts(iso); return `${p.hour}:${p.minute}`; };
+/** 12 月 6 日 周日 15:25:41（America/Chicago） */
 const odWhen = (iso, sec = false) => {
-  const d = new Date(iso);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${OD_WEEK[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}${sec ? `:${pad(d.getSeconds())}` : ''}`;
+  const p = tzParts(iso);
+  const wk = OD_WEEK[['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(p.weekday)] || '';
+  return `${Number(p.month)} 月 ${Number(p.day)} 日 ${wk} ${p.hour}:${p.minute}${sec ? `:${p.second}` : ''}`;
 };
 /** 两个时间差多少：25 分钟、3 小时 10 分、2 天 7 小时 */
 function odGap(ms) {
@@ -66,9 +65,9 @@ function odGap(ms) {
   if (h < 48) return `${h} 小时${m % 60 ? ` ${m % 60} 分` : ''}`;
   return `${Math.floor(h / 24)} 天${h % 24 ? ` ${h % 24} 小时` : ''}`;
 }
-/** 一天的叫法：今天、昨天、前天，再往前写日期和星期（北京时间的天） */
+/** 一天的叫法：今天、昨天、前天，再往前写日期和星期（America/Chicago 的天） */
 const odDayName = (day) => {
-  const t = today();
+  const t = tzToday();
   const d = parseDate(day);
   return day === t ? '今天' : day === addDays(t, -1) ? '昨天' : day === addDays(t, -2) ? '前天' : `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 };
@@ -91,7 +90,7 @@ const odMixText = (list) => odMix(list).map(([k, n]) => `${OD_CH[k]} ${tvN(pjNum
 /** 正在看的过去某一天；看今天、看几天、或者那天已经超出能看的范围，都是 null */
 const odCurDay = () => {
   const d = dvDays() === 1 ? OD.day : null;
-  const t = today();
+  const t = tzToday();
   return d && d < t && d >= addDays(t, -OD_PAST_DAYS) ? d : null;
 };
 
@@ -153,7 +152,7 @@ function odLede(d) {
 
 /** 时间段：按天看（两个箭头、日期下拉）+ 7/14/30/90 天。看几天时下拉写“按天看”，箭头从今天出发 */
 function odTimeCtl(d) {
-  const t = today();
+  const t = tzToday();
   const cur = d.days === 1 ? d.day || t : null;
   const oldest = addDays(t, -OD_PAST_DAYS);
   const older = cur ? (cur > oldest ? addDays(cur, -1) : null) : addDays(t, -1);
@@ -167,7 +166,7 @@ function odTimeCtl(d) {
   const opts = `${cur ? '' : '<option value="" selected disabled hidden>按天看</option>'}${list.map((x) => `<option value="${x}"${x === cur ? ' selected' : ''}>${esc(odDayName(x))}${/日$/.test(odDayName(x)) ? ` ${OD_WEEK[parseDate(x).getDay()]}` : ''}</option>`).join('')}`;
   return `<div class="dm-dnav${cur ? ' on' : ''}" role="group" aria-label="按天看">
       <span class="dm-dsteps">${step(older, -1)}${step(newer, 1)}</span>
-      <select class="dm-dsel" data-od-day-sel aria-label="看哪一天（北京时间）" title="北京时间的一天；最多往回看 ${OD_PAST_DAYS} 天">${opts}</select>
+      <select class="dm-dsel" data-od-day-sel aria-label="看哪一天（America/Chicago）" title="America/Chicago 的一天；最多往回看 ${OD_PAST_DAYS} 天">${opts}</select>
     </div>
     <div class="seg" role="group" aria-label="看最近几天">${[[7, '7 天'], [14, '14 天'], [30, '30 天'], [90, '90 天']].map(([n, label]) => `<button data-od-days="${n}"${n === d.days ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div>`;
 }
@@ -205,9 +204,8 @@ function odRow(o, i, withDate) {
   const plan = o.plan && o.plan !== o.product && !String(o.product || '').includes(o.plan) ? ` / ${o.plan}` : '';
   const q = esc(`${name} ${o.project || ''} ${o.name || ''} ${o.email || ''} ${o.product || ''} ${o.country || ''} ${odCountry(o.country)} ${OD_TYPE[o.type] || ''} ${OD_CH[odChKey(o)]} ${o.channel?.detail || ''} ${o.src?.landing || ''} ${o.src?.campaign || ''}`.toLowerCase());
   const inv = o.invoice_url ? `<a class="od-inv" href="${esc(o.invoice_url)}" target="_blank" rel="noreferrer noopener" title="打开支付渠道的账单页">账单</a>` : '';
-  const d = new Date(o.at);
   return `<div class="od-row" data-q="${q}" data-od-i="${i}" style="--pc:${odCardColor(o)}" role="button" tabindex="0" aria-label="看这单的详情">
-    <time class="od-t" datetime="${esc(o.at)}">${withDate ? `<small>${d.getMonth() + 1}-${pad(d.getDate())}</small>` : ''}${odTime(o.at)}</time>
+    <time class="od-t" datetime="${esc(o.at)}">${withDate ? `<small>${Number(tzParts(o.at).month)}-${tzParts(o.at).day}</small>` : ''}${odTime(o.at)}</time>
     <span class="od-site">${name.includes('.') ? tvIcon(name) : ''}<span>${esc(name)}</span></span>
     <span class="od-amt"><b>${tvN(esc(odMoney(o.amount, o.currency)))}</b>${paid}</span>
     <span class="od-what"><b>${esc(o.product || '（没写商品）')}${esc(plan)}</b><small>${esc(what)}${o.source === 'feishu' ? ' · 飞书通知' : ''}</small></span>
@@ -231,7 +229,7 @@ function odFoot(d) {
     : !chats.length
       ? `${esc(fs.join('、') || '库里没有金额的站')}的订单来自飞书群的付款通知，但你的飞书应用机器人还不在任何群里：在飞书群右上角“添加群成员”里搜它加进来，十分钟内就会同步过来。`
       : `${esc(fs.join('、') || '库里没有金额的站')}的订单来自飞书群“${esc(chats.join('”“'))}”的付款通知，每 10 分钟同步一次${last ? `，${esc(dvAge(last).replace('更新', '同步'))}` : ''}。`;
-  return `<p class="pj-note dv-foot">${db} 个站直接读业务库（只读），金额是标价，实付不一样（带税、换了币种）时下面小字写实付。${feishu}${sql.length ? ` ${esc(sql.join('、'))} 的库里还没装订单函数：执行仓库 docs/supabase-orders-shipany.sql（文件开头写着要按站替换的占位，说明见 docs/manual.md 的“订单”）。` : ''}${errs.length ? ` ${esc(errs.join('、'))} 这次没读到。` : ''} 来源是客户第一次来时站点代码记下的（链接上的 utm、引荐站、落地页），“没记到”是站点还没记这一项、或者客户在开始记以前就来过。时间是北京时间。${d.sites.find((s) => s.fetched_at)?.fetched_at ? ` ${esc(dvAge(d.sites.find((s) => s.fetched_at).fetched_at))}。` : ''}</p>`;
+  return `<p class="pj-note dv-foot">${db} 个站直接读业务库（只读），金额是标价，实付不一样（带税、换了币种）时下面小字写实付。${feishu}${sql.length ? ` ${esc(sql.join('、'))} 的库里还没装订单函数：执行仓库 docs/supabase-orders-shipany.sql（文件开头写着要按站替换的占位，说明见 docs/manual.md 的“订单”）。` : ''}${errs.length ? ` ${esc(errs.join('、'))} 这次没读到。` : ''} 来源是客户第一次来时站点代码记下的（链接上的 utm、引荐站、落地页），“没记到”是站点还没记这一项、或者客户在开始记以前就来过。时间按 America/Chicago 显示。${d.sites.find((s) => s.fetched_at)?.fetched_at ? ` ${esc(dvAge(d.sites.find((s) => s.fetched_at).fetched_at))}。` : ''}</p>`;
 }
 
 // ---------- 一单的详情：右边抽屉和项目流水里的卡片用同一份 ----------
@@ -569,12 +567,12 @@ const odScope = (d) => (OD.project ? d.orders.filter((o) => odProject(o) === OD.
 
 /** 柱子：看几天时一天一根（最早那天到今天），按天看时一小时一根 */
 function odBuckets(d, orders) {
-  const t = today();
+  const t = tzToday();
   if (d.days === 1) {
     const day = d.day || t;
-    const nowH = day === t ? new Date().getHours() : 24;
+    const nowH = day === t ? Number(tzParts(new Date()).hour) : 24; // America/Chicago 的钟头
     const list = Array.from({ length: 24 }, (_, h) => ({ key: h, title: `${odDayName(day)} ${h}:00–${h}:59`, part: h === nowH, future: h > nowH, orders: [] }));
-    for (const o of orders) if (odDay(o.at) === day) list[new Date(o.at).getHours()].orders.push(o);
+    for (const o of orders) if (odDay(o.at) === day) list[Number(tzParts(o.at).hour)].orders.push(o);
     return { hourly: true, list };
   }
   const list = Array.from({ length: d.days }, (_, i) => addDays(t, i - d.days + 1)).map((day) => ({ key: day, title: odDayFull(day), part: day === t, future: false, orders: [] }));
@@ -801,7 +799,7 @@ function odChart(d, list) {
   const anim = OD.anim && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   OD.anim = false;
   return `<div class="od-chart-h">
-      <div class="od-chart-t"><b>${B.hourly ? `${esc(odDayName(d.day || today()))}每小时的${what}` : `每天的${what}`}${fx ? `<button type="button" class="od-chart-of" data-od-focus="" title="看全部"><i style="background:${fx.color}"></i>${esc(fx.label)}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6M11 5l-6 6" stroke-linecap="round"/></svg></button>` : ''}</b><span class="od-chart-sum">${summary}</span></div>
+      <div class="od-chart-t"><b>${B.hourly ? `${esc(odDayName(d.day || tzToday()))}每小时的${what}` : `每天的${what}`}${fx ? `<button type="button" class="od-chart-of" data-od-focus="" title="看全部"><i style="background:${fx.color}"></i>${esc(fx.label)}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6M11 5l-6 6" stroke-linecap="round"/></svg></button>` : ''}</b><span class="od-chart-sum">${summary}</span></div>
       <span class="grow"></span>
       <div class="seg" role="group" aria-label="柱子画什么">${[['money', '金额'], ['orders', '单数']].map(([k, label]) => `<button data-od-metric="${k}"${metric === k ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div>
     </div>
@@ -1049,7 +1047,7 @@ function odBindCommon() {
   const goDay = (day) => {
     if (!day) return;
     dvSetDays(1);
-    OD.day = day === today() ? null : day;
+    OD.day = day === tzToday() ? null : day;
     renderOrders();
   };
   view.querySelectorAll('[data-od-day]').forEach((b) => b.addEventListener('click', () => goDay(b.dataset.odDay)));

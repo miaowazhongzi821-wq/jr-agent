@@ -1,5 +1,5 @@
 /* inf-agent 设计规范（第 1 轮现代化，2026-12-19）：最后加载，统一全站。
-   规范：现代无衬线标题（衬线只留首页问候/大标题句）、层级靠字重+底色档位、
+   规范：现代无衬线标题（含首页问候/今天大标题）、层级靠字重+底色档位、
    卡片 16px 圆角、控件 40px 高/10px 圆角、范围切换=胶囊组、数字 tabular-nums、
    琥珀=现在/等你、红=过期/出错、绿=已配置/涨。深浅两套同规则。 */
 :root {
@@ -22,7 +22,7 @@ body { font-size: 14.5px; font-variant-numeric: tabular-nums; }
 #view { max-width: 1280px; padding: 24px 40px 96px; }
 :root[data-page="overview"] #view { max-width: 1640px; }
 
-/* 标题层级：无衬线、紧字距；衬线只留首页问候与大标题句 */
+/* 标题层级：无衬线、紧字距；首页问候与今天大标题也无衬线 */
 h1 { font: 650 30px/1.18 var(--sans); letter-spacing: -.022em; }
 .page-head { min-height: 0; margin: 14px 0 26px; }
 .brand { font: 650 15px var(--sans); letter-spacing: -.01em; }
@@ -31,6 +31,7 @@ h1 { font: 650 30px/1.18 var(--sans); letter-spacing: -.022em; }
 }
 .empty b { font: 620 17px/1.4 var(--sans); letter-spacing: -.01em; }
 .lede { font-size: 14.5px; }
+.home-hi, .headline { font-family: var(--sans); font-weight: 650; letter-spacing: -.022em; }
 
 /* 卡片层级：主指标格底色提一档+顶部细条，可点卡 hover 抬升 */
 .kb-tile, .kb-panel, .kb-list, .st-card, .ov-panel, .native-workspace-settings section,
@@ -44,6 +45,11 @@ a.kb-tile:hover, button.kb-tile:hover { transform: translateY(-1px); border-colo
 .kb { margin-bottom: 38px; }
 .kb-tile > small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.55; }
 .kb-row { align-items: start; }
+/* 稀疏周图：图卡随 plot 收窄、右栏补满，图例与柱子居中，不留右侧大片空白 */
+.kb-row:has(> .kb-chart.sparse) { grid-template-columns: minmax(0, 700px) minmax(260px, 1fr); }
+.kb-chart.sparse .kb-legend { justify-content: center; }
+.kb-chart.sparse .kb-plot, .kb-chart.sparse .kb-xs { margin-inline: auto; width: calc(100% - 44px); }
+@media (max-width: 1100px) { .kb-row:has(> .kb-chart.sparse) { grid-template-columns: minmax(0, 1fr); } }
 
 /* 控件规范 */
 .btn { height: 36px; padding: 0 16px; border-radius: var(--radius-s); font-weight: 550; }
@@ -98,7 +104,7 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 
 /* 骨架屏 shimmer */
 @keyframes ds-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
-.ov-tw, .ov-wait i, .pj-sk {
+.ov-tw, .ov-wait i, .pj-sk, .us-skel i {
   background: linear-gradient(100deg, var(--fill) 30%, var(--fill-2) 50%, var(--fill) 70%);
   background-size: 220% 100%; animation: ds-shimmer 1.3s linear infinite;
 }
@@ -256,5 +262,5 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
   .btn, .seg button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ov-tw, .ov-wait i, .pj-sk, .ov-state.busy::before { animation: none; }
+  .ov-tw, .ov-wait i, .pj-sk, .us-skel i, .ov-state.busy::before { animation: none; }
 }

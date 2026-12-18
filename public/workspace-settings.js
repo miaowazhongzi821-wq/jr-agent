@@ -340,27 +340,31 @@ for (const module of modules) $('form-'+module).addEventListener('submit', async
 });
 async function loadSettings() {
   const box = $('status');
+  // 示例里不读真实连接设置：直接画示例态，不发注定 403 的请求
+  if (document.documentElement.dataset.demo === '1') return showLoadError({ status: 403 });
   box.className = ''; box.replaceChildren(el('span','正在读取设置…'));
   try {
     const r = await call(settings);
     if (!r.gfs || !r.ops || !r.mcp) throw Error();
     hydrate(r); $('settings').hidden = false; box.hidden = true;
-  } catch (e) {
-    const demo = document.documentElement.dataset.demo === '1';
-    box.hidden = false; box.className = 'ws-error'; box.replaceChildren();
-    const title = el('b', demo ? '示例里不读真实连接设置' : e.status === 403 ? '没有读取连接设置的权限' : '暂时无法读取设置');
-    const text = el('span', demo ? 'GFS、MCP 的连接和令牌只在你自己的实例里看，示例不会碰真实配置。其他设置分区照常能看。'
-      : e.status === 403 ? '连接与运营设置需要管理员权限。换管理员账号登录后再来，或先看其他设置分区。'
-      : '可能是服务刚重启或网络抖了一下。重试一次，还不行就稍后再来。');
-    const row = el('div'); row.className = 'row';
-    if (!demo) {
-      const retry = el('button','重试'); retry.type = 'button';
-      retry.addEventListener('click', loadSettings); row.append(retry);
-    }
-    const go = el('a','看数据连接设置'); go.className = 'btn small'; go.href = '#/settings?section=data';
-    row.append(go);
-    box.append(title, text, row);
+  } catch (e) { showLoadError(e); }
+}
+function showLoadError(e) {
+  const box = $('status');
+  const demo = document.documentElement.dataset.demo === '1';
+  box.hidden = false; box.className = 'ws-error'; box.replaceChildren();
+  const title = el('b', demo ? '示例里不读真实连接设置' : e.status === 403 ? '没有读取连接设置的权限' : '暂时无法读取设置');
+  const text = el('span', demo ? 'GFS、MCP 的连接和令牌只在你自己的实例里看，示例不会碰真实配置。其他设置分区照常能看。'
+    : e.status === 403 ? '连接与运营设置需要管理员权限。换管理员账号登录后再来，或先看其他设置分区。'
+    : '可能是服务刚重启或网络抖了一下。重试一次，还不行就稍后再来。');
+  const row = el('div'); row.className = 'row';
+  if (!demo) {
+    const retry = el('button','重试'); retry.type = 'button';
+    retry.addEventListener('click', loadSettings); row.append(retry);
   }
+  const go = el('a','看数据连接设置'); go.className = 'btn small'; go.href = '#/settings?section=data';
+  row.append(go);
+  box.append(title, text, row);
 }
 loadSettings();
 }

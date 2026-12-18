@@ -18,7 +18,7 @@ test('system settings gate update requests and verify the requested version afte
   let allow = false;
   const { stMountSystemUpdate } = runInNewContext(src.split('function stMountSystemUpdate')[1]
     .split('function stAiCard')[0].replace(/^/, 'function stMountSystemUpdate') + '\n({stMountSystemUpdate})', {
-    document:{createElement:node}, window:{confirm:()=>allow},
+    document:{createElement:node,documentElement:{dataset:{}}}, window:{confirm:()=>allow}, state:{overview:null}, DISPLAY_TZ:'America/Chicago',
     sessionStorage:{getItem:k=>session.get(k),setItem:(k,v)=>session.set(k,v),removeItem:k=>session.delete(k)},
     clearTimeout(){}, setTimeout(fn){timers.push(fn);return timers.length;},
     api:async (endpoint, options) => {
@@ -37,7 +37,7 @@ test('system settings gate update requests and verify the requested version afte
   assert.equal(running.textContent,'v1.0.0');
   assert.equal(host.textContent,'v1.0.0');
   assert.equal(published.textContent,'v1.1.0');
-  assert.equal(checked.textContent,'2026-12-17 16:01:02 UTC');
+  assert.match(checked.textContent,/2026\/12\/17 10:01:02（America\/Chicago）/); // 16:01 UTC = 10:01 芝加哥
   const [refresh, upgrade] = actions.children;
   assert.equal(summary.textContent,'<plain text>');
   assert.equal(upgrade.hidden,false);

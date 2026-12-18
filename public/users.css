@@ -25,6 +25,12 @@
 .us-fil .failed small { color: var(--over); }
 .us-fil .unpaid small, .us-fil .undone small { color: var(--now); }
 .us-body.busy { opacity: .55; transition: opacity .15s; }
+/* 加载骨架屏：六行 shimmer（动画在 design.css），文字只给读屏和兜底 */
+.us-skel { display: flex; flex-direction: column; gap: 10px; padding: 18px 8px; }
+.us-skel i { display: block; height: 44px; border-radius: 10px; background: var(--fill-2); }
+.us-skel i:nth-child(2) { width: 92%; } .us-skel i:nth-child(3) { width: 96%; }
+.us-skel i:nth-child(4) { width: 88%; } .us-skel i:nth-child(5) { width: 94%; } .us-skel i:nth-child(6) { width: 70%; }
+.us-skel-t { font-size: 12.5px; color: var(--ink-3); }
 
 .us-r { display: grid; align-items: center; gap: 24px; padding: 7px 8px; }
 .us-r > * { min-width: 0; }

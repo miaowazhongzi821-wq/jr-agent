@@ -17,7 +17,7 @@
 .gd-card {
   position: fixed;
   z-index: 61;
-  width: min(330px, calc(100vw - 80px));
+  width: min(330px, calc(100vw - 24px));
   padding: 14px 16px 12px;
   border: 1px solid color-mix(in srgb, var(--now) 38%, var(--line));
   border-radius: 14px;

@@ -44,7 +44,7 @@ const GD_STEPS = [
   },
 ];
 
-const GD = { on: false, auto: false, i: 0, steps: [], card: null, ring: null, raf: 0, timers: [], placed: '' };
+const GD = { on: false, auto: false, i: 0, steps: [], card: null, ring: null, raf: 0, timers: [], placed: '', origin: '' };
 
 const gdShown = (el) => Boolean(el && !el.closest('[hidden]') && el.getClientRects().length);
 const gdEls = (s) => (s?.at || []).map((sel) => document.querySelector(`#sideNav ${sel}`)).filter(gdShown);
@@ -62,7 +62,9 @@ function guideAuto() {
 
 function gdStart() {
   if (!gdDemo()) return;
-  gdEnd({ remember: false });
+  const origin = location.hash || '#/';
+  gdEnd({ remember: false, restore: false });
+  GD.origin = origin; // 跳过/看完回到原本打开的那一页，不把人留在引导的落点
   GD.steps = GD_STEPS.filter((s) => s.last || gdShown(document.querySelector(`#sideNav ${s.at[0]}`)));
   GD.ring = document.createElement('div');
   GD.ring.className = 'gd-ring';
@@ -80,10 +82,11 @@ function gdStart() {
   GD.raf = requestAnimationFrame(gdTick);
 }
 
-/** 关掉。看完、跳过都记下来，下次不再自动开始 */
-function gdEnd({ remember = true } = {}) {
+/** 关掉。看完、跳过都记下来，下次不再自动开始；restore 时回到打开引导前的路由 */
+function gdEnd({ remember = true, restore = true } = {}) {
   if (!GD.on) return;
   GD.on = false;
+  if (restore && GD.origin && (location.hash || '#/') !== GD.origin) location.hash = GD.origin;
   if (remember) pref.set(GD_KEY, 'done');
   cancelAnimationFrame(GD.raf);
   GD.timers.forEach(clearTimeout);
@@ -164,7 +167,14 @@ function gdPlace() {
     };
     const cy = (box.t + box.b) / 2;
     const cx = (box.l + box.r) / 2;
-    if (box.r <= side.right + 4) {
+    // 移动端侧栏是底部全宽栏：卡片放底栏上方居中，别按「侧栏右边」放到屏外
+    const bottomBar = side.width > vw * 0.8 && side.top > vh / 2;
+    if (bottomBar || vw <= 720) {
+      at = 'bottom';
+      x = gdClamp((vw - cw) / 2, 12, vw - cw - 12);
+      y = gdClamp(Math.min(side.top, box.t) - ch - 14, 12, vh - ch - 12);
+      a = gdClamp(cx - x, 20, cw - 20);
+    } else if (box.r <= side.right + 4) {
       // 圈的是侧栏里的：卡片放在侧栏右边，小三角对着那一项
       at = 'left';
       x = side.right + 14;
@@ -182,10 +192,14 @@ function gdPlace() {
       a = gdClamp(cx - x, 20, cw - 20);
     }
   } else {
-    // 要圈的不在（被藏起来了）：卡片放在页面中间
-    x = gdClamp(side.right + (vw - side.right - cw) / 2, 12, vw - cw - 12);
+    // 要圈的不在（被藏起来了）：卡片放在页面中间（窄屏不借侧栏宽度偏移）
+    const left = vw <= 720 ? 0 : side.right;
+    x = gdClamp(left + (vw - left - cw) / 2, 12, vw - cw - 12);
     y = gdClamp((vh - ch) / 2, 12, vh - ch - 12);
   }
+  // 无论哪种摆法，卡片都不许出屏（跳过/下一步必须点得到）
+  x = gdClamp(x, 12, vw - cw - 12);
+  y = gdClamp(y, 12, vh - ch - 12);
   const key = [x, y, a, at, box && [box.l, box.t, box.r, box.b]].join();
   if (key === GD.placed) return;
   const first = !GD.placed;
@@ -245,7 +259,7 @@ document.addEventListener('click', (ev) => {
   else if (what === 'prev') gdGo(-1);
   else if (what === 'skip' || what === 'stay') gdEnd();
   else if (what === 'home') {
-    gdEnd();
+    gdEnd({ restore: false });
     location.href = `${demoUrl(state.overview.setup.demo.main)}#/connect`;
   }
 });

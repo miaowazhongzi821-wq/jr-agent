@@ -56,7 +56,7 @@ const TS_COLS = {
 };
 const tsCols = (prop) => TS_COLS[prop] || (['browser', 'os', 'device'].includes(prop) ? TS_COLS.device : TS_COLS.base);
 const TS_SCREEN = { Desktop: '电脑', Laptop: '笔记本', Mobile: '手机', Tablet: '平板', '(not set)': '未知' };
-const TS_NOTE = '流量来自 Plausible，按站点在 Plausible 里设的时区（北京时间）分天。时间段的算法和 Plausible 一样：“最近 7 天”含今天，今天还没过完，图上虚线那段是进行中；箭头是和紧挨着的上一段比，跳出率比的是差几个百分点。来源名和页面路径是访客浏览器上报的，可能有刷量的假数据。';
+const TS_NOTE = '流量来自 Plausible，按站点在 Plausible 里设的时区分天；页面时刻按 America/Chicago 显示。时间段的算法和 Plausible 一样：“最近 7 天”含今天，今天还没过完，图上虚线那段是进行中；箭头是和紧挨着的上一段比，跳出率比的是差几个百分点。来源名和页面路径是访客浏览器上报的，可能有刷量的假数据。';
 
 const TS = { site: null, p: null, data: null, seq: 0, pseq: {}, panels: {}, live: null, liveTimer: null, sites: null, world: null, modal: null };
 

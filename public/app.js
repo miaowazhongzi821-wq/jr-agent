@@ -46,6 +46,17 @@ async function api(url, opts = {}) {
 
 // ---------- 日期 ----------
 const pad = (n) => String(n).padStart(2, '0');
+// 页面上给人看的时刻统一按 America/Chicago 显示/分天；数据源自己的分天口径（UTC、站点时区）在文案里写明
+const DISPLAY_TZ = 'America/Chicago';
+const tzParts = (iso) => Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+  timeZone: DISPLAY_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', weekday: 'short',
+}).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+const tzDateOf = (iso) => { const p = tzParts(iso); return `${p.year}-${p.month}-${p.day}`; };
+const tzToday = () => tzDateOf(new Date());
+const tzFmt = (iso) => new Intl.DateTimeFormat('zh-CN', {
+  timeZone: DISPLAY_TZ, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+}).format(new Date(iso));
 const toDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => toDate(new Date());
 const parseDate = (s) => new Date(`${s}T00:00:00`);
@@ -1840,7 +1851,7 @@ const tdWho = (x) => {
 // 列表按“为什么还没做”分组（服务端 todoCategory 判定）：可执行的不用等，卡住的写清卡谁/卡什么
 const TD_CATS = [
   ['ready', '可执行', 'good', '不用等谁，agent 现在就能做（含等批的，你或 agent 都可批）', 'var(--cc3)'],
-  ['devin', '卡 devin', 'now', '要你本人核查、操作、拍板或补信息，agent 代替不了', 'var(--cc8)'],
+  ['devin', '卡 devin', 'now', '要你本人核查、操作、拍板或补信息，agent 代替不了', 'var(--now)'], // 琥珀，和计数/chip 同色；红只留过期/出错
   ['data', '卡数据', '', '等搜索/流量数据到位再判断，现在下结论证据不够', 'var(--cc7)'],
   ['external', '卡对方', '', '等对方回复或审核结果，到了再跟进', 'var(--cc4)'],
   ['observe', '保护期观察', '', '刚改过，等数据复测，现在动会污染判断', 'var(--ink-4)'],
@@ -1909,7 +1920,7 @@ function paintTodoPage(o = state.overview) {
     title: '还没做完的，是哪几周记下的',
     sub: `${T.pj ? `只看 ${esc(T.pj)} · ` : ''}${T.who ? `${PJ_WHO[T.who]}的 · ` : ''}一周一根，按为什么没做分色${older ? ` · 更早的还有 ${older} 件` : ''}`,
     body: `${kbLegend(TD_CATS.map(([, name, , , c]) => ({ name, c })))}${kbBars({ cols, height: cols.length <= 4 ? 104 : cols.length <= 8 ? 150 : 190 })}`,
-    cls: 'kb-chart',
+    cls: `kb-chart${cols.length <= 4 ? ' sparse' : ''}`, // 稀疏时图卡收窄、右栏补满，不留大片空白
   });
 
   // 右边：各项目没做完几件，点一个只看它
@@ -2076,7 +2087,7 @@ function paintLessons() {
     title: '每周新学到几条',
     sub: `${L.key ? `只看 ${esc(nameOf(L.key))} · ` : ''}一周一根，按坑、打法、习惯分色`,
     body: `${kbLegend(LS_KINDS.map(([k, c]) => ({ name: d.kinds[k], c })))}${kbBars({ cols, height: cols.length <= 4 ? 104 : cols.length <= 8 ? 140 : 170 })}`,
-    cls: 'kb-chart',
+    cls: `kb-chart${cols.length <= 4 ? ' sparse' : ''}`,
   });
 
   // 右边：按主题或按项目数一数，点一个只看它
@@ -2382,6 +2393,15 @@ function pjGfsLoad(panel, render = pjGfsPaint, paintEmpty = false, clear = () =>
     return response.json();
   };
   const sync = async () => {
+    // 示例里不读真实 GFS：直接画示例态，不发注定 403 的请求刷控制台
+    if (document.documentElement.dataset?.demo === '1') {
+      // 只画一次：render 会改 view，MutationObserver 会再叫 sync，别循环重绘
+      if (panel.isConnected && allowed() && !panel.dataset.demoPainted) {
+        panel.dataset.demoPainted = '1';
+        render(panel, { rows: [], unavailable: 0, failed: false, denied: true, configured: false });
+      }
+      return;
+    }
     if (!panel.isConnected) { dispose(); return; }
     if (!allowed()) { stop(); return; }
     if (controller) return;
@@ -2641,7 +2661,7 @@ function pjSiteStats(s) {
     ? `<details class="kb-fold"><summary>成功生成最多的模型</summary>${s.models.map((m) => `<div class="pj-rec"><span>${mdlHtml(s.model_names, m.model)}</span><b>${pjNum(m.tasks)}</b></div>`).join('')}${s.models_total > s.models.length ? `<p class="pj-tvs-m">一共 ${s.models_total} 个模型有量</p>` : ''}</details>`
     : '';
   const mins = Math.max(0, Math.round((Date.now() - new Date(s.fetched_at).getTime()) / 60000));
-  const how = `只算完整的日子，箭头和再往前 ${s.days} 天比，和总览、数据页是同一份数。按 UTC 分天，比北京时间晚 8 小时。${s.basis === 'tasks' ? '成功率按任务的最终状态算（失败和取消算失败，含免费任务）。' : '成功率按退款估算（1 − 退款笔数 ÷ 消耗笔数），失败没退款的算不进来。'}${mins < 1 ? '刚刚更新' : `${mins} 分钟前更新`}。`;
+  const how = `只算完整的日子，箭头和再往前 ${s.days} 天比，和总览、数据页是同一份数。按 UTC 分天（数据源口径）。${s.basis === 'tasks' ? '成功率按任务的最终状态算（失败和取消算失败，含免费任务）。' : '成功率按退款估算（1 − 退款笔数 ÷ 消耗笔数），失败没退款的算不进来。'}${mins < 1 ? '刚刚更新' : `${mins} 分钟前更新`}。`;
   return `${pjNums([
     n('注册', 'signups'),
     n('成功生成', 'generations'),
@@ -2882,7 +2902,7 @@ async function pjTvFill(d) {
     const sites = data.projects[d.name] || [];
     if (!sites.length) return '<div class="none">这个项目的站点还没有流量数据</div>';
     return `${sites.map((s) => pjTvSite(s, sites.length > 1)).join('')}
-      <details class="kb-fold"><summary>怎么算的</summary><p class="pj-tvs-m">按北京时间分天，只算完整的日子，箭头和再往前 ${data.days} 天比。访客每天去重，所以给日均。来源占比按全部来源的访客合计算。${esc(dvAge(sites.find((s) => s.fetched_at)?.fetched_at))}。</p></details>`;
+      <details class="kb-fold"><summary>怎么算的</summary><p class="pj-tvs-m">按站点在 Plausible 里设的时区分天，只算完整的日子，箭头和再往前 ${data.days} 天比。访客每天去重，所以给日均。来源占比按全部来源的访客合计算。${esc(dvAge(sites.find((s) => s.fetched_at)?.fetched_at))}。</p></details>`;
   };
   if (state.pjTv) paint(body(state.pjTv.data));
   else paint(`<div class="none">正在读取 ${esc(d.traffic_sites.join('、'))} 的流量…</div>`);
@@ -3255,7 +3275,7 @@ function dvBind(render) {
 }
 
 // ---------- 流量 ----------
-// 和业务数据同一页、两个标签：流量来自 Plausible（见 src/traffic.mjs），按站点设的时区分天（现在都是北京时间），
+// 和业务数据同一页、两个标签：流量来自 Plausible（见 src/traffic.mjs），按站点设的时区分天，
 // 业务数据按 UTC 分天，所以两边不放在同一行比。对比只用完整的日子，今天单独标“进行中”。
 const TV_METRICS = [
   { rk: 'visitors', tk: 'visitors_avg', label: '访客', sub: '日均' },
@@ -3297,7 +3317,7 @@ document.addEventListener('click', (ev) => {
   ev.stopPropagation();
   tvSetHidden(!tvHidden());
 });
-const TV_NOTE_HEAD = '流量来自 Plausible，按北京时间分天（站点在 Plausible 里设的时区），和业务数据的 UTC 不一样。';
+const TV_NOTE_HEAD = '流量来自 Plausible，按站点在 Plausible 里设的时区分天，和业务数据的 UTC 口径不一样；页面时刻按 America/Chicago 显示。';
 const TV_NOTE_TAIL = '来源名和页面路径是访客浏览器上报的，可能有刷量的假数据。';
 const TV_NOTE = `${TV_NOTE_HEAD}对比只算完整的日子，今天还没过完，单独标“进行中”。访客是每天去重的人数，跨天不能相加，这里给日均；跳出率和平均停留按访问次数加权。${TV_NOTE_TAIL}`;
 const TV_TODAY_NOTE = `${TV_NOTE_HEAD}“今天”从 0 点算到现在。访客和浏览量和昨天 0 点到同一时刻比：浏览量按小时相加，正在过的这个小时按过了几分钟折算；访客每小时单独去重、不能相加，“昨天此时”的访客是按昨天每小时访客的比例从昨天全天估出来的，所以写“约”。跳出率和平均停留是比例和平均，和昨天全天比。小图是今天每小时的数，最后一个小时还没过完，画成虚线。${TV_NOTE_TAIL}`;
@@ -3690,9 +3710,9 @@ function tvCtrOpportunities(rows, { minImpressions = 30, limit = 8 } = {}) {
 function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
   panel.hidden = false;
   const withDomain = rows.filter(row => row.domain);
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区';
+  const tz = DISPLAY_TZ;
   panel.innerHTML = `<h2 class="pj-g">GFS PVUV<small>只读</small></h2>
-    <p class="tv-gfs-intro">这是 GFS 的浏览与访客统计，不计入 Google、Bing 搜索点击。选一个站直接看数据；时间按你的时区（${esc(tz)}）显示。</p>
+    <p class="tv-gfs-intro">这是 GFS 的浏览与访客统计，不计入 Google、Bing 搜索点击。选一个站直接看数据；时间按 ${esc(tz)} 显示。</p>
     ${withDomain.length ? `<div class="dv-bar tv-tbar">
       <div class="tv-left"><label>站点 <select data-tv-gfs-site aria-label="选择 GFS 站点">${withDomain.map((row, i) =>
         `<option value="${i}">${esc(row.label)}（${esc(row.domain)}）</option>`).join('')}</select></label></div>
@@ -3754,7 +3774,7 @@ function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
         detail.innerHTML = `<p class="pj-hidden" role="status">${esc(row.domain)} 的 PVUV 暂时读不到，不代表流量为零。</p>`;
         return;
       }
-      const at = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
+      const at = new Intl.DateTimeFormat('zh-CN', { timeZone: DISPLAY_TZ, dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' }).format(new Date());
       detail.innerHTML = `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc(row.domain)} · ${period === '7d' ? '近 7 天' : '近 30 天'} · 读取于 ${esc(at)}（${esc(tz)}）</span></div></div>
         <div class="pj-lrow"><div><b>访客 UV ${num(pvuv.uv)}</b><span>浏览 PV ${num(pvuv.pv)} · 过滤后访客 ${num(pvuv.uvClean)} · 会话 ${num(pvuv.sessions)}${pvuv.historyQualityNotice ? ' · 采集未完整，数字偏低' : ''}</span></div></div>
         <div data-tv-trend><p class="pj-hidden" role="status">正在读取近 28 天走势…</p></div>
@@ -3797,7 +3817,10 @@ function renderGfsTraffic() {
       const main = document.createElement('div'); main.className = 'tv-src-main';
       const name = document.createElement('b'); name.textContent = label;
       const desc = document.createElement('span');
-      desc.textContent = !source ? '状态未确认' : source.on ? '已配置，数据需单独核对' : '未检测到独立配置';
+      desc.textContent = !source ? '状态未确认'
+        : !source.on ? '未检测到独立配置'
+        : source.syncedAt ? `已配置 · 最近同步 ${tzFmt(source.syncedAt)}（${DISPLAY_TZ}）`
+        : '已配置 · 打开时实时读取';
       main.append(name, desc);
       const link = document.createElement('a'); link.className = 'btn small'; link.href = '#/connect?to=' + key;
       link.textContent = source?.on ? '核对配置' : '查看配置';
@@ -3841,7 +3864,7 @@ async function renderTraffic({ fresh = false } = {}) {
   let lede;
   if (today) {
     const td = good.find((s) => s.today);
-    const tz = td?.timezone === 'Asia/Shanghai' ? '北京时间' : td?.timezone;
+    const tz = td?.timezone; // 写数据源的时区名，不换叫法
     const span = td ? `今天 ${gsMD(td.today.day)}${td.until ? ` 0:00–${td.until}` : ''}${tz ? `（${tz}）` : ''}` : '今天';
     const same = good.length && good.every((s) => s.same_time) ? add('same_time') : null;
     const yAll = good.some((s) => s.yesterday) ? add('yesterday') : null;
@@ -5756,12 +5779,14 @@ function startApp() {
     if (state.overview?.setup && !state.overview.setup.gfsWorkspace && !state.overview.setup.done && new URLSearchParams(location.search).get('workspace') !== 'local' && parseRoute().name === 'home') location.hash = '#/settings?welcome=1';
     else navigate();
     globalThis.guideAuto?.(); // 示例里第一次打开：一步一步带着看（guide.js）
+    refreshUpdateBadge();
   });
   loadChats();
   let updateBadgeBusy = false;
   async function refreshUpdateBadge() {
     const badge = $('#systemUpdateBadge');
     if (!badge || document.hidden || updateBadgeBusy) return;
+    if (document.documentElement.dataset.demo === '1' || state.overview?.setup?.demo) { badge.hidden = true; return; } // 示例不查更新，别刷 403
     updateBadgeBusy = true;
     try { badge.hidden = !(await api('/api/system-update')).canUpgrade; }
     catch { badge.hidden = true; }
@@ -5773,7 +5798,7 @@ function startApp() {
       else link.setAttribute('aria-label','设置：有新版本');
     }
   }
-  refreshUpdateBadge();
+  // 首查等 refreshSide 回来（知道是不是示例）再发，见下面 finally 里的补调
   setInterval(refreshUpdateBadge,90_000);
   document.addEventListener('visibilitychange',refreshUpdateBadge);
   // 能“添加到桌面 / 主屏幕”：注册一个只管“服务没开时显示怎么启动”的 service worker（public/sw.js）

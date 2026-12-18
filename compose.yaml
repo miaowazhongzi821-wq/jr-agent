@@ -23,6 +23,7 @@ services:
     command: ["node", "src/server.mjs"]
     environment:
       JOT_DATA: /var/lib/jr-agent
+      TZ: America/Chicago
       JOT_PORT: "18766"
       JOT_WORKSPACE_MODE: "${JOT_WORKSPACE_MODE:-gfs}"
       JOT_OPS_HOST_PROCESS: "1"
@@ -56,6 +57,7 @@ services:
         exec node integrations/dot-mcp/server.mjs
     environment:
       JOT_DATA: /var/lib/jr-agent
+      TZ: America/Chicago
       DOT_MCP_PORT: "18876"
       JOT_AI: none
       JOT_CONNECT_SYNC: "0"

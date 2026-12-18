@@ -15,6 +15,14 @@ import { readWorkspaceSettings } from '../integrations/dot-mcp/workspace-setting
 import { registrySites } from './registry.mjs';
 
 const home = os.homedir();
+/** 归档文件最近一次写入 = 最近同步时间（ISO）；没有归档给 null */
+const syncedAt = (p) => {
+  try {
+    return p && fs.existsSync(p) ? fs.statSync(p).mtime.toISOString() : null;
+  } catch {
+    return null;
+  }
+};
 const exists = (p) => {
   try {
     return Boolean(p) && fs.existsSync(p);
@@ -43,8 +51,8 @@ export function sources() {
     siteStats: { on: exists(siteStats()), name: '业务库（注册、付费、生成）', how: '在“接数据”页给各站的 Supabase 建一个只读账号，填上连接串', link: `${CONNECT}?to=db` },
     plausible: { on: plausibleConfigured(), name: 'Plausible 访客', how: '在“接数据”页的可选数据源里展开 Plausible，填上 Stats API 密钥', link: `${CONNECT}?to=plausible` },
     ga4: { on: ga4Configured(), name: 'GA4', how: '在“接数据”页的可选数据源里展开 GA4 并显式启用（和 Google 搜索共用服务账号，GSC 的 OAuth 不覆盖 GA4）；光有 GSC 密钥不算接了 GA4', link: `${CONNECT}?to=ga4` },
-    gsc: { on: exists(gscFile()) || exists(KEYS.gsc), name: 'Google 搜索（GSC）', how: '在“接数据”页上传 Google 服务账号的 JSON 密钥，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=gsc` },
-    bing: { on: exists(bingFile()) || exists(KEYS.bing), name: 'Bing 搜索', how: '在“接数据”页填上 Bing Webmaster 的 API Key，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=bing` },
+    gsc: { on: exists(gscFile()) || exists(KEYS.gsc), syncedAt: syncedAt(gscFile()), name: 'Google 搜索（GSC）', how: '在“接数据”页上传 Google 服务账号的 JSON 密钥，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=gsc` },
+    bing: { on: exists(bingFile()) || exists(KEYS.bing), syncedAt: syncedAt(bingFile()), name: 'Bing 搜索', how: '在“接数据”页填上 Bing Webmaster 的 API Key，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=bing` },
     orders: { on: exists(siteStats()) || exists(cardsFile()), name: '订单', how: '订单从业务库读：在“接数据”页接上业务库，再执行“订单”那份 SQL（shipany 模板才有金额；mksaas 模板的库里没有）', link: `${CONNECT}?to=db` },
     mail: { on: exists(mailFile()) || exists(mailArchiveScript()) || exists(zohoArchiveScript()) || exists(KEYS.mail), name: '客服邮件', how: '在“接数据”页加上客服邮箱（Gmail、Zoho、飞书、腾讯企业邮……用应用专用密码登录），inf-agent 每 10 分钟把来信存到本机', link: `${CONNECT}?to=mail` },
     backlinks: { on: exists(backlinksFile()), name: '外链库', how: '用 jot backlink add 记第一条买来的外链，或者 jot backlink free-import 导入 Semrush 的外链表，这一页就出来了' },

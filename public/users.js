@@ -25,8 +25,8 @@ const usHref = (site, tab = US.tab, fil = 'all') => {
   const q = [tab === 'pay' && 'tab=pay', fil !== 'all' && `f=${fil}`].filter(Boolean).join('&');
   return `#/users/${encodeURIComponent(site)}${q ? `?${q}` : ''}`;
 };
-const usQuery = () => (US.range === 'today' ? 'days=1' : US.range === 'yesterday' ? `day=${addDays(today(), -1)}` : `days=${US.range}`);
-const usKey = () => `${US.site}|${usQuery()}|${today()}`;
+const usQuery = () => (US.range === 'today' ? 'days=1' : US.range === 'yesterday' ? `day=${addDays(tzToday(), -1)}` : `days=${US.range}`);
+const usKey = () => `${US.site}|${usQuery()}|${tzToday()}`;
 const usData = () => US.cache.get(usKey())?.data || null;
 const usMail = (x) => String(x.email || '').toLowerCase();
 
@@ -125,7 +125,7 @@ function usShell() {
         <div class="ts-menu ts-sites" data-us-menu hidden></div>
       </div>
       <span class="grow"></span>
-      <div class="seg" role="group" aria-label="看哪段时间（北京时间）">${US_RANGES.map(([k, label]) => `<button type="button" data-us-range="${k}"${k === US.range ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div>
+      <div class="seg" role="group" aria-label="看哪段时间（America/Chicago）">${US_RANGES.map(([k, label]) => `<button type="button" data-us-range="${k}"${k === US.range ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div>
       <button type="button" class="text-btn" data-us-refresh>刷新</button>
     </header>
     <p class="lede us-lede" data-us-lede></p>
@@ -144,7 +144,7 @@ const usPays = (list) => ({ paid: usCount(list, US_FIL.pay[1][2]), failed: usCou
 
 /** 一句话：今天（和昨天）几人注册，付款成功几次、失败几次、没付几次 */
 function usLede(d) {
-  const t = today();
+  const t = tzToday(); // 和 odDay 同一个时区（America/Chicago）
   const say = (day, label) => {
     const reg = usCount(d.signups, (s) => odDay(s.at) === day);
     const pays = d.payments.filter((p) => odDay(p.at) === day);
@@ -171,7 +171,8 @@ function usPaint() {
     lede.textContent = '';
     $('[data-us-fil]').innerHTML = '';
     document.querySelectorAll('[data-us-n]').forEach((el) => { el.textContent = ''; });
-    box.innerHTML = hit?.error ? `<div class="empty"><b>读不到这个站</b>${esc(hit.error)}</div>` : '<div class="ts-wait">正在读取注册和付款…</div>';
+    box.innerHTML = hit?.error ? `<div class="empty"><b>读不到这个站</b>${esc(hit.error)}</div>`
+      : `<div class="us-skel" role="status" aria-label="正在读取注册和付款">${'<i></i>'.repeat(6)}<span class="us-skel-t">正在读取注册和付款…</span></div>`; // 骨架屏，同总览 shimmer
     return;
   }
   lede.innerHTML = usLede(d);
@@ -268,7 +269,7 @@ function usRegTable(d) {
     none: US.q || US.fil !== 'all' ? '没有对得上的人' : '这段时间没有人注册',
   });
   const cut = d.truncated_from ? `注册的人太多，只列到 ${esc(odWhen(d.truncated_from))}，更早的没列；总人数是全的。` : '';
-  return `${table}<p class="pj-note us-foot">${cut}积分、生成次数、付没付都是现在的情况；时间是北京时间。${esc(dvAge(d.fetched_at))}。</p>`;
+  return `${table}<p class="pj-note us-foot">${cut}积分、生成次数、付没付都是现在的情况；时间按 America/Chicago 显示。${esc(dvAge(d.fetched_at))}。</p>`;
 }
 
 // ---------- 付款记录 ----------
@@ -300,7 +301,7 @@ function usPayTable(d) {
     none: US.q || US.fil !== 'all' ? '没有对得上的记录' : `这段时间没有${d.people.ok ? '人下单' : '付款成功的单'}`,
   });
   return `${miss ? `<p class="us-warn">${miss}</p>` : ''}${d.orders.ok ? '' : `<p class="us-warn">这次没读到付款成功的单（${esc(String(d.orders.error).slice(0, 120))}），点“刷新”再试。</p>`}${table}
-    <p class="pj-note us-foot">一次付款一行：“没付”是下了单没付钱，“付款失败”是付款渠道说没成功。时间是北京时间。${esc(dvAge(d.fetched_at))}。</p>`;
+    <p class="pj-note us-foot">一次付款一行：“没付”是下了单没付钱，“付款失败”是付款渠道说没成功。时间按 America/Chicago 显示。${esc(dvAge(d.fetched_at))}。</p>`;
 }
 
 // ---------- 点开一行：这个人的每一次付款，和他的情况 ----------

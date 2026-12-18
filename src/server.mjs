@@ -1180,6 +1180,8 @@ function authGate(req, res, pathname, url) {
   // GSC OAuth 回调是 Google 的跨站跳转，浏览器未必带会话 cookie；
   // 它自带一次性 state + PKCE 校验（finishGscOAuth），不靠登录态放行。
   if (pathname === '/api/connect/gsc/oauth/callback' && req.method === 'GET') return false;
+  // 未启用登录（含示例）：auth/me 也回 200，免得首载刷一条 404 控制台噪音
+  if (!AUTH && pathname === '/api/auth/me') { send(res, 200, { enabled: false, authed: false, user: null }); return true; }
   if (!AUTH) return false;
   const authed = verifySession(AUTH, cookieValue(req));
   if (pathname === '/api/auth/me') { send(res, 200, { enabled: true, authed, user: authed ? AUTH.user : null }); return true; }

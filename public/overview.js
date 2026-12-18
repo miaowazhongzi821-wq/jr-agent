@@ -335,7 +335,7 @@ function ovTiles(live) {
         tip: `GFS PVUV 近 ${OV_RANGE_CN[OV.range]}访客 UV 合计（各站相加，同一人去几个站算几次）`,
       })]]
     : en.includes('traffic')
-      ? [['visitors', '日均访客', (t) => ({ sub: prevTxt(t) || '和前 7 天没法比', tip: `Plausible 日均访客；今天到现在 ${kbN(ovAdd(t.rows, (r) => r.today))} 人` })]]
+      ? [['visitors', '日均访客', (t) => ({ sub: prevTxt(t) || '暂无前 7 天对比', tip: `Plausible 日均访客；今天到现在 ${kbN(ovAdd(t.rows, (r) => r.today))} 人` })]]
       : en.includes('ga4')
         ? [['ga4', 'GA4 活跃用户', (t) => ({ sub: prevTxt(t) || `最近 ${OV_RANGE_CN[OV.range]}`, tip: 'GA4 活跃用户合计' })]]
         : [];

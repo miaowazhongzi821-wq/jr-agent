@@ -107,7 +107,7 @@ test('总览：业务和流量按档案的域名对上，带这一段和前一�
   assert.deepEqual(Object.keys(tr.rows), ['shop.com'], 'Plausible 里有、档案里没有的站不要');
   assert.deepEqual(tr.rows['shop.com'].visitors, { now: 120, prev: 100 });
   assert.equal(tr.rows['shop.com'].top.name, 'Google');
-  assert.match(tr.window, /北京时间/);
+  assert.match(tr.window, /Asia\/Shanghai/); // 时区写数据源的时区名，不换叫法
 });
 
 test('总览：GSC 用补完数的 7 天；外链按站合计；没接的写原因', async () => {

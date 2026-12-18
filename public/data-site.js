@@ -20,7 +20,7 @@ const DM = [
 ].map((m) => ({ ...m, col: m.label, axis: m.label }));
 const DM_DEFAULT = 'signups,paid_payments';
 const DV_CREDIT = { USAGE: '消耗', REFUND: '失败退款', REGISTER_GIFT: '注册赠送', DAILY_CHECK_IN: '每日签到', SUBSCRIPTION_RENEWAL: '订阅续费', PURCHASE_PACKAGE: '购买积分包', MONTHLY_REFRESH: '每月刷新', EXPIRE: '过期', SUBSCRIPTION: '订阅开通', GIFT: '赠送', REWARD: '活动奖励', CHECK_IN: '签到活动', REVOKE: '违规收回', GOOGLE_VIDEO_TRIAL: '视频试用', SIGNUP_VIDEO_TRIAL: '注册送视频试用' };
-const DV_NOTE = '按 UTC 分天，比北京时间晚 8 小时。对比只算完整的日子，今天还没过完，单独标“进行中”。';
+const DV_NOTE = '按 UTC 分天（数据源口径；页面时刻按 America/Chicago 显示）。对比只算完整的日子，今天还没过完，单独标“进行中”。';
 // 成功率的口径跟着站点走（接口的 basis）：mksaas 模板按退款估算；shipany 模板每个任务都有最终状态，照实算，不是估算
 const DM_RATE = {
   refunds: '成功率按退款估算（1 − 退款笔数 ÷ 消耗笔数），不含排除名单里的用户。',
@@ -29,17 +29,17 @@ const DM_RATE = {
 const dmTasks = (s) => s?.basis === 'tasks';
 const dmM = (m, s) => (m.k === 'success_rate' && dmTasks(s) ? { ...m, label: '成功率', unit: '成功率', col: '成功率', axis: '成功率' } : m);
 // “今天”：库里有按小时汇总的函数（overview_by）的站，和昨天到同一时刻比、画每小时走势；还没有的，只把昨天全天放在旁边作参照
-const DM_TODAY_NOTE = '“今天”从 UTC 0 点（北京时间 8 点）算到现在，涨跌都是和昨天 0 点到同一时刻比（模型失败率是比例，和昨天全天比）；走势图是每小时的数，淡的那条是昨天同一小时，最后一个小时还没过完。';
+const DM_TODAY_NOTE = '“今天”从 UTC 0 点算到现在，涨跌都是和昨天 0 点到同一时刻比（模型失败率是比例，和昨天全天比）；走势图是每小时的数，淡的那条是昨天同一小时，最后一个小时还没过完。';
 const DM_TODAY_OLD = '库里还没有按小时汇总的函数，只把昨天全天放在旁边作参照、不算涨跌（没过完的一天比整天总会显得在跌），成功率是比例，照常和昨天比。';
 /** 今天的说明：有站还没有按小时的数，就点名 */
 function dmTodayNote(d, good) {
   const old = good.filter((s) => !s.same_time);
   if (!old.length) return DM_TODAY_NOTE;
-  if (old.length === good.length) return `“今天”从 UTC 0 点（北京时间 8 点）算起。${DM_TODAY_OLD}`;
+  if (old.length === good.length) return `“今天”从 UTC 0 点算起。${DM_TODAY_OLD}`;
   return `${DM_TODAY_NOTE}${old.map((s) => dmName(d, s.site)).join('、')} 的${DM_TODAY_OLD}`;
 }
 /** 单站页没开对比时的说明：只说今天怎么算，涨跌和淡线留给“和昨天比” */
-const dmTodayPlain = (d) => `“今天”从 UTC 0 点（北京时间 8 点）算到现在${dmHourly(d) ? '，走势图是每小时的数，最后一个小时还没过完' : ''}。要和昨天比，打开右上角的“和昨天比”。`;
+const dmTodayPlain = (d) => `“今天”从 UTC 0 点算到现在${dmHourly(d) ? '，走势图是每小时的数，最后一个小时还没过完' : ''}。要和昨天比，打开右上角的“和昨天比”。`;
 const dvHref = (site) => `#/data/${encodeURIComponent(site)}`;
 
 /**
@@ -91,12 +91,12 @@ function dmTime(days) {
   const opts = `${cur ? '' : '<option value="" selected disabled hidden>按天看</option>'}${list.map((d) => `<option value="${d}"${d === cur ? ' selected' : ''}>${esc(dmDayName(d))}</option>`).join('')}`;
   return `<div class="dm-dnav${cur ? ' on' : ''}" role="group" aria-label="按天看">
       <span class="dm-dsteps">${step(older, -1)}${step(newer, 1)}</span>
-      <select class="dm-dsel" data-dm-day-sel aria-label="看哪一天（按 UTC 分天）" title="按 UTC 分天，比北京时间晚 8 小时；最多往回看 ${DM_PAST_DAYS} 天">${opts}</select>
+      <select class="dm-dsel" data-dm-day-sel aria-label="看哪一天（按 UTC 分天）" title="按 UTC 分天（数据源口径）；最多往回看 ${DM_PAST_DAYS} 天">${opts}</select>
     </div>
     <div class="seg" role="group" aria-label="看最近几天">${[[7, '7 天'], [14, '14 天'], [30, '30 天'], [90, '90 天']].map(([n, label]) => `<button data-dm-days="${n}"${n === days ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div>`;
 }
 /** 过去某一天的说明：总览和单站共用前半句 */
-const dmPastNote = (day) => `“${dmDayName(day)}”是 UTC 全天（北京时间那天 8 点到第二天 8 点）。`;
+const dmPastNote = (day) => `“${dmDayName(day)}”是 UTC 全天（数据源口径）。`;
 /** 没有按小时的数的站点个名：它们的小走势是这天之前 7 天每天的数 */
 const dmNoHours = (d, good) => {
   const old = good.filter((s) => !s.hours);
@@ -507,7 +507,7 @@ function dmHourChart(box, d, sel) {
     inc: d.day ? -1 : d.hours.today.length - 1,
     maxAxes: 1,
     area: true,
-    key: (p) => `${name} ${hh(p.t)}–${hh(p.t + 1)} UTC（北京 ${(p.t + 8) % 24}–${(p.t + 9) % 24} 时）`,
+    key: (p) => `${name} ${hh(p.t)}–${hh(p.t + 1)} UTC`, // 分天口径是 UTC，不再换算成别的时区标注
     prevKey: (p) => `${before} ${hh(p.t)}–${hh(p.t + 1)}`,
     xl: [0, 4, 8, 12, 16, 20, 23].map((h) => `<span style="left:${((h / 23) * 100).toFixed(2)}%"${h === 0 ? ' class="l"' : h === 23 ? ' class="r"' : ''}>${hh(h)}</span>`).join(''),
     partial: '这个小时还没过完',
@@ -907,7 +907,7 @@ function dmFlowPath(vals, scale) {
 function dmFlow(el = $('[data-dm-sec="flow"]'), flow = DS.flow, more = Boolean(DS.more.flow)) {
   if (!el || !flow) return;
   const how = '<details class="dm-how"><summary>怎么算的</summary></details>';
-  const why = `<p class="dm-howp" hidden>每个来源一条带子，粗细按人数，所有来源用同一个比例。<b>访客</b>和<b>跳出率</b>来自 Plausible，按北京时间分天；<b>没跳出</b> = 访客 ×（1 − 跳出率），跳出率按访问次数算，是估的。<b>注册</b>以后来自站点的库，算的是这段时间（UTC 分天，和 Plausible 差 8 小时）注册的人：<b>生成过</b>是发起过至少一个生成任务的，<b>付过钱</b>和金额不限付款时间。来源的叫法跟 Plausible：链接带 utm_source 就是它（ChatGPT 给的链接是 chatgpt.com），没带就按引荐站归成 Google、Bing 这类名字，Direct / None 是没有引荐站；库里的注册按同样的规则换过名字再对上。Google 登录、Stripe 付款完跳回来的访问 Plausible 会算成一次新来访，这里按引荐站减掉了。访客里有老用户，注册的人也可能更早就来过，同一个来源两边相除只当大概。</p>`;
+  const why = `<p class="dm-howp" hidden>每个来源一条带子，粗细按人数，所有来源用同一个比例。<b>访客</b>和<b>跳出率</b>来自 Plausible，按站点在 Plausible 里设的时区分天；<b>没跳出</b> = 访客 ×（1 − 跳出率），跳出率按访问次数算，是估的。<b>注册</b>以后来自站点的库，算的是这段时间（UTC 分天，和 Plausible 的站点时区口径不同）注册的人：<b>生成过</b>是发起过至少一个生成任务的，<b>付过钱</b>和金额不限付款时间。来源的叫法跟 Plausible：链接带 utm_source 就是它（ChatGPT 给的链接是 chatgpt.com），没带就按引荐站归成 Google、Bing 这类名字，Direct / None 是没有引荐站；库里的注册按同样的规则换过名字再对上。Google 登录、Stripe 付款完跳回来的访问 Plausible 会算成一次新来访，这里按引荐站减掉了。访客里有老用户，注册的人也可能更早就来过，同一个来源两边相除只当大概。</p>`;
   const head = (sub) => `<div class="ts-ph"><h3>访客流向${sub ? `<b>${sub}</b>` : ''}</h3><span class="dm-fph">${how}</span></div>${why}`;
   if (!flow.data) {
     if (flow.error) {

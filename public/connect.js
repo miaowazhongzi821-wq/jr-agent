@@ -366,7 +366,8 @@ function cnGfsCard(g = {}) {
 async function renderConnect(q) {
   const visit = { name: 'connect' };
   state.route = visit;
-  setTab('settings');
+  setTab('settings'); // 侧栏仍亮「设置」，但标题写本页名字
+  document.title = '接数据 · inf-agent';
   const d = await api('/api/connect');
   if (state.route !== visit) return;
   CN.data = d;

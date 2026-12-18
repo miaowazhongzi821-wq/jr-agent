@@ -129,7 +129,7 @@ async function trafficPart(fresh, days = 7) {
       top: s.top ? { name: s.top.name, share: s.top.share } : null,
       today: s.today?.visitors ?? null,
     };
-    if (!win && s.range) win = `${span(s.range.from, s.range.to)}（${s.timezone === 'Asia/Shanghai' ? '北京时间' : s.timezone || 'UTC'}）`;
+    if (!win && s.range) win = `${span(s.range.from, s.range.to)}（${s.timezone || 'UTC'}）`;
   }
   return { window: win || `最近 ${days} 个完整日`, rows };
 }

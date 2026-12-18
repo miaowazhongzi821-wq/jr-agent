@@ -141,7 +141,7 @@ try {
   await sources.getByText('GSC 搜索',{exact:true}).waitFor();
   await sources.getByText('未检测到独立配置',{exact:true}).waitFor();
   await sources.getByText('Bing 搜索',{exact:true}).waitFor();
-  await sources.getByText('已配置，数据需单独核对',{exact:true}).waitFor();
+  await sources.getByText(/已配置 · (最近同步|打开时实时读取)/).first().waitFor();
   assert.equal(requested.length,dataBefore,'GFS source inventory alone must not fetch every site detail');
   await rows.getByRole('link',{name:'查看访客与版本'}).first().click();
   await gfs.getByText('未读到发布版本').waitFor();

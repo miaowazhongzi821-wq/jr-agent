@@ -29,6 +29,7 @@ const $ = id => root.querySelector('#opsv-' + id);
       : kind === 403 ? '站点运营需要管理员权限。换管理员账号登录后再来。'
       : '可能是服务刚重启或网络抖了一下。重试一次，还不行就稍后再来。';
     $('retry').hidden = demo || kind === 403; // 示例/无权限重试也没用，不给假按钮
+    if (demo) $('reload').hidden = true;
     $('error').hidden = false; notice('');
   };
   $('retry').addEventListener('click', () => { $('error').hidden = true; load(); });
@@ -103,6 +104,8 @@ const $ = id => root.querySelector('#opsv-' + id);
     $('sections').hidden = false;
   }
   async function load() {
+    // 示例里没有运营台账：直接画示例态，不发注定 403 的请求
+    if (document.documentElement.dataset.demo === '1') { showError(403); return; }
     active?.abort(); const current = new AbortController(); active = current;
     const initial = requested;
     const chosen = initial || inventory.find(x => key(x) === siteSelector.value);
