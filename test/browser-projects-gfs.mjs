@@ -30,10 +30,10 @@ try {
   for(const width of [1280,390]){
     const page=await browser.newPage({viewport:{width,height:844}});page.setDefaultTimeout(6000);
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    const seen=[];
+    const seen=[]; let releaseInventory,startedInventory; const start=new Promise(r=>startedInventory=r),gate=new Promise(r=>releaseInventory=r);
     await page.route('**/api/projects', route=>route.fulfill({json:{projects:local,hidden:[],loose:[],names:[]}}));
     await page.route('**/api/workspace/settings', route=>route.fulfill({json:{gfs:{endpointConfigured:true,tokenConfigured:true},ops:{sites:selected}}}));
-    await page.route('**/api/gfs/portfolio', route=>route.fulfill({json:{status:'ready',engines:[{id:'eng_a',name:'引擎 A'},{id:'eng_b',name:'引擎 B'}],sites:[...remote,paused]}}));
+    await page.route('**/api/gfs/portfolio', async route=>{startedInventory();await gate;return route.fulfill({json:{status:'ready',engines:[{id:'eng_a',name:'引擎 A'},{id:'eng_b',name:'引擎 B'}],sites:[...remote,paused]}});});
     await page.route('**/api/site/hub?*', route=>{
       const q=new URL(route.request().url()).searchParams,engineId=q.get('engineId'),siteId=q.get('siteId'),domain=q.get('domain');
       seen.push([engineId,siteId,domain]);
@@ -41,11 +41,19 @@ try {
     });
     await page.route('**/api/gfs/portfolio/site?*', route=>{
       const q=new URL(route.request().url()).searchParams;
-      return route.fulfill({json:{status:'ready',site:{id:q.get('id'),engineId:q.get('engineId')},release:{status:'ready',liveVersion:8,history:[]},pvuv:{status:'ready',pv:0}}});
+      return route.fulfill({json:{status:'ready',site:{id:q.get('id'),engineId:q.get('engineId')},release:{status:'ready',liveVersion:q.get('engineId')==='eng_a'?12:8,history:[]},pvuv:{status:'ready',pv:0}}});
     });
     await page.goto(origin+'/#/projects');
     const table=page.locator('[data-project-list]');
+    await start;
+    assert.match(await page.locator('.pj-page .lede').innerText(),/正在读取 GFS/);
+    releaseInventory();
     await table.getByRole('link',{name:'IRMAA',exact:true}).waitFor();
+    const schema=['name','status','visitors','tasks','latest','action'];
+    for(const row of await table.locator('.pj-hd,[data-pj],[data-gfs-project]').all()) {
+      assert.deepEqual(await row.locator(':scope > [data-pj-col]').evaluateAll(els=>els.map(e=>e.dataset.pjCol)),schema);
+    }
+    assert.match(await page.locator('.pj-page .lede').innerText(),/本地待办/);
     assert.equal(await table.locator('.pj-gfs-tag').count(),20);
     assert.equal(await table.locator('[data-gfs-project]').count(),19);
     assert.equal(await table.locator('[data-pj]').count(),2);
@@ -56,6 +64,11 @@ try {
     assert.equal(await table.getByRole('link',{name:/同域乙.*数据和版本/}).getAttribute('href'),'#/site/same.example?gfsEngine=eng_b&gfsSite=s_4');
     assert.equal(await table.getByRole('link',{name:/同域甲.*数据和版本/}).getAttribute('href'),'#/site/same.example?gfsEngine=eng_a&gfsSite=s_3');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    const linked=table.locator('[data-pj="有本地动态的站"]');
+    await linked.locator('[data-pj-col="visitors"]').getByText(/本地统计/).waitFor();
+    assert.equal(await linked.getByRole('link',{name:'查看 GFS 访客'}).getAttribute('href'),'#/site/merged.example?gfsEngine=eng_a&gfsSite=s_1');
+    const siteB=table.locator('[data-gfs-project]').filter({has:table.page().getByRole('link',{name:'同域乙',exact:true})});
+    for(const label of ['查看 GFS 访客','查看发布记录']) assert.equal(await siteB.getByRole('link',{name:label}).getAttribute('href'),'#/site/same.example?gfsEngine=eng_b&gfsSite=s_4');
     assert.deepEqual(seen,[],'No fan-out to site detail on project list');
     await page.evaluate(()=>document.documentElement.classList.add('pv-on'));
     await page.waitForFunction(()=>document.querySelectorAll('[data-gfs-project]').length===0);
@@ -64,6 +77,21 @@ try {
     await table.getByRole('link',{name:/同域乙.*数据和版本/}).click();
     await page.locator('[data-hub="gfs-native"]').getByText('v8',{exact:true}).waitFor();
     assert.deepEqual(seen,[['eng_b','s_4','same.example']]);
+    await page.getByTitle('换一个站').click();
+    const menu=page.locator('[data-hub-menu]'),first=menu.getByRole('link',{name:/同域甲/}), second=menu.getByRole('link',{name:/同域乙/});
+    await first.waitFor();
+    assert.equal(await menu.locator('[aria-current="page"]').count(),1);
+    assert.equal(await second.getAttribute('aria-current'),'page');
+    assert.equal(await first.getAttribute('href'),'#/site/same.example?gfsEngine=eng_a&gfsSite=s_3');
+    await first.click();
+    await page.waitForFunction(()=>location.hash.endsWith('gfsEngine=eng_a&gfsSite=s_3'));
+    await page.locator('[data-hub="gfs-native"]').getByText('v12',{exact:true}).waitFor();
+    assert.deepEqual(seen.at(-1),['eng_a','s_3','same.example']);
+    await page.getByTitle('换一个站').click();
+    await menu.getByRole('link',{name:/同域甲/}).waitFor();
+    await page.evaluate(()=>document.documentElement.classList.add('pv-on'));
+    await page.waitForFunction(()=>!document.querySelector('[data-hub-menu]').children.length);
+    assert.equal(await menu.isVisible(),false);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     assert.deepEqual(errors,[]);
     console.log(width+' px: 19 live, paused / no local activity, scoped version navigation, privacy, no duplicates or overflow');

@@ -2192,32 +2192,53 @@ function pjGfsState(p) {
   return '上线状态未确认';
 }
 
-function pjGfsBadge(p) {
-  const href = pjGfsHref(p);
-  const version = p.liveVersion ? `${p.status === 'live' ? '线上' : '发布记录'} v${p.liveVersion}` : '暂无线上版本记录';
-  const status = pjGfsState(p);
-  return `<span class="pj-gfs-tag gfs-project-private"><span><b>GFS</b> · ${esc(p.engineLabel)} · ${esc(status)} · ${esc(version)}</span>${
-    href ? `<a href="${esc(href)}" aria-label="查看 ${esc(p.label)}（${esc(p.engineLabel)}）的站点数据和版本">数据与版本</a>`
-      : '<small>域名未配置</small>'}</span>`;
+// One column contract for native projects, GFS sites, linked sites and unassigned work.
+const PJ_COLS = [
+  ['name','项目 / 站点'], ['status','状态 / 版本'], ['visitors','近 7 天日均访客'],
+  ['tasks','待办'], ['latest','最近变更'], ['action','操作'],
+];
+const pjDim = (text) => `<span class="pj-hint">${esc(text)}</span>`;
+const pjCells = (values) => PJ_COLS.map(([key,label]) =>
+  `<div class="pj-slot" data-pj-col="${key}" data-l="${label}">${values[key]}</div>`).join('');
+const pjVersionText = (g) => g.liveVersion ? `${g.status === 'live' ? '线上' : '发布记录'} v${g.liveVersion}` : '线上版本未确认';
+function pjGfsBadge(g) {
+  return `<span class="pj-gfs-tag gfs-project-private"><strong>${esc(pjGfsState(g))}</strong><small>${esc(pjVersionText(g))}</small></span>`;
 }
-
+function pjSiteLink(g) {
+  const href = pjGfsHref(g);
+  return href ? `<a class="pj-action gfs-project-private" href="${esc(href)}" aria-label="查看 ${esc(g.label)}（${esc(g.engineLabel)}）的站点数据和版本">数据与版本</a>` : pjDim('域名未配置');
+}
+// All three affordances open the same verified site detail (no synthetic section URL).
+function pjDataLinks(refs, label) {
+  return refs.filter(g=>pjGfsHref(g)).map(g=>
+    `<a class="pj-action gfs-project-private" href="${esc(pjGfsHref(g))}" title="打开本站的数据与版本详情">${esc(label)}${refs.length>1?' · '+esc(g.engineLabel):''}</a>`
+  ).join('');
+}
+function pjTaskSummary(p,n) {
+  const item=(who) => n[who].length ? `<a class="pj-action" href="#/todos?pj=${encodeURIComponent(p.name)}&amp;who=${who}">${PJ_WHO[who]} ${n[who].length} 件</a>` : '';
+  return [item('you'),item('agent'),p.asks ? `<a class="pj-action" href="${pjHref(p.name)}">${esc(String(p.asks))} 件等你拍板</a>` : '',
+    n.wait ? pjDim(`在等 ${n.wait} 件`) : '', n.miss ? pjDim(`缺信息 ${n.miss} 件`) : ''].filter(Boolean).join('') || pjDim('暂无本地待办');
+}
 function pjRow(p, n) {
   const remote = p.remote;
+  const refs=p.gfs || [];
   const href = remote ? pjGfsHref(remote) : pjHref(p.name);
-  const state = [p.stage, n.wait && `在等 ${n.wait}`, n.miss && `缺信息 ${n.miss}`].filter(Boolean).join(' · ');
-  return `<div class="pj-row${remote ? ' gfs-project-private pj-remote' : ''}" ${
-    remote ? `data-gfs-project="${esc(JSON.stringify([remote.engineId, remote.siteId]))}"` : `data-pj="${esc(p.name)}"`}>
-    <div class="pj-name">${pjIcon(p)}<div>${href ? `<a class="pj-go" href="${esc(href)}">${esc(p.name)}</a>` : `<b class="pj-go">${esc(p.name)}</b>`}
-    ${state ? `<small>${esc(state)}</small>` : ''}${remote?.domain && remote.domain !== p.name ? `<small>${esc(remote.domain)}</small>` : ''}
-    ${p.goal ? `<small class="pj-aim" title="${esc(p.goal)}">${esc(p.goal)}</small>` : ''}${p.gfs?.map(pjGfsBadge).join('') || ''}</div></div>
-    <div class="pj-c pj-act" data-l="活动"></div>
-    <div class="pj-tv" data-l="日均访客">${!remote && p.traffic_sites?.length ? '<i class="pj-sk"></i>' : ''}</div>
-    ${remote ? '' : pjCell(n.you, p.name, 'you', p.asks) + pjCell(n.agent, p.name, 'agent') + pjDid(p)}
-  </div>`;
+  const name = `<div class="pj-name">${pjIcon(p)}<div>${href ? `<a class="pj-go" href="${esc(href)}">${esc(p.name)}</a>` : `<b class="pj-go">${esc(p.name)}</b>`}
+    ${refs.map(g=>`<small class="gfs-project-private">GFS · ${esc(g.engineLabel)}${g.domain ? '<br>'+esc(g.domain) : ''}</small>`).join('')}
+    ${!refs.length ? '<small>本地项目</small>' : ''}${p.goal ? `<small class="pj-aim" title="${esc(p.goal)}">${esc(p.goal)}</small>` : ''}</div></div>`;
+  const values = {name,
+    status:refs.length ? refs.map(pjGfsBadge).join('') : pjDim(p.stage ? `本地阶段：${p.stage}` : '未关联线上状态'),
+    visitors:remote ? pjDataLinks(refs,'查看 GFS 访客') || pjDim('域名未配置') : `<div class="pj-tv">${p.traffic_sites?.length ? pjDim('读取中…') : pjDim('本地统计未关联')}</div>` + pjDataLinks(refs,'查看 GFS 访客'),
+    tasks:remote ? pjDim('未关联本地项目') : pjTaskSummary(p,n),
+    latest:remote ? pjDataLinks(refs,'查看发布记录') || pjDim('域名未配置') : pjDid(p),
+    action:(!remote ? `<a class="pj-action" href="${pjHref(p.name)}">项目详情</a>` : '') + refs.map(pjSiteLink).join(''),
+  };
+  return `<div class="pj-row pj-schema${remote ? ' gfs-project-private pj-remote' : ''}" ${
+    remote ? `data-gfs-project="${esc(JSON.stringify([remote.engineId, remote.siteId]))}"` : `data-pj="${esc(p.name)}"`}>${pjCells(values)}</div>`;
 }
 
 const PJ_EMPTY = { you: [], agent: [], wait: 0, miss: 0, due: 0 };
-const PJ_HEAD = '<div class="pj-row pj-hd" aria-hidden="true"><span>项目 / 站点</span><span data-pa-head>干活波动</span><span class="r">日均访客</span><span>等你做</span><span>能交给 agent</span><span>最近做的</span></div>';
+const PJ_HEAD = `<div class="pj-row pj-schema pj-hd" aria-hidden="true">${PJ_COLS.map(([key,label])=>`<span data-pj-col="${key}">${label}</span>`).join('')}</div>`;
 const pjPair = (x) => JSON.stringify([x.engineId, x.siteId]);
 
 // Remote identities never resolve by domain/name. The backend identifies exact
@@ -2259,11 +2280,14 @@ function pjGroups(list, needs) {
   return groups.filter(([, rows])=>rows.length);
 }
 
-function pjLede(list, needs) {
+function pjLede(list, needs, phase = 'ready') {
+  if (phase === 'loading') return `已读取 <b>${list.filter(p=>!p.remote).length}</b> 个本地项目，正在读取 GFS 站点…`;
+  if (phase === 'private') return `当前仅显示 <b>${list.length}</b> 个本地项目。`;
+  if (phase === 'partial') return `当前可显示 <b>${list.length}</b> 个项目与站点；GFS 清单不完整。`;
   if (!list.length) return '当前没有可显示的项目。可以添加项目，或在设置里连接站点。';
   const sum = (k) => [...needs.values()].reduce((a, n) => a + n[k].length, 0);
-  const due = list.filter((p) => needs.get(p.name)?.due).length;
-  return `共 <b>${list.length}</b> 个项目与站点。等你做的 <b>${sum('you')}</b> 件，能交给 agent 的 <b>${sum('agent')}</b> 件${due ? `；<b class="over">${due}</b> 个项目有到期的` : ''}。`;
+  const due = list.filter((p) => !p.remote && needs.get(p.name)?.due).length;
+  return `共 <b>${list.length}</b> 个项目与站点。本地待办：等你做的 <b>${sum('you')}</b> 件，能交给 agent 的 <b>${sum('agent')}</b> 件${due ? `；<b class="over">${due}</b> 个项目有到期的` : ''}。`;
 }
 
 // GFS rows are a read-only projection of saved scope and current inventory;
@@ -2377,10 +2401,10 @@ async function renderProjects({ refresh = false } = {}) {
 
   // 没归到项目的待办：也是要做的，放在表的最后一行，不然没人看得见
   const none = needs.get(PJ_NONE);
-  const noneRow = none ? `<div class="pj-row pj-none">
-      <div class="pj-name"><span class="pj-ic"><span class="tv-ic" aria-hidden="true"><b>?</b></span></span><div><a class="pj-go" href="#/todos?pj=${encodeURIComponent(PJ_NONE)}">没归到项目的</a><small>${[none.wait && `在等 ${none.wait}`, none.miss && `缺信息 ${none.miss}`].filter(Boolean).join(' · ')}</small></div></div>
-      <div class="pj-c pj-act"></div><div class="pj-tv"></div>${pjCell(none.you, PJ_NONE, 'you')}${pjCell(none.agent, PJ_NONE, 'agent')}<div class="pj-c pj-did"></div>
-    </div>` : '';
+  const noneRow = none ? `<div class="pj-row pj-schema pj-none">${pjCells({
+    name:'<div class="pj-name"><div><b class="pj-go">未归到项目的待办</b></div></div>',status:pjDim('待归类'),visitors:pjDim('不适用'),
+    tasks:pjTaskSummary({name:PJ_NONE},none),latest:pjDim('不适用'),action:`<a class="pj-action" href="#/todos?pj=${encodeURIComponent(PJ_NONE)}">查看待办</a>`,
+  })}</div>` : '';
   const opts = d.names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   const loose = d.loose.length ? `<h3>没归类的文件夹<small>最近 30 天有动静，名字对不上项目</small></h3>
       <div class="kb-list">${d.loose.map((l) => `<div class="pj-lrow">
@@ -2397,7 +2421,7 @@ async function renderProjects({ refresh = false } = {}) {
     </form>`;
   const manageOpen = manageWasOpen ?? !localProjects.length;
   view.innerHTML = `<div class="pj-page">
-    <div class="page-head"><div class="ph-title"><h1>项目</h1></div><p class="lede">${pjLede(localProjects, needs)}</p></div>
+    <div class="page-head"><div class="ph-title"><h1>项目</h1></div><p class="lede" role="status" aria-live="polite">${pjLede(localProjects, needs, 'loading')}</p></div>
     ${d.projects.some((p) => Object.keys(p.acts).length) ? '<section class="od-chart pa" data-pa-list></section>' : ''}
     <div class="pj-table kb-list" data-project-list></div>
     <section class="pj-gfs-status gfs-project-private" data-pj-gfs hidden></section>
@@ -2406,15 +2430,14 @@ async function renderProjects({ refresh = false } = {}) {
       ${loose}
       ${d.hidden.length ? `<p class="pj-hidden">已隐藏：${d.hidden.map((n) => `<a class="link" href="${pjHref(n)}">${esc(n)}</a>`).join('、')}</p>` : ''}
     </details>
-    ${kbFoot(`<p>“等你做”是标着你来做的、要你批的、卡住的、到期了还没人接的；“能交给 agent”是信息齐了、agent 现在就能领的。每格前面的数是一共几件，后面写最该先做的一件：到期的在前，其次是卡住的，再是新记的。“在等”“缺信息”只写件数。</p>
-      <p>“最近做的”写最近的一条记录，绿色的“上线了”是那条记录里说的；没写记录的项目写最近一次提交。点项目进去看全部动态。</p>
-      <p>“干活波动”数的是动静：一次提交、一次和 agent 的对话、一条记录、一件办完的待办各算一次，和日历看板一样数。上面的图按项目分色，近 30 天动得最多的 6 个各有颜色，其余的和那天太少画不出来的都算在灰色里；每行的小柱子按这个项目自己最高那天画，看的是起伏，多少看下面的数。文件夹名以项目名开头（忽略大小写和符号）就算进这个项目，比如 my-app-v2 算 my-app。</p>
+    ${kbFoot(`<p>本地待办分为需要你处理、可交给 agent 和等待中的事项。还未关联的 GFS 站点不显示本地待办，以免把其他项目的记录当成本站数据。</p>
+      <p>站点状态和版本来自 GFS；本地项目阶段不代表站点已发布或已下线。最近变更来自本地记录或提交，GFS 发布记录可在对应站点详情查看。</p>
       <p data-pj-tv-note hidden>日均访客是最近 ${PJ_TV_DAYS} 个完整日的，箭头和再往前 ${PJ_TV_DAYS} 天比；一个项目有几个站的加在一起，指上去看各站。域名按文件夹名对上项目。每个站的来源和走势在<a class="link" href="#/traffic">流量</a>。</p>`, '说明')}
   </div>`;
   const table = $('[data-project-list]');
   const lede = $('.pj-page .lede');
   const panel = $('[data-pj-gfs]');
-  const paintList = (remote, animate = false) => {
+  const paintList = (remote, animate = false, phase = 'ready') => {
     const rows = pjProjectRows(d.projects, d.hidden_gfs_refs, remote);
     const groups = pjGroups(rows, needs);
     table.hidden = !groups.length && !noneRow;
@@ -2422,17 +2445,17 @@ async function renderProjects({ refresh = false } = {}) {
       `<h2 class="pj-g${cls ? ` ${cls}` : ''}">${title}<small>${xs.length}</small></h2>${
         xs.map(p => pjRow(p, (p.remote ? null : needs.get(p.name)) || PJ_EMPTY)).join('')}`).join('')
         + (noneRow ? `<h2 class="pj-g">其他</h2>${noneRow}` : '') : '';
-    lede.innerHTML = pjLede(rows, needs);
+    lede.innerHTML = pjLede(rows, needs, phase);
     tvIconBind();
     PA.list = localProjects;
     paListPaint(animate);
     pjTvList();
   };
-  paintList([], first);
+  paintList([], first, 'loading');
   pjListMount = () => pjGfsLoad(panel, (node, snap) => {
-    paintList(snap.rows);
+    paintList(snap.rows, false, snap.failed || snap.denied || snap.unavailable ? 'partial' : 'ready');
     pjGfsPaint(node, snap);
-  }, true, () => paintList([]));
+  }, true, () => paintList([], false, document.documentElement.classList.contains('pv-on') ? 'private' : 'loading'));
   pjListMount();
   view.querySelectorAll('[data-loose]').forEach((el) => el.addEventListener('change', async () => {
     const folder = el.dataset.loose;
@@ -2699,9 +2722,10 @@ function pjTraffic() {
 function pjTvApply(data) {
   document.querySelectorAll('.pj-row[data-pj] .pj-tv').forEach((cell) => {
     const sites = data?.projects[cell.closest('.pj-row').dataset.pj] || [];
-    const ok = sites.filter((s) => !s.error && s.now);
+    const ok = sites.filter((s) => !s.error && Number.isFinite(s.now?.visitors_avg) && s.now.visitors_avg >= 0);
     if (!ok.length) {
-      cell.innerHTML = `<span class="pj-nil"${sites.length ? ` title="${esc(sites.map((s) => `${s.site} 读不到`).join('\n'))}"` : ''}>–</span>`;
+      cell.removeAttribute('title');
+      cell.innerHTML = pjDim(!data || sites.length ? '本地统计暂未读到' : '本地统计未关联');
       return;
     }
     const add = (k, f) => ok.reduce((a, s) => a + (s[k]?.[f] || 0), 0);
@@ -2710,7 +2734,7 @@ function pjTvApply(data) {
     cell.title = ok.map((s) => `${s.site} 日均 ${tvHidden() ? '•••' : pjNum(s.now.visitors_avg)}`).join('\n');
     // 一天不到 10 个人的站，涨跌几十倍也说明不了什么，不写
     const avg = add('now', 'visitors_avg');
-    cell.innerHTML = `<b>${tvN(pjNum(avg))}</b>${avg < 10 ? '' : prev?.visitors_days ? dvDelta({ tk: 'visitors_days' }, now, prev) : '<span class="dv-d">前一段是 0</span>'}`;
+    cell.innerHTML = `<b>${tvN(pjNum(avg))}</b>${ok.length < sites.length ? pjDim('仅含可读站点') : ''}${avg < 10 ? '' : prev?.visitors_days ? dvDelta({ tk: 'visitors_days' }, now, prev) : '<span class="dv-d">前一段是 0</span>'}`;
   });
   const note = $('[data-pj-tv-note]');
   if (note) note.hidden = !data;

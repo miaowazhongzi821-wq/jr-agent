@@ -70,7 +70,14 @@ async function renderHub(domain) {
   let controller, loaded = false;
   const lifecycle = new MutationObserver(sync);
   function sync() {
-    if (!current()) { controller?.abort(); lifecycle.disconnect(); return; }
+    const menu = $('[data-hub-menu]',root);
+    if (!current()) { controller?.abort(); menu?.gfsReadController?.abort(); lifecycle.disconnect(); return; }
+    if (html.classList.contains('pv-on')) {
+      menu?.gfsReadController?.abort();
+      menu.hidden = true;
+      menu.replaceChildren();
+      $('[data-hub-sites]',root).setAttribute('aria-expanded','false');
+    }
     if (scoped && html.classList.contains('pv-on')) {
       controller?.abort();
       controller = undefined;
@@ -104,7 +111,7 @@ async function renderHub(domain) {
     } finally { if (controller === next) controller = undefined; }
   }
   lifecycle.observe(view, { childList:true });
-  if (scoped) lifecycle.observe(html, { attributes:true, attributeFilter:['class'] });
+  lifecycle.observe(html, { attributes:true, attributeFilter:['class'] });
   sync();
 }
 
@@ -364,17 +371,56 @@ function hubSecHtml(p, h) {
   </section>`;
 }
 
+// A domain is not a GFS site identity. Native overview rows can omit or
+// collapse shared domains, so a scoped switcher uses the same saved selection
+// and fresh inventory intersection as Projects; no per-site detail fan-out.
 async function hubSitesMenu(menu) {
-  menu.innerHTML = '<div class="ts-mnote">正在读取…</div>';
+  const url=location.hash, seq=HUB.seq, query=new URLSearchParams(url.split('?')[1] || '');
+  menu.gfsReadController?.abort();
+  const controller=new AbortController();
+  menu.gfsReadController=controller;
+  const current=()=>!controller.signal.aborted && menu.isConnected && !menu.hidden && url===location.hash && seq===HUB.seq;
+  const masked=()=>document.documentElement.classList.contains('pv-on');
+  const fallback='<a href="#/projects">返回项目列表选择站点</a>';
+  const scoped=query.has('gfsEngine') || query.has('gfsSite');
+  const g=HUB.info?.gfs;
+  if (masked()) {menu.innerHTML=fallback;return;}
+  menu.innerHTML='<div class="ts-mnote">正在读取站点…</div>';
+  const read=async path=>{
+    const res=await fetch(path,{signal:controller.signal,cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
+    if (!current() || masked() || !res.ok) throw Error();
+    return res.json();
+  };
+  const exact=(s)=>s?.gfs && /^eng_[\w-]{1,100}$/.test(s.gfs.engineId) && /^s_[\w-]{1,100}$/.test(s.gfs.siteId);
+  const draw=(domain,href,title,note,selected)=>`<a href="${esc(href)}"${selected?' aria-current="page"':''}>${tvIcon(domain)}<span>${esc(title)}</span>${note?`<small>${esc(note)}</small>`:''}</a>`;
   try {
-    HUB.sites ??= (await api('/api/overview/sites')).sites;
-  } catch (e) {
-    menu.innerHTML = `<div class="ts-mnote">读不到站点：${esc(e.message)}</div>`;
-    return;
+    let links=[];
+    if (scoped || g) {
+      const settings=await read('/api/workspace/settings');
+      if (!current() || masked()) return;
+      if (selectedGfsProjects(settings,null).unavailable) {
+        const portfolio=await read('/api/gfs/portfolio');
+        if (!current() || masked()) return;
+        const {rows}=selectedGfsProjects(settings,portfolio);
+        links=rows.filter(s=>s.domain).sort((a,b)=>a.label.localeCompare(b.label,'zh-CN')).map(s=>
+          draw(s.domain,pjGfsHref(s),s.label,`${s.engineLabel} · ${s.domain}`,s.engineId===g?.engineId && s.siteId===g?.siteId && s.domain===HUB.domain));
+      }
+    } else {
+      const {sites}=await read('/api/overview/sites');
+      if (!current() || masked()) return;
+      const safe=(Array.isArray(sites)?sites:[]).filter(s=>typeof s?.domain==='string' && /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/i.test(s.domain));
+      const counts=new Map();for(const s of safe)counts.set(s.domain,(counts.get(s.domain)||0)+1);
+      for(const s of safe.sort((a,b)=>a.domain.localeCompare(b.domain))) {
+        if (exact(s)) links.push(draw(s.domain,pjGfsHref({...s.gfs,domain:s.domain}),s.gfs.name || s.domain,s.gfs.engineLabel,false));
+        else if (!s.gfs && !s.gfsOnly && s.gfsRemoteAmbiguous!==true && counts.get(s.domain)===1) links.push(draw(s.domain,'#/site/'+encodeURIComponent(s.domain),s.domain,s.project,s.domain===HUB.domain));
+      }
+    }
+    if (!current() || masked()) return;
+    menu.innerHTML=links.join('')+fallback;
+    tvIconBind(menu);
+  } catch {
+    if (current()) menu.innerHTML=(masked() ? '' : '<div class="ts-mnote">站点身份暂未核实。</div>')+fallback;
   }
-  const list = [...HUB.sites].sort((a, b) => (a.status === 'paused') - (b.status === 'paused') || a.domain.localeCompare(b.domain));
-  menu.innerHTML = list.map((s) => `<a href="#/site/${encodeURIComponent(s.domain)}"${s.domain === HUB.domain ? ' aria-current="page"' : ''}>${tvIcon(s.domain)}<span>${esc(s.domain)}</span>${s.status === 'paused' ? '<small>暂停</small>' : s.project ? `<small>${esc(s.project)}</small>` : ''}</a>`).join('');
-  tvIconBind(menu);
 }
 
 document.addEventListener('click', (ev) => {
