@@ -1,0 +1,17 @@
+# Build this independently of the existing UI image. The operator supplies
+# an approved official Node 22 LTS image by digest, never a floating implicit tag.
+ARG NODE_IMAGE
+FROM ${NODE_IMAGE}
+USER root
+WORKDIR /opt/inf
+COPY --chown=node:node integrations/dot-mcp/package.json integrations/dot-mcp/package-lock.json ./integrations/dot-mcp/
+RUN chown node:node integrations/dot-mcp
+USER node
+RUN cd integrations/dot-mcp && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY src/gfs-site-registry.mjs ./src/
+COPY integrations/dot-mcp/oauth-installation.mjs integrations/dot-mcp/oauth-readonly.mjs integrations/dot-mcp/oauth-resource-auth.mjs integrations/dot-mcp/readonly-site-tools.mjs integrations/dot-mcp/gfs-portfolio.mjs integrations/dot-mcp/ops-ledger.mjs integrations/dot-mcp/workspace-settings.mjs ./integrations/dot-mcp/
+# Verify the complete installed runtime graph at build time. No HTTP listener,
+# credential, ledger, remote call, or production application startup is needed.
+RUN node --input-type=module -e "await Promise.all(['oauth-installation','oauth-readonly','oauth-resource-auth','readonly-site-tools'].map(x=>import('./integrations/dot-mcp/'+x+'.mjs')))"
+ENV NODE_ENV=production
+CMD ["node", "integrations/dot-mcp/oauth-readonly.mjs"]

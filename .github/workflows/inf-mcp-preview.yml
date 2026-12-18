@@ -1,0 +1,61 @@
+name: Verify private read-only MCP candidate
+
+on:
+  push:
+    branches: [draft/inf-mcp-deployment-v109]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    if: github.repository == 'miaowazhongzi821-wq/jr-agent'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Use Node 22 LTS
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify resource and HTTP boundaries against only synthetic fixtures
+        run: |
+          set -euo pipefail
+          npm ci --prefix integrations/dot-mcp --omit=dev --ignore-scripts --no-audit --no-fund
+          node --test integrations/dot-mcp/oauth-*.test.mjs integrations/dot-mcp/readonly-site-tools.test.mjs scripts/check-readonly-mcp.test.mjs
+      - name: Build and inspect the independent no-host-port image
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp)"
+          trap 'rm -f "$fixture"' EXIT
+          export JR_OAUTH_READONLY_IMAGE=inf-mcp-fixture:ci
+          export JR_OAUTH_RESOURCE_URL=https://mcp.example.com/mcp JR_OAUTH_ISSUER=https://auth.example.com/oidc
+          export JR_OAUTH_PROVIDER_PROFILE=logto JR_OAUTH_JWKS_URL=https://auth.example.com/oidc/jwks
+          export JR_OAUTH_SUBJECT=user_ci JR_OAUTH_CLIENT_ID=client_ci JR_OAUTH_PROXY_IP=172.22.42.10
+          export JR_RO_MCP_ENGINE_ID=eng_ci JR_RO_MCP_SITE_ID=s_ci JR_RO_MCP_SITE_DOMAIN=example.com
+          export JR_RO_MCP_GFS_URL=https://gfs.example.com/mcp JR_RO_MCP_GFS_HOST_TOKEN_FILE="$fixture"
+          docker compose -f compose.oauth-readonly.yaml --profile oauth-readonly config --format json | jq -e '
+            (.services | keys) == ["oauth-readonly"] and
+            (.services["oauth-readonly"] | .read_only == true and (.ports // [] | length == 0) and
+              (.volumes | length == 1 and all(.read_only == true)) )
+          '
+          unset JR_OAUTH_READONLY_IMAGE JR_OAUTH_RESOURCE_URL JR_OAUTH_ISSUER JR_OAUTH_PROVIDER_PROFILE JR_OAUTH_JWKS_URL JR_OAUTH_SUBJECT JR_OAUTH_CLIENT_ID JR_OAUTH_PROXY_IP JR_RO_MCP_ENGINE_ID JR_RO_MCP_SITE_ID JR_RO_MCP_SITE_DOMAIN JR_RO_MCP_GFS_URL JR_RO_MCP_GFS_HOST_TOKEN_FILE
+          docker pull node:22-bookworm-slim
+          node_image="$(docker image inspect node:22-bookworm-slim --format '{{index .RepoDigests 0}}')"
+          [[ "$node_image" =~ ^(docker\.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
+          docker build --build-arg "NODE_IMAGE=$node_image" -f docker/Dockerfile.oauth-readonly -t inf-mcp-fixture:ci .
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --entrypoint node inf-mcp-fixture:ci -e '
+            const fs=require("node:fs"), assert=require("node:assert/strict");
+            assert.notEqual(process.getuid(),0);
+            assert(fs.existsSync("integrations/dot-mcp/oauth-readonly.mjs"));
+            assert(!fs.existsSync("integrations/dot-mcp/server.mjs"));
+            assert(!fs.existsSync("public/index.html"));
+          '
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true inf-mcp-fixture:ci
+          code=$?
+          set -e
+          test "$code" = 1

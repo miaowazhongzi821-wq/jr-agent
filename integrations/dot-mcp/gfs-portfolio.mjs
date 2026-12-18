@@ -208,6 +208,40 @@ function overview(data, period) {
   if (pv === null && uv === null && uvClean === null && sessions === null) return err('pvuv_metrics_unavailable');
   return { status: 'ready', period, pv, uv, uvClean, sessions, historyQualityNotice: Boolean(data?.data_note) };
 }
+
+// Unlike the portfolio connection, a dedicated single-site credential cannot
+// enumerate engines. This method is intentionally not a general RPC shim.
+export async function readFixedGfsSite({id,engineId,domain,kind,period='7d',env}={},deps={}) {
+  if (!siteKey.test(id ?? '') || !engineKey.test(engineId ?? '') || !hostname.test(domain ?? '') ||
+      !['release','pvuv'].includes(kind) || !['7d','30d'].includes(period)) return err('invalid_site_scope');
+  const narrowEnv = {DOT_GFS_PORTFOLIO_MCP_URL:env?.DOT_GFS_PORTFOLIO_MCP_URL,
+    DOT_GFS_PORTFOLIO_TOKEN_FILE:env?.DOT_GFS_PORTFOLIO_TOKEN_FILE};
+  const canonical = value => typeof value === 'string' ? value.toLowerCase().replace(/^www\./,'') : null;
+  return configured(narrowEnv,deps,async call => {
+    const data = kind === 'release'
+      ? await call('list_versions',{site:id})
+      : await call('pvuv_report',{site:id,report:'overview',params:{period}});
+    const hintedSite = data?.site;
+    const ids = [data?.site_id, data?.siteId, typeof hintedSite === 'string' ? hintedSite : hintedSite?.id, hintedSite?.site_id];
+    const engines = [data?.engine_id,data?.engineId,hintedSite?.engine_id,hintedSite?.engineId];
+    const domains = [data?.domain,hintedSite?.domain];
+    if (ids.some(v=>v!=null&&v!==id) || engines.some(v=>v!=null&&v!==engineId) ||
+        domains.some(v=>v!=null&&canonical(v)!==canonical(domain))) return err('gfs_site_scope_mismatch');
+    if (kind === 'pvuv') return overview(data,period);
+    const history = rows(data,'versions',5000);
+    const flagged = history.filter(x=>x?.live===true || x?.is_live===true);
+    const flag = flagged.length===1 ? version(flagged[0]?.version) : null;
+    const explicit = data?.live_version == null ? null : version(data.live_version);
+    const badLive = flagged.length>1 || (data?.live_version!=null&&!explicit) || (explicit&&flagged.length&&!flag) ||
+        (explicit&&flag&&explicit!==flag);
+    const liveVersion = badLive ? null : explicit ?? flag;
+    const entry = history.find(x=>x?.version===liveVersion);
+    const published = [...new Map(history.filter(r=>version(r?.version)).map(r=>[r.version,
+      {version:r.version,createdAt:timestamp(r.created_at)}])).values()].sort((a,b)=>b.version-a.version).slice(0,5);
+    if (!liveVersion && !published.length) return err('gfs_live_release_unconfirmed');
+    return {status:liveVersion ? 'ready' : 'partial',liveVersion,releaseCreatedAt:timestamp(entry?.created_at),published};
+  });
+}
 export async function readGfsPortfolioSite({ id, engineId, env = effectiveWorkspaceEnv(), period = '7d' } = {}, deps = {}) {
   if (typeof id !== 'string' || !siteKey.test(id) || typeof engineId !== 'string' || !engineKey.test(engineId)) {
     return err('invalid_site_identity');
