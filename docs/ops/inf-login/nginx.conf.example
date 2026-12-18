@@ -1,0 +1,81 @@
+# Example ONLY: not an instruction to replace a production vhost wholesale.
+# `upstream` and `server` are inside nginx's http {}. Verify the auth_request module.
+# Keep the old protected vhost/certificate backed up and keep port 18766 private.
+upstream inf_workspace_ui {
+    server 127.0.0.1:18766; # replace with the deployment's EXISTING private upstream
+}
+server {
+    listen 443 ssl;
+    server_name sea.heimaomi.com;
+    ssl_certificate     /path/to/your/current/fullchain.pem;
+    ssl_certificate_key /path/to/your/current/privkey.pem;
+
+    if ($host != sea.heimaomi.com) { return 421; }
+    # Avoid inheriting any HTTP-wide fallback that rewrites denied API calls.
+    error_page 401 = @inf_denied;
+    add_header Cache-Control "no-store" always;
+    location @inf_denied {
+        default_type application/json;
+        return 401 '{"error":"authentication_required"}';
+    }
+
+    # Set this only in the NEW gated vhost; never turn Basic off on a live ungated vhost.
+    auth_basic off;
+    proxy_cache off;
+    proxy_intercept_errors off;
+    proxy_set_header Host sea.heimaomi.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host sea.heimaomi.com;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Authorization "";
+    proxy_hide_header WWW-Authenticate;
+    # Preserve the app's existing request size policy if it differs.
+    client_max_body_size 60m;
+
+    # `internal` is mandatory. Bearer scopes / MCP belong to their own boundary.
+    # Map to ONE FIXED upstream URI, never the caller's URI. Pass no request body.
+    location = /_inf_session_check {
+        internal;
+        proxy_pass http://inf_workspace_ui/auth/check;
+        proxy_method GET;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Host sea.heimaomi.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Authorization "";
+        proxy_cache off;
+        proxy_intercept_errors off;
+        proxy_hide_header WWW-Authenticate;
+    }
+    location = /auth/check { return 404; }
+
+    # Only exact, data-free public login endpoints may be forwarded without auth.
+    location = /auth/login {
+        limit_except GET POST { deny all; }
+        proxy_pass http://inf_workspace_ui/auth/login;
+    }
+    location = /auth/login.js {
+        limit_except GET { deny all; }
+        proxy_pass http://inf_workspace_ui/auth/login.js;
+    }
+
+    # This SPA's navigation uses /#/...; fragments remain on the client. Only the
+    # shell gets a login redirect. APIs, private assets, and SSE never get login HTML.
+    location = / {
+        auth_request /_inf_session_check;
+        error_page 401 = @inf_root_login;
+        proxy_pass http://inf_workspace_ui;
+    }
+    location @inf_root_login {
+        add_header Cache-Control "no-store" always;
+        if ($request_method != GET) { return 401; }
+        return 302 /auth/login;
+    }
+    location / {
+        auth_request /_inf_session_check;
+        proxy_buffering off; # do not buffer the event stream
+        proxy_read_timeout 90s;
+        proxy_pass http://inf_workspace_ui;
+    }
+}

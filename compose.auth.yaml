@@ -1,0 +1,7 @@
+# Append to the existing Compose set only after securely provisioning the owner verifier.
+# Keep the independent front-door session check across application rollbacks.
+services:
+  ui:
+    environment:
+      JOT_AUTH_MODE: form
+      JOT_ADMIN_ORIGIN: ${JOT_ADMIN_ORIGIN:?set the exact public HTTPS origin}

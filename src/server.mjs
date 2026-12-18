@@ -1,5 +1,6 @@
 // 本地服务：只绑 127.0.0.1；校验 Host 和 Origin，防止任意网页跨站读写本机数据。
 import fs from 'node:fs';
+import { createWorkspaceAuth } from './workspace-auth.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import { activityRange, foldByProject } from './activity.mjs';
@@ -7,7 +8,7 @@ import { addBacklink, checkAll, checkBacklink, checking, knownMedia, listBacklin
 import { pendingDecisions } from './butler.mjs';
 import { buildDays, commitLine, gridRange, monthTotals, shortProject } from './calendar.mjs';
 import { addQuestion, answer, chatMode, listChats, normalizeFiles, normalizeRefs, prepareRetry, readChat, readLookups, restoreChat, setEditUndone, trashChat, withSites } from './chat.mjs';
-import { addDays, config, dirs, ensureDirs, isDate, localDate, PORT, PROVIDERS, publicConfig, ROOT, updateUserConfig } from './config.mjs';
+import { addDays, config, DATA, dirs, ensureDirs, isDate, localDate, PORT, PROVIDERS, publicConfig, ROOT, updateUserConfig } from './config.mjs';
 import { testAi } from './ai.mjs';
 import { modules } from './modules.mjs';
 import { connectStatus, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, saveConnect, saveRegistrySite, startConnectSync, startSync, syncEnabled, testConnect } from './connect.mjs';
@@ -103,9 +104,15 @@ try {
   log(`migrate todos failed: ${e.message}`);
 }
 
+const workspaceAuth = createWorkspaceAuth({dir:path.join(DATA,'.workspace-auth'),origin:process.env.JOT_ADMIN_ORIGIN,mode:process.env.JOT_AUTH_MODE,readJson});
 const clients = new Set();
+function streamAlive(res) {
+  if (!workspaceAuth.enabled) return true;
+  try {if(workspaceAuth.valid(res.req))return true;}catch {}
+  clients.delete(res);res.end();return false;
+}
 function broadcast(type = 'change') {
-  for (const res of clients) res.write(`data: ${JSON.stringify({ type })}\n\n`);
+  for (const res of clients) if (streamAlive(res)) res.write(`data: ${JSON.stringify({ type })}\n\n`);
 }
 
 // 用 change 不用 state：整理结果要刷新卡片。整理器自己刷新过索引，文件监听那边不会再通知一次
@@ -1144,7 +1151,6 @@ const routes = [
 
 const server = http.createServer(async (req, res) => {
   if (!allowed(req)) return send(res, 403, { error: 'forbidden' });
-  lastSeen = Date.now();
   const url = new URL(req.url, `http://${req.headers.host}`);
   let pathname;
   try {
@@ -1153,6 +1159,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 400, { error: 'bad path' });
   }
 
+  if (await workspaceAuth.handle(req, res, pathname)) return;
+  lastSeen = Date.now();
   // 改成共用连接之前打开的窗口还会连这个地址。回 204 让它们别再重连，把连接名额让出来
   if (pathname === '/api/events') {
     res.writeHead(204);
@@ -1163,7 +1171,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     res.write(': hello\n\n');
     clients.add(res);
-    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    const ping = setInterval(() => { if (streamAlive(res)) res.write(': ping\n\n'); }, 25_000);
     req.on('close', () => {
       clearInterval(ping);
       clients.delete(res);
@@ -1181,7 +1189,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {...status,runningVersion});
     }
     if (req.method !== 'POST') return send(res, 405, {error:'不支持此请求。'}, {Allow:'GET, POST'});
-    // The protected HTTPS reverse proxy provides operator authentication.
+    // The form session or existing authenticated TLS proxy provides owner authentication.
     // An origin check is not login; the route stays inert without opt-in mounts.
     if (!origin || !ALLOWED_ORIGINS.has(origin) || site !== 'same-origin' ||
         !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return denied();
