@@ -6,6 +6,7 @@
 !NOTICE
 !bin/
 !bin/jot.mjs
+!bin/workspace-login-init.mjs
 !connectors/
 !connectors/*.mjs
 !docs/
@@ -24,6 +25,7 @@
 !public/bg/*.jpg
 !public/icons/
 !public/icons/*.png
+!public/icons/inf-mark.svg
 !public/vendor/
 !public/vendor/model-viewer.min.js
 !public/vendor/model-viewer.LICENSE
