@@ -73,9 +73,9 @@ export function overviewSites() {
 }
 
 export async function overviewSitesWithGfs() {
-  // 有缓存名单就秒回、后台刷新（stale-while-revalidate）；第一次没名单才等远程引擎，最多 1.8 秒
+  // 有缓存名单就秒回、后台刷新（stale-while-revalidate）；第一次没名单才等远程引擎，最多 20 秒（远程清单常需数秒，1.8 秒会误报无站点）
   const have = registrySites().length > 0;
-  await refreshGfsRegistry({ maxWait: have ? 0 : 1800 });
+  await refreshGfsRegistry({ maxWait: have ? 0 : 20000 });
   return { ...overviewSites(), gfsStatus: gfsRegistryStatus() };
 }
 

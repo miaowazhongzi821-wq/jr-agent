@@ -123,6 +123,12 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   OV.gfsStatus = list.gfsStatus;
   OV.enabled = Array.isArray(list.parts) ? list.parts : OV_PARTS;
   OV.parts = {};
+  if (!OV.sites.length && OV.gfsStatus === 'loading' && (OV.retry = (OV.retry || 0) + 1) <= 5) {
+    $('.ov-lede').textContent = '正在读取 GFS 站点名单…';
+    setTimeout(() => { if (seq === OV.seq && state.route?.name === 'overview') renderOverviewBoard({ fresh }); }, 2000);
+    return;
+  }
+  OV.retry = 0;
   if (!OV.sites.length) {
     const unavailable = ['partial', 'unavailable', 'loading'].includes(OV.gfsStatus);
     $('.ov-lede').textContent = unavailable ? 'GFS 站点暂未读齐，不代表没有站点。' : '站点名单暂为空。';
