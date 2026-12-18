@@ -17,7 +17,7 @@ const DATA = path.join(tmp, 'data');
 process.env.JOT_DATA = DATA;
 process.env.JOT_AICODING = path.join(tmp, 'code');
 process.env.JOT_KNOWN_SECRETS = 'off';
-for (const k of ['JOT_SITES', 'JOT_GSC_DB', 'JOT_BING_DB', 'JOT_TRAFFIC_STATS', 'JOT_PLAUSIBLE_CONFIG', 'JOT_GSC_KEY', 'JOT_BING_KEY', 'JOT_DEMO', 'JOT_CONNECT_SYNC']) delete process.env[k];
+for (const k of ['JOT_SITES', 'JOT_GSC_DB', 'JOT_BING_DB', 'JOT_TRAFFIC_STATS', 'JOT_PLAUSIBLE_CONFIG', 'JOT_GSC_KEY', 'JOT_BING_KEY', 'JOT_DEMO', 'JOT_CONNECT_SYNC', 'JR_WEB_SEARCH_SYNC']) delete process.env[k];
 fs.mkdirSync(DATA, { recursive: true });
 
 // 测试里的密钥都拼出来，免得整串出现在仓库里
@@ -388,6 +388,33 @@ test('Bing：列出验证过的站、和档案对上；归档拉进 SQLite，src
 
   const wrong = j('Zz9Yy8Xx7Ww6', 'Vv5Uu4Tt3Ss2');
   await assert.rejects(bingArchive.check({ key: wrong }), (e) => /Bing 不认这个 API Key/.test(e.message) && !e.message.includes(wrong));
+});
+
+test('同步开关：容器里 JR_WEB_SEARCH_SYNC=1 时 gfs 跟着 gsc/bing 一起开（PVUV 落库）', () => {
+  const saved = { jr: process.env.JR_WEB_SEARCH_SYNC, cs: process.env.JOT_CONNECT_SYNC };
+  try {
+    // VPS 容器形态：有 JOT_DATA、JOT_CONNECT_SYNC=0，靠工作区设置 JR_WEB_SEARCH_SYNC=1
+    process.env.JR_WEB_SEARCH_SYNC = '1';
+    process.env.JOT_CONNECT_SYNC = '0';
+    assert.equal(connect.syncEnabled('gfs'), true, 'gfs 必须跟随同一开关，不然 PVUV 永不落库');
+    assert.equal(connect.syncEnabled('gsc'), true);
+    assert.equal(connect.syncEnabled('bing'), true);
+    assert.equal(connect.syncEnabled('mail'), false);
+    // 开关关掉时 gfs 也关，哪怕 JOT_CONNECT_SYNC=1
+    process.env.JR_WEB_SEARCH_SYNC = '0';
+    process.env.JOT_CONNECT_SYNC = '1';
+    assert.equal(connect.syncEnabled('gfs'), false);
+    // 没设 JR 时回退原规则：有 JOT_DATA 默认关，JOT_CONNECT_SYNC=1 强制开
+    delete process.env.JR_WEB_SEARCH_SYNC;
+    delete process.env.JOT_CONNECT_SYNC;
+    assert.equal(connect.syncEnabled('gfs'), false);
+    process.env.JOT_CONNECT_SYNC = '1';
+    assert.equal(connect.syncEnabled('gfs'), true);
+  } finally {
+    for (const [k, v] of [['JR_WEB_SEARCH_SYNC', saved.jr], ['JOT_CONNECT_SYNC', saved.cs]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
 });
 
 test('同步：单独一个进程跑取数程序，记下结果；没填密钥、示例里不同步', async () => {

@@ -546,10 +546,14 @@ export async function testConnect(src) {
 
 let notify = () => {};
 
-/** 后台自动同步开不开：JOT_CONNECT_SYNC=1 强制开、=0 关；默认正式用时开，测试和示例不开 */
+/**
+ * 后台自动同步开不开：JOT_CONNECT_SYNC=1 强制开、=0 关；默认正式用时开，测试和示例不开。
+ * 容器部署（有 JOT_DATA）默认关，靠工作区设置里的 JR_WEB_SEARCH_SYNC=1 打开：
+ * gsc/bing/gfs（PVUV 日采落库）都跟随这一个开关，不然 PVUV 永远不落库。
+ */
 export function syncEnabled(src) {
   if (DEMO()) return false;
-  if (src === 'gsc' || src === 'bing') {
+  if (src === 'gsc' || src === 'bing' || src === 'gfs') {
     const setting = effectiveWorkspaceEnv().JR_WEB_SEARCH_SYNC;
     if (setting === '1' || setting === '0') return setting === '1';
   }
@@ -632,7 +636,8 @@ let timers = [];
 /** inf-agent 开着时定时同步。onChange：同步开始、结束时通知页面 */
 export function startConnectSync({ onChange } = {}) {
   if (onChange) notify = onChange;
-  if (timers.length || DEMO() || (!syncEnabled() && process.env.JOT_OPS_HOST_PROCESS !== '1')) return false;
+  // 任一源开着就起定时器（容器里 syncEnabled() 无参为假、靠 JR_WEB_SEARCH_SYNC 开的源不能被这道门挡住）
+  if (timers.length || DEMO() || (!SYNCED.some((src) => syncEnabled(src)) && process.env.JOT_OPS_HOST_PROCESS !== '1')) return false;
   const tick = async () => {
     const state = readState();
     for (const src of SYNCED) {

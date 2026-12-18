@@ -3562,6 +3562,87 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && TV_LIVE.timer && tvOnBoard() && Date.now() - TV_LIVE.at >= 60_000) tvLiveTick();
 });
 
+// 近 28 天按日对齐：GFS 归档 PV/UV（/api/gfs/daily）和 GSC 点击（/api/gsc/site 的 series）拼同一天。
+// 缺的日子留 null 不填零——没采到和真的是 0 不是一回事，画图时断线。
+function tvDailyMerge(gfsRows, gscSeries, days = 28) {
+  const by = new Map();
+  const put = (date, patch) => { if (/^\d{4}-\d{2}-\d{2}$/.test(date || '')) by.set(date, { date, pv: null, uv: null, clicks: null, ...by.get(date), ...patch }); };
+  for (const r of gfsRows || []) put(r.date, { pv: Number.isFinite(r.pv) ? r.pv : null, uv: Number.isFinite(r.uv) ? r.uv : null });
+  for (const p of gscSeries || []) put(p.t, { clicks: Number.isFinite(p.clicks) ? p.clicks : null });
+  if (!by.size) return [];
+  const end = [...by.keys()].sort().at(-1);
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const date = new Date(Date.parse(`${end}T00:00:00Z`) - i * 86400_000).toISOString().slice(0, 10);
+    out.push(by.get(date) || { date, pv: null, uv: null, clicks: null });
+  }
+  return out;
+}
+
+// PV/UV 同一刻度，GSC 点击量级差太多，用自己的刻度画虚线，只比形状（漏斗有没有一起动）。
+function tvTrendChart(rows) {
+  const has = (k) => rows.some((r) => Number.isFinite(r[k]));
+  if (!rows.length || (!has('pv') && !has('uv') && !has('clicks')))
+    return '<p class="pj-hidden" role="status">近 28 天还没有按日归档（PVUV 日采落库后这里会出现走势）。</p>';
+  const maxOf = (...ks) => Math.max(1, ...rows.flatMap((r) => ks.map((k) => r[k]).filter(Number.isFinite)));
+  const maxPvUv = maxOf('pv', 'uv');
+  const maxClicks = maxOf('clicks');
+  const n = rows.length;
+  const x = (i) => ((i + 0.5) / n) * 100;
+  const line = (k, max) => {
+    let d = '';
+    let pen = false;
+    rows.forEach((r, i) => {
+      if (!Number.isFinite(r[k])) { pen = false; return; }
+      d += `${pen ? 'L' : 'M'}${x(i).toFixed(2)} ${(100 - (r[k] / max) * 100).toFixed(2)}`;
+      pen = true;
+    });
+    return d;
+  };
+  const fmt = (v) => (Number.isFinite(v) ? pjNum(v) : '–');
+  const hits = rows.map((r, i) => {
+    const side = x(i) < 22 ? ' l' : x(i) > 78 ? ' r' : '';
+    const tip = `${r.date.slice(5)} PV ${fmt(r.pv)} · UV ${fmt(r.uv)} · GSC 点击 ${fmt(r.clicks)}`;
+    return `<i class="dv-hit${side}" data-tip="${esc(tip)}"></i>`;
+  }).join('');
+  const label = `近 ${n} 天走势：${rows.map((r) => `${r.date.slice(5)} PV ${fmt(r.pv)} UV ${fmt(r.uv)} GSC点击 ${fmt(r.clicks)}`).join('，')}`;
+  const legend = [
+    has('pv') && `<span><i class="tv-sw pv"></i>PV（最高 ${tvN(pjNum(maxPvUv))}）</span>`,
+    has('uv') && '<span><i class="tv-sw uv"></i>UV</span>',
+    has('clicks') && `<span><i class="tv-sw clicks"></i>GSC 点击（最高 ${tvN(pjNum(maxClicks))}，虚线，自己的刻度）</span>`,
+  ].filter(Boolean).join('');
+  return `<div class="tv-trend">
+    <div class="tv-trend-legend">${legend}</div>
+    <div class="dv-chart"><div class="dv-plot" role="img" aria-label="${esc(label)}">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="grid" d="M0 50H100"/>
+      ${has('pv') ? `<path class="tv-line-pv" d="${line('pv', maxPvUv)}"/>` : ''}
+      ${has('uv') ? `<path class="tv-line-uv" d="${line('uv', maxPvUv)}"/>` : ''}
+      ${has('clicks') ? `<path class="tv-line-clicks" d="${line('clicks', maxClicks)}"/>` : ''}</svg>
+      <div class="dv-hits">${hits}</div>
+    </div>
+    <div class="dv-x"><span>${esc(rows[0].date.slice(5))}</span><span>${esc(rows.at(-1).date.slice(5))}</span></div></div>
+    ${has('pv') || has('uv') ? '' : '<p class="pj-hidden">PVUV 还没有按日归档，先只画 GSC 点击。</p>'}
+    ${has('clicks') ? '' : '<p class="pj-hidden">这个站还没有 GSC 按日数据，先只画 PVUV。</p>'}
+  </div>`;
+}
+
+// CTR 机会词：曝光够、排名在前两页，但点击率明显低于该排名通常能拿到的（标题/摘要没接住）。
+// 期望 CTR 是粗略的行业曲线，只用来排序找机会，不当承诺；潜在点击 = 曝光 ×（期望 − 实际）。
+const TV_EXPECTED_CTR = [0, .28, .15, .11, .08, .06, .05, .04, .035, .03, .025, .022, .02, .018, .016, .015, .014, .013, .012, .011, .01];
+function tvCtrOpportunities(rows, { minImpressions = 30, limit = 8 } = {}) {
+  return (rows || [])
+    .filter((r) => Number.isFinite(r.impressions) && r.impressions >= minImpressions
+      && Number.isFinite(r.position) && r.position >= 1 && r.position <= 20
+      && Number.isFinite(r.ctr))
+    .map((r) => {
+      const expected = TV_EXPECTED_CTR[Math.min(20, Math.ceil(r.position))];
+      return { ...r, expected, potential: Math.round(r.impressions * (expected - r.ctr)) };
+    })
+    .filter((r) => r.ctr < r.expected * 0.6 && r.potential >= 3)
+    .sort((a, b) => b.potential - a.potential)
+    .slice(0, limit);
+}
+
 function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
   panel.hidden = false;
   const withDomain = rows.filter(row => row.domain);
@@ -3585,6 +3666,35 @@ function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
   const detail = panel.querySelector('[data-tv-gfs-detail]');
   let period = '7d';
   let seq = 0;
+  const trendCache = new Map(); // 域名 -> { trend, ctr } 的 HTML，28 天口径不随 7/30 天切换重拉
+  const loadTrend = async (row, mine) => {
+    const box = detail.querySelector('[data-tv-trend]');
+    const ctrBox = detail.querySelector('[data-tv-ctr]');
+    if (!box || !ctrBox) return;
+    if (!trendCache.has(row.domain)) {
+      const site = encodeURIComponent(row.domain);
+      const [daily, gsc, queries] = await Promise.all([
+        api(`/api/gfs/daily?site=${site}&days=28`).catch(() => null),
+        api(`/api/gsc/site?site=${site}&range=28d`).catch(() => null),
+        api(`/api/gsc/table?site=${site}&dim=query&range=28d&limit=100&sort=impressions&dir=desc`).catch(() => null),
+      ]);
+      const merged = tvDailyMerge(daily?.rows, gsc?.available ? gsc.series : null);
+      const opps = tvCtrOpportunities(queries?.rows);
+      const pct = (v) => `${(v * 100).toFixed(1)}%`;
+      trendCache.set(row.domain, {
+        trend: `<h3 class="tv-trend-h">近 28 天按日走势</h3>${tvTrendChart(merged)}`,
+        ctr: !queries ? '' : opps.length ? `<h3 class="tv-trend-h">CTR 机会词（近 28 天）</h3>
+          <p class="pj-hidden">曝光够、排名在前两页，但点击率明显低于该排名通常能拿到的词。先改这些词对应页面的标题与摘要；潜在点击按期望点击率粗算，只用来排序。</p>
+          <table class="pj-site-t"><thead><tr><th>查询词</th><th>曝光</th><th>点击</th><th>点击率</th><th>排名</th><th>潜在点击</th></tr></thead>
+          <tbody>${opps.map((r) => `<tr><td>${esc(r.key)}</td><td>${tvN(pjNum(r.impressions))}</td><td>${tvN(pjNum(r.clicks))}</td><td>${tvN(pct(r.ctr))}</td><td>${tvN(r.position.toFixed(1))}</td><td>${tvN('+' + pjNum(r.potential))}</td></tr>`).join('')}</tbody></table>`
+          : '<h3 class="tv-trend-h">CTR 机会词（近 28 天）</h3><p class="pj-hidden">没有明显低于期望点击率的词（曝光 ≥ 30、排名前两页）。</p>',
+      });
+    }
+    if (mine !== seq || !detail.isConnected) return;
+    const cached = trendCache.get(row.domain);
+    box.innerHTML = cached.trend;
+    ctrBox.innerHTML = cached.ctr;
+  };
   const num = (v) => v === null || v === undefined ? '–' : pjNum(v);
   const load = async () => {
     const row = withDomain[Number(sel.value) || 0];
@@ -3602,7 +3712,10 @@ function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
       }
       const at = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
       detail.innerHTML = `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc(row.domain)} · ${period === '7d' ? '近 7 天' : '近 30 天'} · 读取于 ${esc(at)}（${esc(tz)}）</span></div></div>
-        <div class="pj-lrow"><div><b>访客 UV ${num(pvuv.uv)}</b><span>浏览 PV ${num(pvuv.pv)} · 过滤后访客 ${num(pvuv.uvClean)} · 会话 ${num(pvuv.sessions)}${pvuv.historyQualityNotice ? ' · 采集未完整，数字偏低' : ''}</span></div></div>`;
+        <div class="pj-lrow"><div><b>访客 UV ${num(pvuv.uv)}</b><span>浏览 PV ${num(pvuv.pv)} · 过滤后访客 ${num(pvuv.uvClean)} · 会话 ${num(pvuv.sessions)}${pvuv.historyQualityNotice ? ' · 采集未完整，数字偏低' : ''}</span></div></div>
+        <div data-tv-trend><p class="pj-hidden" role="status">正在读取近 28 天走势…</p></div>
+        <div data-tv-ctr></div>`;
+      loadTrend(row, mine);
     } catch {
       if (mine === seq && detail.isConnected) detail.innerHTML = '<p class="pj-hidden" role="status">PVUV 读取失败，稍后刷新再试。</p>';
     }
