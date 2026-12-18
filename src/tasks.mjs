@@ -18,12 +18,14 @@ export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
 export const KIND_CN = { do: '执行', check: '检查', research: '调研', decide: '拍板' };
 export const EXECUTOR_CN = { agent: 'agent', human: '只有你能做', either: '谁都行' };
+export const COMPLEXITIES = ['simple', 'complex'];
+export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·devin/其他智能体' };
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
 const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
-  'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'log'];
+  'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -117,6 +119,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     project: fields.project || null,
     kind: KINDS.includes(fields.kind) ? fields.kind : null,
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
+    complexity: COMPLEXITIES.includes(fields.complexity) ? fields.complexity : null,
     status: fields.status || 'open',
     where: fields.where || null,
     repo: fields.repo || null,
@@ -271,6 +274,26 @@ export function todoCategory(t, r = readiness(t)) {
   if (r.state === 'blocked') return cat('devin', why || '卡住了，没写原因，需要你看一眼定方向');
   if (r.missing.length) return cat('devin', `缺信息：${r.missing.join('、')}，补上 agent 就能接`);
   return cat('ready', '现在就能做');
+}
+
+/**
+ * 复杂度标识（devin 2026-12-19）：简单 = agent 自己做；复杂 = 标出来，devin 自己做或交其他智能体。
+ * 卡上显式写了 complexity 就以它为准；没写按下面规则自动评，宁可标复杂也不让 agent 硬啃：
+ * 复杂信号：要 devin 本人/后台/拍板、归因未明（归零/降权/索引异常）、支付登录迁移架构、
+ * 批量/多站/新功能新工具、不可逆或动生产配置。简单信号：单页文案/内链/日期/ads.txt/补段FAQ、
+ * 检查复测观察、pitch 跟进——单点、可回滚、能 curl/测试验证。都不沾的执行类默认复杂。
+ */
+export function todoComplexity(t) {
+  const mk = (key, reason, explicit = false) => ({ key, label: COMPLEXITY_CN[key], reason, explicit });
+  if (COMPLEXITIES.includes(t.complexity)) return mk(t.complexity, t.complexity === 'simple' ? '卡上已标简单，agent 自己做' : '卡上已标复杂，devin 自己做或交其他智能体', true);
+  const text = `${t.title || ''} ${t.blocked_reason || ''} ${t.wait_for || ''} ${t.done_when || ''} ${t.context || ''}`;
+  if (t.executor === 'human' || t.kind === 'decide') return mk('complex', '要 devin 本人操作或拍板，agent 代替不了');
+  if (/后台核查|本人验证|GSC.*(添加|验证)|Bing Webmaster|验证.*(属性|站点)|拍板|价格|付费|删站|新站/.test(text)) return mk('complex', '要 devin 后台操作/拍板，标出来交 devin');
+  if (/归零|降权|处罚|索引(异常|消失|归零)|零曝光|收录(异常|消失)|排名(崩|暴跌)|流量(崩|暴跌)/.test(text)) return mk('complex', '归因未明的异常，先诊断再动手，交 devin/其他智能体');
+  if (/支付|付款|登录|账号|迁移|架构|数据库|批量|多站|全站|新功能|新工具|开发|重构|生产配置|不可逆|删除/.test(text)) return mk('complex', '涉及系统/批量/不可逆改动，交 devin/其他智能体');
+  if (/内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow/i.test(text)) return mk('simple', '单点小改或检查跟进，可回滚、能验证，agent 自己做');
+  if (t.kind === 'check' || t.kind === 'research') return mk('simple', '检查/调研类，有完成标准就能验，agent 自己做');
+  return mk('complex', '没沾简单信号的执行类默认标复杂，不让 agent 硬啃');
 }
 
 // ---------- agent 领活、回写 ----------
@@ -451,6 +474,10 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && !EXECUTORS.includes(v)) throw bad(`executor 只能是 ${EXECUTORS.join(' / ')}`);
         patch.executor = empty ? null : v;
         break;
+      case 'complexity':
+        if (!empty && !COMPLEXITIES.includes(v)) throw bad(`complexity 只能是 ${COMPLEXITIES.join(' / ')}`);
+        patch.complexity = empty ? null : v;
+        break;
       case 'due':
       case 'wait_until':
         if (!empty && !isDate(v)) throw bad(`${k} 要写成 YYYY-MM-DD`);
@@ -507,7 +534,7 @@ export function proposeTask(fields, { by = 'cli', now = new Date() } = {}) {
   if (!title) throw bad('要写标题：--title "……"');
   const card = createTask({ title, status: 'proposed', context: String(fields.context || '').trim().slice(0, 4000) }, { by, what: '提出来，等批', now });
   const rest = {};
-  for (const k of ['project', 'kind', 'executor', 'where', 'repo', 'done_when', 'due']) if (!blank(fields[k])) rest[k] = fields[k];
+  for (const k of ['project', 'kind', 'executor', 'complexity', 'where', 'repo', 'done_when', 'due']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
   try {
     return setTask(card.id, rest, { by, now });
@@ -570,6 +597,7 @@ export function sanitizeTask(x, { today = localDate(), projects = projectNames()
     project: projects.includes(x.project) ? x.project : null,
     kind: KINDS.includes(x.kind) ? x.kind : null,
     executor: EXECUTORS.includes(x.executor) ? x.executor : null,
+    complexity: COMPLEXITIES.includes(x.complexity) ? x.complexity : null,
     where: line(x.where, 200),
     context: blank(x.context) ? null : String(x.context).trim().slice(0, 600),
     done_when: line(x.done_when, 200),
@@ -702,7 +730,7 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
         // 重新整理一条早就并进来的记录：只补空着的，不拿旧说法盖新说法，也不重复追加意思差不多的补充
         const again = t.sources.includes(entry.id);
         t.sources = [...new Set([...t.sources, entry.id])];
-        for (const k of ['kind', 'executor', 'where', 'done_when', 'wait_for']) if (a[k] && ((named && !again) || !t[k])) t[k] = a[k];
+        for (const k of ['kind', 'executor', 'complexity', 'where', 'done_when', 'wait_for']) if (a[k] && ((named && !again) || !t[k])) t[k] = a[k];
         // 日期是新说法覆盖旧说法（“改到下周三”）
         for (const k of ['due', 'wait_until']) if (a[k] && (!again || !t[k])) t[k] = a[k];
         if (!t.project && project) t.project = project;
@@ -807,7 +835,7 @@ export function briefTask(t, index, { now = new Date() } = {}) {
     `- 项目：${t.project || '（没归项目）'}${goal ? `；项目目标：${safe(goal)}` : ''}`,
     `- 仓库：${repoLine}`,
     t.where && `- 在哪：${safe(t.where)}`,
-    `- 类型：${KIND_CN[t.kind] || '没判断'}；谁来做：${EXECUTOR_CN[t.executor] || '没判断'}`,
+    `- 类型：${KIND_CN[t.kind] || '没判断'}；谁来做：${EXECUTOR_CN[t.executor] || '没判断'}；复杂度：${todoComplexity(t).label}（${todoComplexity(t).reason}）`,
     `- 完成标准：${t.done_when ? safe(t.done_when) : '（没写，开工前先问用户）'}`,
     t.due && `- 截止：${t.due}`,
     t.wait_until && `- 等到：${t.wait_until}`,

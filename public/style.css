@@ -1712,3 +1712,6 @@ html.pv-on .pv-ic b::after { content: '*'; position: absolute; inset: .18em 0 0;
 :root[data-side="rail"] .sn-demo { margin: 0 0 10px; padding: 6px 0; text-align: center; border: 0; background: none; }
 .org-model-none { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 a.org-model-none:hover { color: var(--ink); }
+
+.tchip.cx-simple { color: var(--cc3, var(--ink-2)); border-color: currentColor; }
+.tchip.cx-complex { color: var(--over); border-color: currentColor; font-weight: 600; }

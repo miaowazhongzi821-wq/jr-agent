@@ -123,6 +123,28 @@ test('待办分类：五类各归其位，原因写具体', () => {
   }
 });
 
+test('复杂度标识：简单 agent 做，复杂标出来交 devin/其他智能体', () => {
+  const cx = (t) => T.todoComplexity({ status: 'open', sources: [], ...t });
+  // 现有 7 待办逐条评级（2026-12-18 台账情形）
+  assert.equal(cx({ title: 'T-0001 irmaa pitch 等回复跟进', blocked_reason: '等对方回复，12-25 跟进' }).key, 'simple');
+  assert.equal(cx({ title: 'T-0002 roblox Bing 归零', blocked_reason: '需 devin 在 Bing Webmaster 查索引状态' }).key, 'complex');
+  assert.equal(cx({ title: 'T-0003 jepa 双缺验证', blocked_reason: '需 devin 在 GSC 添加属性并在 Bing Webmaster 验证' }).key, 'complex');
+  assert.equal(cx({ title: 'T-0004 longshot CTR 保护期观察复测' }).key, 'simple');
+  assert.equal(cx({ title: 'T-0006 fermi /about 观察复测' }).key, 'simple');
+  assert.equal(cx({ title: 'T-0007 savers 零曝光', blocked_reason: 'GSC 零曝光 8 天，需 devin 在 GSC URL 检查确认收录' }).key, 'complex');
+  assert.equal(cx({ title: 'T-0008 tube Bing 零曝光', blocked_reason: '需 devin 在 Bing Webmaster 确认收录' }).key, 'complex');
+  // 规则：单点小改简单；系统/批量/拍板复杂；执行类无简单信号默认复杂；显式字段优先
+  assert.equal(cx({ title: '首页加内链到指南页' }).key, 'simple');
+  assert.equal(cx({ title: '补 ads.txt' }).key, 'simple');
+  assert.equal(cx({ title: '支付迁移到新通道' }).key, 'complex');
+  assert.equal(cx({ title: '批量生成 200 个内页' }).key, 'complex');
+  assert.equal(cx({ title: '要不要降价', kind: 'decide' }).key, 'complex');
+  assert.equal(cx({ title: '改一下', kind: 'do', executor: 'agent', done_when: 'x' }).key, 'complex');
+  assert.equal(cx({ title: '支付迁移', complexity: 'simple' }).key, 'simple');
+  assert.equal(cx({ title: '加内链', complexity: 'complex' }).explicit, true);
+  assert.ok(cx({ title: 'x' }).label && cx({ title: 'x' }).reason);
+});
+
 test('整理结果落到任务卡：新建、同一件并进去、标题一样的不重复建', () => {
   const e = addEntry({ text: '下一步：给 solo 加导出按钮，完成标准是能下载 CSV', source: 'codex' });
   updateEntry(e.id, { project: 'solo' });

@@ -1858,6 +1858,7 @@ const TD_CATS = [
 ];
 const tdCat = (x) => TD_CATS.some(([k]) => k === x.category?.key) ? x.category : { key: 'ready', label: '可执行', reason: '现在就能做' };
 const tdCatChip = (x) => { const c = tdCat(x); return `<span class="tchip cat-${c.key}">${esc(c.label)}</span>`; };
+const tdCxChip = (x) => x.complexity ? `<span class="tchip cx-${esc(x.complexity.key)}" title="${esc(x.complexity.reason || '')}">${esc(x.complexity.label)}</span>` : '';
 const tdWhy = (x) => { const c = tdCat(x); return c.reason ? `<div class="td-why"><b>${c.key === 'ready' ? '现在能做' : '为什么没做'}：</b>${esc(c.reason)}</div>` : ''; };
 
 async function renderTodos() {
@@ -1937,14 +1938,14 @@ function paintTodoPage(o = state.overview) {
   // 列表：一组一个面板
   const card = (x) => `<div class="tcard" id="td-${esc(x.id)}">
       <input class="check" type="checkbox" data-task="${esc(x.id)}" aria-label="完成">
-      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdCatChip(x)}${taskChips(x)}</div>
+      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdCatChip(x)}${tdCxChip(x)}${taskChips(x)}</div>
       ${tdWhy(x)}
       <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)} · ${x.project ? `${esc(x.project)}：` : ''}${esc(x.entry_title || '')}</a>
       ${x.site_ref ? `<a class="meta gfs-project-private" href="#/site/${encodeURIComponent(x.site_ref.domain)}${x.site_ref.engineId ? '?' + new URLSearchParams({gfsEngine:x.site_ref.engineId,gfsSite:x.site_ref.siteId}).toString() : ''}">${esc(x.site_ref.domain)}${x.site_ref.engineLabel ? ' · ' + esc(x.site_ref.engineLabel) : ''}</a>` : ''}
       ${x.missing?.length && x.executor !== 'human' ? `<button class="text-btn tfill" data-task-fill="${esc(x.id)}" data-missing="${esc(x.missing.join('、'))}">补一句</button>` : ''}</div></div>
     </div>`;
   const maybeCard = (x) => `<div class="tcard">
-      <div><div class="txt">${esc(x.text)}${tdCatChip(x)}</div>
+      <div><div class="txt">${esc(x.text)}${tdCatChip(x)}${tdCxChip(x)}</div>
       ${tdWhy(x)}
       <div class="tquote">“${esc(x.maybe_done.evidence)}”</div>
       <a class="meta" href="#/entry/${esc(x.maybe_done.entry_id || x.entry_id)}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}</a></div>
@@ -1952,7 +1953,7 @@ function paintTodoPage(o = state.overview) {
     </div>`;
   // agent 提的：标题和完成标准露在外面，做什么、花多少、为什么收起来
   const askCard = (x) => `<div class="tcard">
-      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdCatChip(x)}</div>
+      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdCatChip(x)}${tdCxChip(x)}</div>
       ${tdWhy(x)}
       ${x.done_when ? `<div class="td-dw">完成标准：${esc(x.done_when)}</div>` : ''}
       ${x.context ? `<details class="kb-fold"><summary>做什么、花多少、为什么</summary><div class="tctx">${esc(x.context)}</div></details>` : ''}
