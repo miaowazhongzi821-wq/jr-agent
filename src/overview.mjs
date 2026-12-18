@@ -17,7 +17,7 @@ import { listBacklinks } from './backlinks.mjs';
 import { mailList } from './mail.mjs';
 import { domainProjects, projectsOverview } from './projects.mjs';
 
-export const OVERVIEW_PARTS = ['biz', 'traffic', 'ga4', 'gsc', 'bing', 'links', 'mail', 'project'];
+export const OVERVIEW_PARTS = ['biz', 'traffic', 'gfs', 'ga4', 'gsc', 'bing', 'links', 'mail', 'project'];
 const TIMEOUT = 45_000;
 
 const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
@@ -235,9 +235,34 @@ async function projectPart(index) {
   return { window: '待办是现在', rows };
 }
 
+
+// GFS PVUV：已选 GFS 站近 7 天访客（UV）和浏览（PV），一次批量读，缓存 15 分钟。
+// 没选站/没配置就诚实报 none，不填零。
+let gfsCache = null;
+async function gfsPart(fresh) {
+  if (!fresh && gfsCache && Date.now() - gfsCache.at < 15 * 60_000) return gfsCache.out;
+  await refreshGfsRegistry({ maxWait: 5000 }).catch(() => {});
+  const reg = registrySites().filter((s) => s.gfs?.siteId && s.gfs?.engineId);
+  if (!reg.length) throw none('还没有选中的 GFS 站点');
+  const { readGfsPvuvBulk } = await import('../integrations/dot-mcp/gfs-portfolio.mjs');
+  const bulk = await readGfsPvuvBulk({ sites: reg.map((s) => ({ id: s.gfs.siteId, engineId: s.gfs.engineId })), period: '7d' });
+  if (bulk.status === 'not_configured') throw none('GFS 只读连接还没配置');
+  if (bulk.status !== 'ready') throw new Error('GFS PVUV 暂时读不到');
+  const rows = {};
+  for (const s of reg) {
+    const r = bulk.rows?.[s.gfs.siteId];
+    if (!r || r.status !== 'ready') { rows[s.domain] = { error: 'GFS PVUV 这几天没读到' }; continue; }
+    rows[s.domain] = { uv: pair(r.uv, null), pv: pair(r.pv, null), uv_clean: r.uvClean, sessions: r.sessions };
+  }
+  const out = { window: '近 7 天（GFS PVUV）', rows };
+  gfsCache = { at: Date.now(), out };
+  return out;
+}
+
 const PARTS = {
   biz: ({ fresh }) => bizPart(fresh),
   traffic: ({ fresh }) => trafficPart(fresh),
+  gfs: ({ fresh }) => gfsPart(fresh),
   ga4: ({ fresh }) => ga4Part(fresh),
   gsc: () => gscPart(),
   bing: () => bingPart(),

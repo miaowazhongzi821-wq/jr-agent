@@ -50,6 +50,7 @@ import { addSticky, listStickies, orderStickies, removeSticky, restoreSticky, up
 import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, saveImage, sniffExt, trashEntry, TYPES, updateEntry } from './store.mjs';
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
+import { authConfig, checkLogin, clearCookie, cookieValue, makeSession, sessionCookie, verifySession } from './auth.mjs';
 import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, setTask } from './tasks.mjs';
 
 ensureDirs();
@@ -1142,6 +1143,55 @@ const routes = [
   }],
 ];
 
+// 管理员登录（JOT_ADMIN_PASSWORD_HASH 配了才启用）：登录页 + 30 天会话 cookie。
+// 健康检查和登录本身不挡；MCP 是独立进程、独立令牌，不受这里影响。
+const AUTH = DEMO ? null : authConfig();
+const authSecure = (req) => req.headers['x-forwarded-proto'] === 'https' ||
+  [...ALLOWED_ORIGINS].some((o) => o.startsWith('https://'));
+let loginFails = [];
+function authGate(req, res, pathname, url) {
+  if (pathname === '/healthz') { send(res, 200, { ok: true }); return true; }
+  if (!AUTH) return false;
+  const authed = verifySession(AUTH, cookieValue(req));
+  if (pathname === '/api/auth/me') { send(res, 200, { enabled: true, authed, user: authed ? AUTH.user : null }); return true; }
+  if (pathname === '/api/auth/login' && req.method === 'POST') {
+    const now = Date.now();
+    loginFails = loginFails.filter((t) => now - t < 10 * 60_000);
+    if (loginFails.length >= 10) { send(res, 429, { error: 'too many attempts' }); return true; }
+    readJson(req, 4096).then((body) => {
+      if (checkLogin(AUTH, body?.user, body?.password)) {
+        loginFails = [];
+        send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(makeSession(AUTH), { secure: authSecure(req) }) });
+      } else {
+        loginFails.push(now);
+        setTimeout(() => send(res, 401, { error: 'invalid credentials' }), 600);
+      }
+    }).catch(() => send(res, 400, { error: 'bad request' }));
+    return true;
+  }
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    send(res, 200, { ok: true }, { 'Set-Cookie': clearCookie({ secure: authSecure(req) }) });
+    return true;
+  }
+  if (authed) {
+    if (pathname === '/login') { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); res.end(); return true; }
+    return false;
+  }
+  if (pathname === '/login' && req.method === 'GET') {
+    serveFile(res, PUBLIC, 'login.html', { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
+    return true;
+  }
+  if (pathname.startsWith('/api/')) { send(res, 401, { error: 'unauthorized' }); return true; }
+  if (req.method === 'GET') {
+    const next = encodeURIComponent(pathname + (url.search || ''));
+    res.writeHead(302, { Location: `/login?next=${next}`, 'Cache-Control': 'no-store' });
+    res.end();
+    return true;
+  }
+  send(res, 401, { error: 'unauthorized' });
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   if (!allowed(req)) return send(res, 403, { error: 'forbidden' });
   lastSeen = Date.now();
@@ -1152,6 +1202,8 @@ const server = http.createServer(async (req, res) => {
   } catch {
     return send(res, 400, { error: 'bad path' });
   }
+
+  if (authGate(req, res, pathname, url)) return;
 
   // 改成共用连接之前打开的窗口还会连这个地址。回 204 让它们别再重连，把连接名额让出来
   if (pathname === '/api/events') {

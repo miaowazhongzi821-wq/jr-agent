@@ -3491,12 +3491,59 @@ document.addEventListener('visibilitychange', () => {
 function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
   panel.hidden = false;
   const withDomain = rows.filter(row => row.domain);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区';
   panel.innerHTML = `<h2 class="pj-g">GFS PVUV<small>只读</small></h2>
-    <p class="pj-hidden">这是 GFS 的浏览与访客统计，不计入 Google、Bing、Plausible 或 GA4。站点清单经授权核对；是否有统计，以站点页读取结果为准。</p>
-    ${withDomain.map(row => `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc([row.domain,row.engineLabel].join(' · '))}</span></div>
-    <a class="link" href="#/site/${encodeURIComponent(row.domain)}?gfsEngine=${encodeURIComponent(row.engineId)}&amp;gfsSite=${encodeURIComponent(row.siteId)}">查看访客与版本</a></div>`).join('')}
+    <p class="pj-hidden">这是 GFS 的浏览与访客统计，不计入 Google、Bing、Plausible 或 GA4。选一个站直接看数据；时间按你的时区（${esc(tz)}）显示。</p>
+    ${withDomain.length ? `<div class="dv-bar tv-tbar">
+      <div class="tv-left"><label>站点 <select data-tv-gfs-site aria-label="选择 GFS 站点">${withDomain.map((row, i) =>
+        `<option value="${i}">${esc(row.label)}（${esc(row.domain)}）</option>`).join('')}</select></label></div>
+      <div class="tv-tools"><div class="seg" role="group" aria-label="时间段">
+        <button data-tv-gfs-period="7d" class="on" aria-pressed="true">近 7 天</button>
+        <button data-tv-gfs-period="30d" aria-pressed="false">近 30 天</button></div></div>
+    </div>
+    <div data-tv-gfs-detail aria-live="polite"><p class="pj-hidden" role="status">正在读取 PVUV…</p></div>
+    <div>${withDomain.map(row => `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc([row.domain,row.engineLabel].join(' · '))}</span></div>
+    <a class="link" href="#/site/${encodeURIComponent(row.domain)}?gfsEngine=${encodeURIComponent(row.engineId)}&amp;gfsSite=${encodeURIComponent(row.siteId)}">查看访客与版本</a></div>`).join('')}</div>` : ''}
     ${failed || denied || unavailable || !withDomain.length || rows.length !== withDomain.length ? `<p role="status" class="pj-hidden">${denied ? '当前没有读取 GFS 设置的权限。' : failed ? '暂时无法确认 GFS 站点，不代表流量为零。' : unavailable ? `${unavailable} 个已选站点暂不可读。` : rows.length !== withDomain.length ? '缺少可核对域名的站点不能打开流量详情。' : configured ? '还没有选中可读的 GFS 站点。' : '尚未配置 GFS 只读连接。'}</p>` : ''}
     <a href="#/settings?section=workspace">管理 GFS 连接和站点范围</a>`;
+  if (!withDomain.length) return;
+  const sel = panel.querySelector('[data-tv-gfs-site]');
+  const detail = panel.querySelector('[data-tv-gfs-detail]');
+  let period = '7d';
+  let seq = 0;
+  const num = (v) => v === null || v === undefined ? '–' : pjNum(v);
+  const load = async () => {
+    const row = withDomain[Number(sel.value) || 0];
+    const mine = ++seq;
+    detail.innerHTML = '<p class="pj-hidden" role="status">正在读取 PVUV…</p>';
+    try {
+      const r = await fetch(`/api/gfs/portfolio/site?id=${encodeURIComponent(row.siteId)}&engineId=${encodeURIComponent(row.engineId)}&period=${period}`,
+        { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+      const d = await r.json().catch(() => null);
+      if (mine !== seq || !detail.isConnected) return;
+      const pvuv = d?.pvuv;
+      if (!r.ok || pvuv?.status !== 'ready') {
+        detail.innerHTML = `<p class="pj-hidden" role="status">${esc(row.domain)} 的 PVUV 暂时读不到，不代表流量为零。</p>`;
+        return;
+      }
+      const at = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
+      detail.innerHTML = `<div class="pj-lrow"><div><b>${esc(row.label)}</b><span>${esc(row.domain)} · ${period === '7d' ? '近 7 天' : '近 30 天'} · 读取于 ${esc(at)}（${esc(tz)}）</span></div></div>
+        <div class="pj-lrow"><div><b>访客 UV ${num(pvuv.uv)}</b><span>浏览 PV ${num(pvuv.pv)} · 过滤后访客 ${num(pvuv.uvClean)} · 会话 ${num(pvuv.sessions)}${pvuv.historyQualityNotice ? ' · 采集未完整，数字偏低' : ''}</span></div></div>`;
+    } catch {
+      if (mine === seq && detail.isConnected) detail.innerHTML = '<p class="pj-hidden" role="status">PVUV 读取失败，稍后刷新再试。</p>';
+    }
+  };
+  sel.addEventListener('change', load);
+  panel.querySelectorAll('[data-tv-gfs-period]').forEach((b) => b.addEventListener('click', () => {
+    if (period === b.dataset.tvGfsPeriod) return;
+    period = b.dataset.tvGfsPeriod;
+    panel.querySelectorAll('[data-tv-gfs-period]').forEach((x) => {
+      x.classList.toggle('on', x === b);
+      x.setAttribute('aria-pressed', String(x === b));
+    });
+    load();
+  }));
+  load();
 }
 function renderGfsTraffic() {
   state.route = { name:'traffic' };
@@ -5498,3 +5545,14 @@ if (EMBED) {
   // 能“添加到桌面 / 主屏幕”：注册一个只管“服务没开时显示怎么启动”的 service worker（public/sw.js）
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+
+// 退出登录：只有服务端启用了登录（/api/auth/me）才显示按钮
+fetch('/api/auth/me', { credentials: 'same-origin' }).then((r) => r.json()).then((d) => {
+  const b = document.getElementById('logoutBtn');
+  if (!b || !d.enabled || !d.authed) return;
+  b.hidden = false;
+  b.addEventListener('click', async () => {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    location.replace('/login');
+  });
+}).catch(() => {});

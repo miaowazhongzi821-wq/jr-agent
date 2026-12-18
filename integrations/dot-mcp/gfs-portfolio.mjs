@@ -244,6 +244,38 @@ export function audioOpsWindow(now = new Date()) {
 const validCounts = v => Array.isArray(v) && v.length === 4 &&
   v.every((n,i) => count(n) !== null && (!i || n <= v[i-1]));
 
+/** 批量读多个站的 PVUV 汇总：一次会话、清单只核对一遍，总览聚合用。
+ *  sites: [{id, engineId}]，返回 {status, period, rows: {siteId: pvuv|error}} */
+export async function readGfsPvuvBulk({ sites = [], period = '7d', env = effectiveWorkspaceEnv() } = {}, deps = {}) {
+  if (!allowedPeriod(period)) return err('invalid_pvuv_period');
+  const wanted = [...new Map((Array.isArray(sites) ? sites : [])
+    .filter(x => siteKey.test(x?.id || '') && engineKey.test(x?.engineId || ''))
+    .map(x => [`${x.engineId}/${x.id}`, x])).values()].slice(0, 200);
+  if (!wanted.length) return { status: 'ready', period, rows: {} };
+  return configured(env, deps, async call => {
+    const { status, sites: inventory } = await readInventory(call);
+    const out = {};
+    const queue = [];
+    for (const w of wanted) {
+      const site = inventory.find(x => x.id === w.id && x.engineId === w.engineId);
+      if (!site) { out[w.id] = err('site_not_in_gfs_inventory'); continue; }
+      if (status !== 'ready' || inventory.filter(x => x.id === w.id).length !== 1) {
+        out[w.id] = err('gfs_site_scope_unconfirmed'); continue;
+      }
+      queue.push(w);
+    }
+    let cursor = 0;
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+      while (cursor < queue.length) {
+        const w = queue[cursor++];
+        out[w.id] = await call('pvuv_report', { site: w.id, report: 'overview', params: { period } })
+          .then(data => overview(data, period)).catch(() => err('pvuv_read_failed'));
+      }
+    }));
+    return { status: 'ready', period, rows: out };
+  });
+}
+
 export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=effectiveWorkspaceEnv()}={},deps={}) {
   if (typeof siteId !== 'string' || !siteKey.test(siteId) ||
       typeof engineId !== 'string' || !engineKey.test(engineId) ||

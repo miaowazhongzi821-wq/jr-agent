@@ -6,7 +6,7 @@
 // 指标格一开始就画好七格（没回来的先放一条灰条），哪路回来填哪格，版面不跳。
 
 const OV = { sites: null, parts: {}, seq: 0, fresh: false, showPaused: false };
-const OV_PARTS = ['gsc', 'bing', 'links', 'mail', 'project', 'biz', 'traffic', 'ga4']; // 本机的先读，联网的后读
+const OV_PARTS = ['gsc', 'bing', 'links', 'mail', 'project', 'biz', 'traffic', 'gfs', 'ga4']; // 本机的先读，联网的后读
 
 const ovPair = (p) => (p ? [p.now, p.prev] : [null, null]);
 // 日均访客：用 7 天的合计除，不用取整过的日均，这样涨跌和项目页、流量页是同一个百分比；写出来时再取整
@@ -20,6 +20,7 @@ const OV_COLS = [
   { key: 'gens', part: 'biz', group: 'biz', label: '成功生成', get: (r) => ovPair(r.generations), tip: (r) => [r.success?.now != null && `成功率 ${pjPct(r.success.now)}`, r.active?.now != null && `日均活跃用户 ${pjNum(r.active.now)}`].filter(Boolean).join('，') },
   { key: 'paid', part: 'biz', group: 'biz', label: '已付订单', get: (r) => ovPair(r.paid), tip: (r) => (r.today?.paid != null ? `今天到现在 ${pjNum(r.today.paid)} 单（UTC）` : '') },
   { key: 'visitors', part: 'traffic', group: 'visit', label: 'Plausible', hint: '日均访客', get: ovDaily, tip: (r) => [r.top && `最多来自 ${r.top.name}（${pjPct(r.top.share)}）`, r.bounce?.now != null && `跳出率 ${pjPct(r.bounce.now)}`, r.today != null && `今天到现在 ${pjNum(r.today)} 人`].filter(Boolean).join('，') },
+  { key: 'gfs', part: 'gfs', group: 'visit', label: 'GFS', hint: '7天访客', get: (r) => ovPair(r.uv), tip: (r) => [r.pv?.now != null && `浏览 PV ${pjNum(r.pv.now)}`, r.uv_clean != null && `过滤后访客 ${pjNum(r.uv_clean)}`, r.sessions != null && `会话 ${pjNum(r.sessions)}`].filter(Boolean).join('，') },
   { key: 'ga4', part: 'ga4', group: 'visit', label: 'GA4', hint: '活跃用户', get: (r) => ovPair(r.users), tip: (r) => [r.new_users && `新用户 ${pjNum(r.new_users.now)}`, r.sessions && `会话 ${pjNum(r.sessions.now)}`].filter(Boolean).join('，') },
   { key: 'gsc', part: 'gsc', group: 'search', label: 'Google', hint: '点击', get: (r) => ovPair(r.clicks), tip: (r) => [r.impressions && `展示 ${pjNum(r.impressions.now)}`, r.position?.now != null && `平均排名 ${r.position.now.toFixed(1)}`, r.top && `点得最多的词“${r.top}”`].filter(Boolean).join('，') },
   { key: 'bing', part: 'bing', group: 'search', label: 'Bing', hint: '点击', get: (r) => ovPair(r.clicks), tip: (r) => [r.impressions && `展示 ${pjNum(r.impressions.now)}`, r.top && `点得最多的词“${r.top}”`].filter(Boolean).join('，') },
@@ -41,12 +42,13 @@ const OV_COLS = [
   },
 ];
 const OV_GROUPS = [['biz', '业务'], ['visit', '访客'], ['search', '搜索'], ['links', '外链'], ['mail', '客服'], ['todo', '项目']];
-const OV_PART_CN = { biz: '业务库', traffic: 'Plausible', ga4: 'GA4', gsc: 'GSC', bing: 'Bing', links: '外链库', mail: '客服邮件', project: '项目和待办' };
+const OV_PART_CN = { biz: '业务库', traffic: 'Plausible', gfs: 'GFS PVUV', ga4: 'GA4', gsc: 'GSC', bing: 'Bing', links: '外链库', mail: '客服邮件', project: '项目和待办' };
 
 /** 某个站在某一路里没有数时，指上去说为什么 */
 function ovMissWhy(site, part, p) {
   if (part === 'biz') return site.stats ? `业务库 ${site.stats} 这几天没读到` : '站点档案里没写业务库（stats）';
   if (part === 'traffic') return 'Plausible 里没有这个站';
+  if (part === 'gfs') return '这个站不在已选 GFS 站点里';
   if (part === 'ga4') return 'GA4 里没有这个站的媒体资源';
   if (part === 'gsc') return p.missing?.includes(site.domain) ? 'GSC 归档里还没有这个站' : 'GSC 里没有这个站';
   if (part === 'bing') return p.waiting?.includes(site.domain) ? 'Bing 已经接上，还在等第一批数' : 'Bing 归档里没有这个站';

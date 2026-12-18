@@ -139,7 +139,7 @@ const showSite = async (site) => {
     if (draft) panel.append(el('p', '草稿 / 最新：' + draft));
     if (versions.status && versions.status !== 'ready') panel.append(el('p', '发布记录暂不可用。', 'notice'));
     const released = new Date(versions.releaseCreatedAt ?? '');
-    if (!Number.isNaN(released.valueOf())) panel.append(el('p', '版本创建时间：' + new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium', timeStyle:'short', timeZone:'UTC'}).format(released) + ' UTC', 'muted'));
+    if (!Number.isNaN(released.valueOf())) panel.append(el('p', '版本创建时间：' + new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium', timeStyle:'short'}).format(released) + '（' + (Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区') + '）', 'muted'));
   } catch {
     if (!request.signal.aborted) {
       const retry = el('button', '重试'); retry.addEventListener('click', () => showSite(site));

@@ -27,6 +27,9 @@ services:
       JOT_WORKSPACE_MODE: "${JOT_WORKSPACE_MODE:-gfs}"
       JOT_OPS_HOST_PROCESS: "1"
       JOT_ADMIN_ORIGIN: "${JOT_ADMIN_ORIGIN:-}"
+      JOT_ADMIN_USER: "${JOT_ADMIN_USER:-admin}"
+      JOT_ADMIN_PASSWORD_HASH: "${JOT_ADMIN_PASSWORD_HASH:-}"
+      JOT_ADMIN_HTPASSWD_FILE: "${JOT_ADMIN_HTPASSWD_FILE:-}"
       JOT_CONNECT_SYNC: "0"
     healthcheck:
       test:
@@ -34,7 +37,7 @@ services:
         - node
         - -e
         - >-
-          fetch('http://127.0.0.1:18766/',{redirect:'error',signal:AbortSignal.timeout(2500)})
+          fetch('http://127.0.0.1:18766/healthz',{redirect:'error',signal:AbortSignal.timeout(2500)})
           .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1})
       interval: 15s
       timeout: 4s

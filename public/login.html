@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>登录 · 无限♾️Agent</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f6f4; --card:#fff; --text:#1c1c1a; --muted:#6b6b66; --line:#e2e2dc; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161614; --card:#1f1f1d; --text:#f0f0ec; --muted:#a3a39b; --line:#33332f; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100dvh; display:grid; place-items:center; background:var(--bg); color:var(--text);
+    font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; padding:20px; }
+  .card { width:min(360px,100%); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:32px 28px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { margin:0 0 24px; color:var(--muted); font-size:14px; }
+  label { display:block; font-size:14px; margin:16px 0 6px; }
+  input { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:transparent; color:inherit; font:inherit; }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; border-color:transparent; }
+  button { width:100%; margin-top:24px; padding:12px; border:0; border-radius:10px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.55; cursor:wait; }
+  .err { display:none; margin-top:16px; padding:10px 12px; border-radius:10px; background:#dc26261a; color:#dc2626; font-size:14px; }
+  .note { margin-top:18px; color:var(--muted); font-size:13px; text-align:center; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>无限♾️Agent</h1>
+  <p class="sub">登录后继续管理你的站点</p>
+  <form id="f" autocomplete="on">
+    <label for="u">用户名</label>
+    <input id="u" name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    <label for="p">密码</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <div class="err" id="err" role="alert"></div>
+    <button id="b" type="submit">登录</button>
+  </form>
+  <p class="note">登录状态会记住 30 天</p>
+</main>
+<script>
+  const f = document.getElementById('f'), err = document.getElementById('err'), b = document.getElementById('b');
+  const next = new URLSearchParams(location.search).get('next');
+  const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.style.display = 'none';
+    b.disabled = true; b.textContent = '登录中…';
+    try {
+      const r = await fetch('/api/auth/login', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: document.getElementById('u').value.trim(), password: document.getElementById('p').value }),
+      });
+      if (r.ok) { location.replace(dest); return; }
+      err.textContent = r.status === 429 ? '尝试太多次了，等一会儿再试。' : '用户名或密码不对。';
+    } catch { err.textContent = '连不上服务，稍后再试。'; }
+    err.style.display = 'block';
+    b.disabled = false; b.textContent = '登录';
+    document.getElementById('p').select();
+  });
+</script>
+</body>
+</html>
