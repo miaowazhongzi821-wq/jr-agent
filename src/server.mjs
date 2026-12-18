@@ -1206,8 +1206,9 @@ function authGate(req, res, pathname, url) {
     if (pathname === '/login') { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); res.end(); return true; }
     return false;
   }
+  if (req.method === 'GET' && /^\/icons\/[\w.-]+$/.test(pathname)) return false;
   if (pathname === '/login' && req.method === 'GET') {
-    serveFile(req, res, PUBLIC, 'login.html', { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
+    serveFile(req, res, PUBLIC, 'login.html', { 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
     return true;
   }
   if (pathname.startsWith('/api/')) { send(res, 401, { error: 'unauthorized' }); return true; }
@@ -1400,31 +1401,38 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 站点图标、来源图标是图片不是 JSON，单独处理。拿不到回 404，页面就显示首字母或不显示
+  // 站点图标、来源图标是图片不是 JSON，单独处理。已知站点/来源拿不到真图标时返默认字母图，
+  // 不再每页刷一串 404；不在配置里的站点仍 404（不去抓任意域名）
+  const sendIcon = (icon, label) => {
+    if (!icon) {
+      const ch = [...String(label || '?').trim()][0] || '?';
+      const letter = /[\p{L}\p{N}]/u.test(ch) ? ch.toUpperCase() : '?';
+      let hash = 0;
+      for (const c of String(label)) hash = (hash * 31 + c.codePointAt(0)) % 360;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="hsl(${hash} 32% 42%)"/><text x="32" y="43" font-family="system-ui,sans-serif" font-size="30" font-weight="650" fill="#fff" text-anchor="middle">${letter}</text></svg>`;
+      icon = { type: 'image/svg+xml', buf: Buffer.from(svg) };
+    }
+    res.writeHead(200, { 'Content-Type': icon.type, 'Content-Length': icon.buf.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+    return res.end(icon.buf);
+  };
   if ((pathname === '/api/traffic/icon' || pathname === '/api/traffic/source-icon') && req.method === 'GET') {
     try {
-      const icon = pathname === '/api/traffic/icon' ? await siteIcon(url.searchParams.get('site') || '') : await sourceIcon(url.searchParams.get('name') || '');
-      if (!icon) {
-        res.writeHead(404, { 'Cache-Control': 'private, max-age=3600' });
-        return res.end();
-      }
-      res.writeHead(200, { 'Content-Type': icon.type, 'Content-Length': icon.buf.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
-      return res.end(icon.buf);
+      const label = pathname === '/api/traffic/icon' ? url.searchParams.get('site') || '' : url.searchParams.get('name') || '';
+      const icon = pathname === '/api/traffic/icon' ? await siteIcon(label) : await sourceIcon(label);
+      return sendIcon(icon, label);
     } catch (e) {
       return send(res, e.status || 500, { error: e.message });
     }
   }
 
-  // 外链库里发布站的图标：只读记过的发布站，别的域名一律 404
+  // 外链库里发布站的图标：只读记过的发布站，别的域名一律 404；记过的拿不到返字母图
   if (pathname === '/api/backlinks/icon' && req.method === 'GET') {
     const site = url.searchParams.get('site') || '';
-    const icon = knownMedia().has(site) ? await domainIcon(site).catch(() => null) : null;
-    if (!icon) {
+    if (!knownMedia().has(site)) {
       res.writeHead(404, { 'Cache-Control': 'private, max-age=3600' });
       return res.end();
     }
-    res.writeHead(200, { 'Content-Type': icon.type, 'Content-Length': icon.buf.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
-    return res.end(icon.buf);
+    return sendIcon(await domainIcon(site).catch(() => null), site);
   }
 
   // 作品的图片、视频：只转发签过名的地址（见 works.mjs），小图走本机缓存

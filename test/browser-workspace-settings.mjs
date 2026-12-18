@@ -87,7 +87,8 @@ try {
   const doc=await page.goto(address+'/#/settings?section=workspace');
   assert.equal(doc.headers()['x-frame-options'],'DENY');
   const branded = 'inf-agent';
-  assert.equal(await page.title(),branded);
+  await page.waitForFunction(()=>document.title==='设置 · inf-agent');
+  assert.equal(await page.title(),'设置 · inf-agent');
   const corner = page.locator('.brand');
   assert.equal(await corner.getAttribute('aria-label'), branded+' 首页');
   assert.equal(await corner.locator('.sn-l').innerText(),branded);
@@ -150,16 +151,18 @@ try {
   await page.getByRole('tab',{name:'MCP 访问',exact:true}).click();
   assert.equal(await page.locator('#ws-mcp-secret').inputValue(),'');
   assert.ok(!(await (await page.request.get(address+'/api/workspace/settings')).text()).includes(generated));
+  // 项目列表已并入总览：旧 #/projects 跳总览；选中的 GFS 站在流量 GFS 页逐行出现
   await page.goto(address+'/#/projects');
-  await page.getByText('GFS 站点项目',{exact:false}).waitFor({state:'visible'});
-  const projection=page.locator('[data-gfs-project]');
-  assert.equal(await projection.count(),2);
-  assert.match(await projection.nth(0).innerText(),/Alpha Portal/);
-  assert.match(await projection.nth(1).innerText(),/Beta Portal/);
-  assert.ok(!(await page.locator('[data-pj-gfs]').innerText()).includes('Beta News'));
+  await page.waitForFunction(()=>location.hash==='#/overview');
+  await page.goto(address+'/#/traffic?src=gfs');
+  const projection=page.locator('[data-tv-gfs] .tv-gfs-sites .pj-lrow');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-tv-gfs] .tv-gfs-sites .pj-lrow').length===2);
+  assert.match(await projection.nth(0).innerText(),/Alpha Portal|Beta Portal/);
+  assert.match(await projection.nth(1).innerText(),/Alpha Portal|Beta Portal/);
+  assert.ok(!(await page.locator('[data-tv-gfs]').innerText()).includes('Beta News'));
   catalog=sites.filter(s=>s.engineId!=='eng_alpha');
   await page.reload();
-  await page.locator('[data-pj-gfs]').getByText(/1 个已选站点暂不可读/).waitFor({state:'visible'});
+  await page.locator('[data-tv-gfs]').getByText(/1 个已选站点暂不可读/).waitFor({state:'visible'});
   assert.equal(await projection.count(),1);
   assert.match(await projection.first().innerText(),/Beta Portal/);
   assert.ok(discoveries>=1);
@@ -222,7 +225,8 @@ try {
 
     // 总览不再分「站点数据 / GFS 引擎」：旧链接落到同一张总表
     await layout.goto(address+'/#/overview?source=gfs');
-    await layout.locator('.ov-table').waitFor({state:'visible'});
+    await layout.locator('.ov-page').waitFor({state:'visible'});
+    await layout.waitForFunction(()=>location.hash==='#/overview');
     assert.equal(await layout.getByRole('link',{name:'GFS 引擎',exact:true}).count(),0);
     assert.equal(await layout.locator('iframe').count(),0);
 
@@ -239,21 +243,20 @@ try {
     assert.equal(await layout.getByRole('link',{name:/IRMAA 漏斗/}).count(),0);
     assert.equal(await layout.locator('iframe[src*="dot-ir-analytics"]').count(),0);
 
-    await layout.goto(address+'/#/projects');
-    const group=layout.locator('[data-pj-gfs]');
-    await group.getByText('IRMAA Calc',{exact:true}).waitFor({state:'visible'});
-    assert.equal(await group.locator('[data-gfs-project]').count(),19);
+    await layout.goto(address+'/#/traffic?src=gfs');
+    await layout.waitForFunction(()=>
+      document.querySelectorAll('[data-tv-gfs] .tv-gfs-sites .pj-lrow').length===19);
+    assert.ok((await layout.locator('[data-tv-gfs]').innerText()).includes('IRMAA Calc'));
 
     await layout.goto(address+'/#/settings?section=system');
     await layout.getByRole('heading',{name:'系统更新',exact:true}).waitFor({state:'visible'});
-    await layout.getByText('这里显示服务器最近一次检查的结果。新版本发布后可能稍晚出现。',{exact:true}).waitFor({state:'visible'});
-    assert.equal(await layout.title(),branded);
+    assert.equal(await layout.title(),'设置 · inf-agent');
     await layout.getByText('当前已是最新版本。',{exact:true}).waitFor({state:'visible'});
-    await layout.getByRole('button',{name:'检查更新',exact:true}).click();
+    await layout.getByRole('button',{name:'刷新状态',exact:true}).click();
     await layout.getByText('当前已是最新版本。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await layout.getByRole('button',{name:'申请更新',exact:true}).count(),0);
     assert.equal(await layout.locator('#sideNav').count(),1);
-    for(const tab of ['overview','todos','traffic','projects','settings'])
+    for(const tab of ['home','overview','todos','traffic','settings'])
       assert.equal(await layout.locator(`#sideNav a[data-tab="${tab}"]`).count(),1);
     await layout.close();
   }

@@ -18,7 +18,7 @@
 }
 
 body { font-size: 14.5px; font-variant-numeric: tabular-nums; }
-.empty[hidden], .kb-empty[hidden], .ws-error[hidden], .ops-error[hidden], .none[hidden] { display: none !important; }
+.empty[hidden], .kb-empty[hidden], .ws-error[hidden], .ops-error[hidden], .none[hidden], .ops-error [hidden], .ov-scroll-hint[hidden] { display: none !important; }
 #view { max-width: 1280px; padding: 24px 40px 96px; }
 :root[data-page="overview"] #view { max-width: 1640px; }
 
@@ -42,6 +42,8 @@ a.kb-tile, button.kb-tile { transition: border-color .15s, background .15s, tran
 a.kb-tile:hover, button.kb-tile:hover { transform: translateY(-1px); border-color: var(--ink-4); }
 .kb-tile-v { font-weight: 680; }
 .kb { margin-bottom: 38px; }
+.kb-tile > small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.55; }
+.kb-row { align-items: start; }
 
 /* 控件规范 */
 .btn { height: 36px; padding: 0 16px; border-radius: var(--radius-s); font-weight: 550; }
@@ -74,8 +76,10 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 .text-btn { font-weight: 550; }
 :focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
 
-/* 等批=琥珀（在等你），不是红 */
-.tchip.ask, .tsec.ask h3 { color: var(--now); }
+/* 等批/卡 devin=琥珀（在等你），可执行=绿；红只留过期/出错 */
+.tchip.ask, .tsec.ask h3, .tchip.cat-devin { color: var(--now); }
+.tchip.cat-ready { color: var(--ts-good); }
+.kb-sec h2.good { color: var(--ts-good); }
 .home-stats .now { color: var(--now); font-weight: 600; }
 
 /* 空状态统一：居中、虚线框、一句话+动作；面板内的不重复描边 */
@@ -117,16 +121,14 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 .ov-table .ov-site, .ov-table tr > :first-child { min-width: 172px; max-width: 228px; }
 .ov-c { min-width: 78px; }
 .ov-scroll-hint {
-  position: absolute; right: 12px; bottom: 12px; z-index: 5; pointer-events: none;
-  padding: 4px 11px; border-radius: 999px; background: var(--pop); color: var(--ink-2);
-  font-size: 12px; font-weight: 550; box-shadow: var(--card-shadow);
-  opacity: 0; transition: opacity .2s;
+  padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--fill); color: var(--ink-3); font-size: 12px; font-weight: 550; white-space: nowrap;
 }
-.ov-panel.can-scroll .ov-scroll-hint { opacity: 1; }
 .ov-panel.can-scroll::after {
-  content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 56px; z-index: 4;
+  content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 28px; z-index: 4;
   pointer-events: none; background: linear-gradient(to right, transparent, var(--raise));
 }
+.ov-sec .tv-search { width: min(260px, 100%); }
 
 /* GFS 流量页 / 其他来源：与全站卡片同一套 */
 .tv-gfs-panel, .tv-src-panel { padding: 6px 0 14px; }
@@ -179,6 +181,11 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 .ws-error b { color: var(--ink); font-size: 15px; }
 .ws-error .row, .ops-error .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .st-save { justify-content: flex-end; }
+.st-connect { display: block; }
+.st-connect .st-sub { margin: 6px 0 12px; }
+.st-src-rows { margin: 6px 0 14px; border-top: 1px solid var(--line); }
+.st-src-row { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-bottom: 1px solid var(--line); }
+.st-src-row .btn { flex: none; }
 .st { max-width: 980px; }
 
 /* 侧栏：更多分组 + 底部渐隐提示 */
@@ -186,15 +193,15 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
   padding: 14px 9px 4px; font-size: 11px; font-weight: 650; letter-spacing: .09em; color: var(--ink-3);
 }
 :root[data-side="rail"] .sn-group { display: none; }
-.sn-nav { mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
+.sn-nav.can-fade { mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
 .sn-item { height: 36px; border-radius: 10px; font-weight: 520; }
 .sn-item.on { font-weight: 620; }
 
 /* 首页背景降噪、便利贴降饱和 */
-:root[data-theme="light"] .home-bg::before { opacity: .2; }
-:root[data-theme="dark"] .home-bg::after { opacity: .24; }
-.home-bg { mask-image: linear-gradient(to bottom, #000 0, #000 22%, transparent 62%); }
-.stk { filter: saturate(.62); }
+:root[data-theme="light"] .home-bg::before { opacity: .13; filter: saturate(.55); }
+:root[data-theme="dark"] .home-bg::after { opacity: .15; filter: saturate(.55); }
+.home-bg { mask-image: linear-gradient(to bottom, #000 0, #000 16%, transparent 48%); }
+.stk { filter: saturate(.45); }
 
 /* sparkline 按涨跌着色（board.js 给 .up/.down） */
 .kb-spark.up .l { stroke: var(--ts-good); }
@@ -215,15 +222,25 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
     border-right: 0; border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--raise) 92%, transparent); backdrop-filter: blur(14px);
   }
-  .sn-top, .sn-demo, .sn-recent, .sn-foot, .inf-nav-manage, .sn-sub, .sn-search, .sn-group { display: none !important; }
-  .sn-nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; mask-image: none; scrollbar-width: none; }
+  .sn-demo, .sn-recent, .sn-foot, .inf-nav-manage, .sn-sub, .sn-search, .sn-group { display: none !important; }
+  .sn { flex-direction: row; align-items: center; gap: 2px; }
+  .sn-top { flex: none; min-height: 0; margin: 0; padding: 0 2px 0 6px; }
+  .sn-top .brand .sn-l, .sn-top #sideToggle { display: none !important; }
+  .sn-top .brand { padding: 8px 4px; }
+  .sn-nav { flex: 1 1 auto; min-width: 0; flex-direction: row; overflow-x: auto; overflow-y: hidden; mask-image: none; scrollbar-width: none; }
   .inf-main-nav { display: contents; }
   .sn-nav .sn-item, .inf-nav-more > summary.sn-item {
-    flex: 1 0 58px; flex-direction: column; justify-content: center; gap: 2px;
+    position: relative; flex: 1 0 50px; flex-direction: column; justify-content: center; gap: 2px;
     height: 52px; padding: 4px 2px; font-size: 11px; text-align: center;
   }
   .sn-nav .sn-item .sn-l { display: block !important; white-space: nowrap; }
-  .sn-nav .count { position: absolute; top: 2px; right: calc(50% - 20px); margin: 0; font-weight: 700; color: var(--now); }
+  .sn-nav .count { display: block !important;
+    position: absolute; top: 1px; right: calc(50% - 21px); margin: 0; z-index: 1;
+    min-width: 17px; padding: 0 4px; border-radius: 999px; text-align: center;
+    background: var(--now); color: #241a08; font-size: 10.5px; font-weight: 700; line-height: 16px;
+  }
+  .sn-nav .count:empty { display: none !important; }
+  .sn-nav #setupDot { background: none; color: var(--now); font-size: 15px; }
   .inf-nav-more { display: contents; }
   .inf-nav-more > .inf-nav-extra {
     display: none; position: fixed; left: 10px; right: 10px; bottom: 76px; z-index: 61;

@@ -8,6 +8,8 @@ import {join} from 'node:path';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assets=fileURLToPath(new URL('../public', import.meta.url));
+const dayAgo=n=>new Date(Date.now()-n*864e5).toISOString().slice(0,10);
+const checkedAt=new Date(Date.now()-36e5).toISOString();
 const requested=[], detailRequests=[];
 const disabled={on:false,why:'测试未连接'};
 const parts={orders:disabled,data:disabled,works:disabled,traffic:disabled,ga4:disabled,gsc:{on:true},bing:disabled};
@@ -23,10 +25,10 @@ const server=createServer(async(req,res)=>{
     if(domain==='denied.example') { delayed=res; return; }
     const gfs=engineId ? {engineId,siteId,engineLabel:engineId==='eng_alpha'?'Alpha':'Beta'} : null;
     const search = domain==='ordinary.example' ? {} : {
-      gsc:{stage:'authorization_failed',latest_data_date:'2025-11-30',checked_at:'2025-12-02T12:00:00.000Z'},
-      bing:{stage:'archive_only',latest_data_date:'2025-11-23'},
+      gsc:{stage:'authorization_failed',latest_data_date:dayAgo(2),checked_at:checkedAt},
+      bing:{stage:'archive_only',latest_data_date:dayAgo(20)},
     };
-    const ops=gfs ? {registered:true,latestCollection:{result:'blocked',at:'2025-12-01T18:30:00.000Z'}} : {};
+    const ops=gfs ? {registered:true,latestCollection:{result:'blocked',at:new Date(Date.now()-864e5).toISOString()}} : {};
     return json(res,{domain,parts,search,ops,...(gfs?{gfs,gfsRemoteAmbiguous:domain==='collision.example'}:{})});
   }
   if(url.pathname==='/api/gfs/portfolio/site') {
@@ -86,8 +88,8 @@ try {
   assert.match(await gfs.innerText(),/浏览\s+0.*访客\s+—/s);
   await page.getByRole('link',{name:'打开Google 搜索',exact:true}).waitFor();
   const priorities=page.getByRole('region',{name:'优先事项'});
-  await priorities.getByText(/最近检查 2025-12-02 12:00 UTC/).waitFor();
-  await priorities.getByText(/归档截至 2025-11-23/).waitFor();
+  await priorities.getByText(/最近检查 \d{2}\/\d{2} \d{2}:\d{2}（本地时间）/).waitFor();
+  await priorities.getByText(new RegExp('归档截至 '+dayAgo(20))).waitFor();
   assert.equal(await priorities.locator('li').count(),3);
   assert.equal(await priorities.getByRole('link',{name:'检查连接'}).getAttribute('href'),'#/connect?to=gsc');
   assert.equal(await priorities.getByRole('link',{name:'打开此站归档'}).getAttribute('href'),'#/bing/selected.example');
@@ -130,14 +132,16 @@ try {
   assert.equal(await sideGfs.getAttribute('aria-current'),'page');
   await sideGfs.click();
   const rows=page.locator('[data-tv-gfs]');
-  await rows.getByText('站点甲').waitFor();
-  await rows.getByRole('link',{name:'查看访客与版本'}).nth(1).waitFor();
-  assert.equal(await rows.getByRole('link',{name:'查看访客与版本'}).count(),2);
+  await rows.getByText('站点甲',{exact:true}).first().waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('[data-tv-gfs] a').length>=2 &&
+    [...document.querySelectorAll('[data-tv-gfs] a')].filter(a=>a.textContent.includes('查看访客与版本')).length===2);
   assert.equal(await rows.getByText('未验证站').count(),0);
   await rows.getByText('1 个已选站点暂不可读。').waitFor();
   const sources=page.getByRole('region',{name:'其他流量来源'});
-  await sources.getByText(/GSC 搜索：未检测到独立配置/).waitFor();
-  await sources.getByText(/Bing 搜索：检测到配置或归档，数据需单独核对/).waitFor();
+  await sources.getByText('GSC 搜索',{exact:true}).waitFor();
+  await sources.getByText('未检测到独立配置',{exact:true}).waitFor();
+  await sources.getByText('Bing 搜索',{exact:true}).waitFor();
+  await sources.getByText('已配置，数据需单独核对',{exact:true}).waitFor();
   assert.equal(requested.length,dataBefore,'GFS source inventory alone must not fetch every site detail');
   await rows.getByRole('link',{name:'查看访客与版本'}).first().click();
   await gfs.getByText('未读到发布版本').waitFor();
@@ -145,10 +149,11 @@ try {
   const prior=await browser.newPage();
   await prior.addInitScript(()=>localStorage.setItem('jot.tvSrc','plausible'));
   await prior.goto(origin+'/#/traffic');
-  await prior.getByRole('button',{name:'Plausible 访客',exact:true}).waitFor();
-  assert.equal(await prior.getByRole('button',{name:'Plausible 访客',exact:true}).getAttribute('aria-pressed'),'true');
-  await prior.locator('#tabs a[data-src=gfs]').click();
-  await prior.locator('[data-tv-gfs]').getByText('站点甲').waitFor();
+  // 记住的 Plausible 没配置：不露面、退回 GFS，不打开只会报错的页
+  await prior.getByRole('button',{name:'GFS PVUV',exact:true}).waitFor();
+  assert.equal(await prior.getByRole('button',{name:'Plausible 访客',exact:true}).count(),0);
+  assert.equal(await prior.getByRole('button',{name:'GFS PVUV',exact:true}).getAttribute('aria-pressed'),'true');
+  await prior.locator('[data-tv-gfs]').getByText('站点甲',{exact:true}).first().waitFor();
 
   const privatePage=await browser.newPage();
   const before=requested.length;

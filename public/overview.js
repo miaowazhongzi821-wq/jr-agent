@@ -100,9 +100,10 @@ async function renderOverviewBoard({ fresh = false } = {}) {
       </div>
       <section class="kb ov-board" aria-label="全部加起来">${ovTiles([])}</section>
       <div class="kb-sec ov-sec"><h2>各站<small class="ov-n"></small></h2><span class="grow"></span>
+        <span class="ov-scroll-hint" hidden>表格可横向滚动 →</span>
         <label class="tv-search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><input type="search" data-tv-q placeholder="按 / 搜索站点或项目" aria-label="搜索站点或项目" autocomplete="off"></label>
       </div>
-      <div class="ov-panel"><div class="ov-wrap"></div><span class="ov-scroll-hint">可横向滚动 →</span></div>
+      <div class="ov-panel"><div class="ov-wrap"></div></div>
       <div class="kb-empty" data-tv-none hidden>没有匹配的站点，换个词试试，或清除搜索。</div>
       <details class="kb-foot ov-foot"><summary>数据说明</summary><p class="ov-foot-t"></p></details>
     </div>`;
@@ -195,8 +196,10 @@ function ovBind() {
   });
   const wrap = $('.ov-wrap');
   const scrollHint = () => {
-    const panel = wrap.closest('.ov-panel');
-    if (panel) panel.classList.toggle('can-scroll', wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 24);
+    const can = wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 24;
+    wrap.closest('.ov-panel')?.classList.toggle('can-scroll', can);
+    const hint = $('.ov-scroll-hint');
+    if (hint) hint.hidden = !can; // 提示在表头行，滚到底自动消失，不盖数据
   };
   wrap.addEventListener('scroll', scrollHint, { passive: true });
   addEventListener('resize', scrollHint);

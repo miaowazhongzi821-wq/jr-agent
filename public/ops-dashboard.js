@@ -28,6 +28,7 @@ const $ = id => root.querySelector('#opsv-' + id);
     $('error-text').textContent = demo ? '站点运营数据只在你自己的实例里看。任务卡在示例里照常能看。'
       : kind === 403 ? '站点运营需要管理员权限。换管理员账号登录后再来。'
       : '可能是服务刚重启或网络抖了一下。重试一次，还不行就稍后再来。';
+    $('retry').hidden = demo || kind === 403; // 示例/无权限重试也没用，不给假按钮
     $('error').hidden = false; notice('');
   };
   $('retry').addEventListener('click', () => { $('error').hidden = true; load(); });

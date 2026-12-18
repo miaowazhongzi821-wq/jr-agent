@@ -112,9 +112,10 @@ function kbBars({ cols, height = 200, fmt = kbN, caps, avg = null, anim = true }
       + `</${tag}>`;
   }).join('');
   const xs = cols.map((c, i) => `<span${c.now ? ' class="now"' : ''}>${i % every === 0 || c.now ? `${esc(c.label)}${c.sub ? `<small>${esc(c.sub)}</small>` : ''}` : ''}</span>`).join('');
-  return `<div class="kb-plot${anim ? ' kb-anim' : ''}" style="--h:${height}px" role="img" aria-label="${esc(cols.map((c, i) => `${c.label} ${fmt(tot[i])}`).join('，'))}">
+  const cap = n <= 4 ? `;max-width:${n * 190}px` : '';
+  return `<div class="kb-plot${anim ? ' kb-anim' : ''}" style="--h:${height}px${cap}" role="img" aria-label="${esc(cols.map((c, i) => `${c.label} ${fmt(tot[i])}`).join('，'))}">
     <div class="kb-grid">${grid}</div>${avgLine}<div class="kb-cols" style="--n:${n}">${body}</div></div>
-    <div class="kb-xs" style="--n:${n}">${xs}</div>`;
+    <div class="kb-xs" style="--n:${n}${cap}">${xs}</div>`;
 }
 
 // 横条排行：items = [{ name, icon, value, n, sub, c, href, act, on, chg }]；多出 more 个的折起来

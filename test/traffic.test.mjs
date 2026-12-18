@@ -468,7 +468,8 @@ test('服务：/api/traffic 总览和详情', async (t) => {
   assert.equal(sicon.headers.get('x-content-type-options'), 'nosniff');
   await sicon.arrayBuffer();
   const nicon = await fetch(`${base}/api/traffic/source-icon?name=evil`);
-  assert.equal(nicon.status, 404);
+  assert.equal(nicon.status, 200, '来源拿不到图标返默认字母图，不刷 404');
+  assert.equal(nicon.headers.get('content-type'), 'image/svg+xml');
   await nicon.arrayBuffer();
   const world = await fetch(`${base}/world.json`);
   assert.equal(world.status, 200);

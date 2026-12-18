@@ -267,7 +267,7 @@ function stModulesCard(d) {
     <h2>管理侧栏</h2>
     <p class="st-sub">取消勾选可隐藏单个入口，重新勾选可恢复。首页和设置始终可用。隐藏不影响已有数据和连接。</p>
     <div class="inf-nav-controls">${controls}</div>
-    <div class="st-row"><button type="button" class="btn small" data-st-sidebar-reset>恢复默认布局</button><span class="st-hint">默认常用： 首页、总览、项目、待办、流量、设置；其他页面收在「更多」。</span></div>
+    <div class="st-row"><button type="button" class="btn small" data-st-sidebar-reset>恢复默认布局</button><span class="st-hint">默认常用：首页、总览、待办、流量、设置；其他页面收在「更多」。</span></div>
   </section>
   <details class="st-card"><summary>查看数据接入状态</summary><div class="st-mods">${rows}</div></details>
   <input type="checkbox" id="stShowAll"${d.showAll ? ' checked' : ''} hidden>`;
@@ -317,12 +317,20 @@ async function renderSettings(q, { reload = false } = {}) {
 /** 去接数据：站点、访客、搜索数据在“接数据”页一步一步接 */
 function stConnectCard(d) {
   const src = d.modules?.sources || {};
-  const keys = ['registry', 'gsc', 'bing'];
+  const keys = ['gfsPVUV', 'registry', 'gsc', 'bing', 'plausible', 'ga4', 'siteStats', 'mail'];
+  const rows = keys.filter((k) => src[k]).map((k) => {
+    const s = src[k];
+    const extra = k === 'gfsPVUV' && s.on ? `已选 ${s.selected || 0} 个站点` : s.on ? '已接上' : '还没接';
+    return `<div class="st-src-row"><span class="tv-src-dot${s.on ? ' on' : ''}"></span>
+      <span class="tv-src-main"><b>${esc(s.name)}</b><span>${extra}</span></span>
+      ${s.link ? `<a class="btn small" href="${esc(s.link)}">${s.on ? '核对' : '去接'}</a>` : ''}</div>`;
+  }).join('');
   const on = keys.filter((k) => src[k]?.on).length;
   return `<section class="st-card st-connect">
-      <div><h2>接数据</h2></div>
-      <p class="st-sub">${on ? `站点、搜索数据接上了 ${on} 样（共 ${keys.length} 样）。` : '还没接网站的数据。'}照着步骤填几个密钥，总览、流量、搜索这几页就有数了，每一项都能当场“试一下”。</p>
-      <a class="btn small${on < keys.length ? ' primary' : ''}" href="#/connect">去接数据</a>
+      <div><h2>数据连接</h2></div>
+      <p class="st-sub">接上了 ${on} / ${keys.length} 样。每一项都能在接数据页当场“试一下”，接上后总览、流量、搜索这几页就有数。</p>
+      <div class="st-src-rows">${rows}</div>
+      <div class="st-row"><a class="btn small${on < keys.length ? ' primary' : ''}" href="#/connect">去接数据</a></div>
     </section>`;
 }
 
