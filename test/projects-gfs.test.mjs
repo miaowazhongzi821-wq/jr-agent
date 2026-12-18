@@ -104,13 +104,34 @@ test('unified project rows hide cache projections, keep actual local work, and s
     {name:'Manual paused',stage:'暂停',quiet:0},
   ];
   const projected=classify.pjProjectRows(local,[],[a,b,c]);
+  // 项目页只展示 GFS 站：无 GFS 关联的本地项目（Echo/Old/Manual paused）不出现
   assert.deepEqual(plain(projected.map(r=>[r.name, r.gfs.map(ref=>ref.engineId)])),[
-    ['Manual B',['eng_b']],['Echo of domain',[]],['Old',[]],['Manual paused',[]],['GFS A',['eng_a']],['GFS C',['eng_c']],
+    ['Manual B',['eng_b']],['GFS A',['eng_a']],['GFS C',['eng_c']],
   ]);
   const sameName=classify.pjProjectRows([{name:'Echo',gfs_refs:[a]},{name:'Other',gfs_refs:[a]}],[],[a]);
   assert.equal(sameName.filter(r=>r.remote).length,1);
   assert.equal(sameName.filter(r=>!r.remote&&r.gfs.length).length,0);
   const groups=Object.fromEntries(classify.pjGroups(projected,new Map()).map(([title,rows])=>[title,rows.map(x=>x.name)]));
-  assert.deepEqual(plain(groups),{'项目与站点':['Manual B','Echo of domain','Old','GFS A'],'已暂停或归档':['Manual paused','GFS C']});
+  assert.deepEqual(plain(groups),{'项目与站点':['Manual B','GFS A'],'已暂停或归档':['GFS C']});
   assert.deepEqual(plain(classify.pjProjectRows([], [c], [c])),[]);
+});
+
+test('site todos are generated from search, links and ops data only',()=>{
+  const src=source.slice(source.indexOf('function pjTodosFor('),source.indexOf('let pjTodosCache'));
+  const pjTodosFor=runInNewContext(`${src}; pjTodosFor`);
+  const data={
+    gsc:{status:'ok',rows:{'a.com':{clicks:{now:4,prev:20},impressions:{now:1000},top:'longshots game'}}},
+    bing:{status:'ok',rows:{}},
+    links:{status:'ok',rows:{}},
+    ops:{'a.com':[{result:'proposed',title:'补外链'}]},
+  };
+  const todos=pjTodosFor('a.com',data);
+  assert.ok(todos.some(t=>t.includes('无 Bing 数据')));
+  assert.ok(todos.some(t=>t.includes('点击下跌 80%')));
+  assert.ok(todos.some(t=>t.includes('曝光高点击低')));
+  assert.ok(todos.some(t=>t.includes('外链缺失')));
+  assert.ok(todos.some(t=>t.includes('台账待办：补外链')));
+  assert.ok(pjTodosFor('jepa.click',data).some(t=>t.includes('无 GSC 数据')));
+  // 数据源没读到时不下结论
+  assert.deepEqual(plain(pjTodosFor('a.com',{})),[]);
 });

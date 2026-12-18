@@ -2233,7 +2233,7 @@ function pjRow(p, n) {
   const values = {name,
     status:refs.length ? refs.map(pjGfsBadge).join('') : pjDim(p.stage ? `本地阶段：${p.stage}` : '未关联线上状态'),
     visitors:`<div class="pj-tv" data-gfs-visitors="${esc(refs.map(g=>g.domain).filter(Boolean).join(','))}">${refs.length ? pjDim('读取中…') : p.traffic_sites?.length ? pjDim('读取中…') : pjDim('本地统计未关联')}</div>`, 
-    tasks:remote ? pjDim('未关联本地项目') : pjTaskSummary(p,n),
+    tasks:`<div data-site-todos="${esc(refs.map(g=>g.domain).filter(Boolean).join(','))}">${pjDim('读取中…')}</div>`,
     latest:remote ? pjDataLinks(refs,'查看发布记录') || pjDim('域名未配置') : pjDid(p),
     action:(!remote ? `<a class="pj-action" href="${pjHref(p.name)}">项目详情</a>` : '') + refs.map(pjSiteLink).join(''),
   };
@@ -2255,7 +2255,7 @@ function pjProjectRows(local, hiddenGfsRefs, remote) {
     if (p.gfs_projection_only) continue;
     for (const ref of p.gfs_refs || []) localRefs.set(pjPair(ref),(localRefs.get(pjPair(ref)) || 0) + 1);
   }
-  const rows=local.filter(p=>!p.gfs_projection_only).map(p=>{
+  const rows=local.filter(p=>!p.gfs_projection_only && (p.gfs_refs||[]).length).map(p=>{
     const gfs=[];
     for (const ref of p.gfs_refs || []) {
       const key=pjPair(ref), item=byPair.get(key);
@@ -2264,7 +2264,7 @@ function pjProjectRows(local, hiddenGfsRefs, remote) {
       }
     }
     return {...p,gfs};
-  });
+  }).filter(p=>p.gfs.length);
   return [...rows,...[...byPair.values()].sort((a,b)=>a.label.localeCompare(b.label,'zh-CN')).map(remote=>({
     name:remote.label,remote,gfs:[remote],traffic_sites:[],
   }))];
@@ -2285,13 +2285,13 @@ function pjGroups(list, needs) {
 }
 
 function pjLede(list, needs, phase = 'ready') {
-  if (phase === 'loading') return `已读取 <b>${list.filter(p=>!p.remote).length}</b> 个本地项目，正在读取 GFS 站点…`;
-  if (phase === 'private') return `当前仅显示 <b>${list.length}</b> 个本地项目。`;
+  if (phase === 'loading') return `正在读取 GFS 站点…`;
+  if (phase === 'private') return `隐私模式下不显示 GFS 站点。`;
   if (phase === 'partial') return `当前可显示 <b>${list.length}</b> 个项目与站点；GFS 清单不完整。`;
   if (!list.length) return '当前没有可显示的项目。可以添加项目，或在设置里连接站点。';
   const sum = (k) => [...needs.values()].reduce((a, n) => a + n[k].length, 0);
   const due = list.filter((p) => !p.remote && needs.get(p.name)?.due).length;
-  return `共 <b>${list.length}</b> 个项目与站点。本地待办：等你做的 <b>${sum('you')}</b> 件，能交给 agent 的 <b>${sum('agent')}</b> 件${due ? `；<b class="over">${due}</b> 个项目有到期的` : ''}。`;
+  return `共 <b>${list.length}</b> 个 GFS 站点。访客是近 7 天 PVUV，待办按搜索/外链/台账数据自动生成。`;
 }
 
 // GFS rows are a read-only projection of saved scope and current inventory;
@@ -2453,7 +2453,7 @@ async function renderProjects({ refresh = false } = {}) {
     tvIconBind();
     PA.list = localProjects;
     paListPaint(animate);
-    pjTvList(); pjGfsVisitors();
+    pjTvList(); pjGfsVisitors(); pjSiteTodos();
   };
   paintList([], first, 'loading');
   pjListMount = () => pjGfsLoad(panel, (node, snap) => {
@@ -2764,6 +2764,56 @@ async function pjGfsVisitors(){
     c.innerHTML=`<b>${tvN(pjNum(Math.round(uv/7*10)/10))}</b><span class="pj-hint">日均 · 7天 UV ${tvN(pjNum(uv))} / PV ${tvN(pjNum(pv))}</span>`;
   }
 }
+
+// 每站待办：按数据自动生成（GSC/Bing 归档、外链库、ops 台账），不编造；读不到的源不下结论
+function pjTodosFor(domain, {gsc,bing,links,ops}={}) {
+  const out=[];
+  const g=gsc?.rows?.[domain], b=bing?.rows?.[domain];
+  if (gsc?.status==='ok' && !g) out.push('无 GSC 数据：把站加进 Search Console 并验证');
+  if (bing?.status==='ok' && !b) out.push('无 Bing 数据：在 Bing Webmaster 添加并验证');
+  const drop=(r,label)=>{ const now=r?.clicks?.now, prev=r?.clicks?.prev;
+    if (Number.isFinite(now)&&Number.isFinite(prev)&&prev>=10&&now<prev*0.7)
+      out.push(`${label} 点击下跌 ${Math.round((1-now/prev)*100)}%（${prev}→${now}）：查排名/索引变化`); };
+  drop(g,'Google'); drop(b,'Bing');
+  const imp=g?.impressions?.now, clk=g?.clicks?.now;
+  if (Number.isFinite(imp)&&imp>=500&&Number.isFinite(clk)&&clk/imp<0.02)
+    out.push(`曝光高点击低（${imp} 曝光 CTR ${(clk/imp*100).toFixed(1)}%${g.top?`，机会词「${g.top}」`:''}）：优化标题与摘要`);
+  const l=links?.rows?.[domain];
+  if (links?.status==='ok' && (!l || !l.count)) out.push('外链缺失：补免费目录/文章外链');
+  for (const e of ops?.[domain]||[]) out.push(`台账${e.result==='blocked'?'受阻':'待办'}：${e.title}`);
+  return out;
+}
+let pjTodosCache=null;
+async function pjSiteTodos(){
+  const cells=[...document.querySelectorAll('[data-site-todos]')].filter(c=>c.dataset.siteTodos);
+  if(!cells.length) return;
+  try{
+    if(!pjTodosCache || Date.now()-pjTodosCache.at>SITE_TTL){
+      const [gsc,bing,links,dash]=await Promise.all([
+        api('/api/overview/part?src=gsc').catch(()=>null),
+        api('/api/overview/part?src=bing').catch(()=>null),
+        api('/api/overview/part?src=links').catch(()=>null),
+        api('/api/ops/dashboard').catch(()=>null),
+      ]);
+      const ops={};
+      const dom=new Map((dash?.sites||[]).map(s=>[s.engineId+'/'+s.siteId,s.domain]));
+      for(const e of dash?.entries||[]){
+        if(!['proposed','blocked'].includes(e.result)) continue;
+        const d=dom.get(e.engineId+'/'+e.siteId); if(d) (ops[d]??=[]).push(e);
+      }
+      pjTodosCache={at:Date.now(),data:{gsc,bing,links,ops}};
+    }
+  }catch{ cells.forEach(c=>{c.innerHTML=pjDim('待办暂未读到')}); return; }
+  const data=pjTodosCache.data;
+  for(const c of cells){
+    const todos=c.dataset.siteTodos.split(',').flatMap(d=>pjTodosFor(d,data));
+    if(!todos.length){ c.innerHTML=pjDim('暂无待办'); continue; }
+    c.title=todos.join('\n');
+    c.innerHTML=todos.slice(0,2).map(t=>`<span class="pj-todo">${esc(t)}</span>`).join('')
+      +(todos.length>2?pjDim(`还有 ${todos.length-2} 件，悬停看全部`):'');
+  }
+}
+
 async function pjTvList() {
   if (state.pjTv) pjTvApply(state.pjTv.data);
   let data;

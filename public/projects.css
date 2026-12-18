@@ -354,3 +354,4 @@ a.pj-tvs:hover .pj-tvs-n b { text-decoration: underline; text-decoration-color: 
   .pj-schema .pj-slot .pj-c::before {content:none}
   .pj-schema .pj-action {min-height:32px;display:inline-flex;align-items:center}
 }
+.pj-todo{display:block;font-size:12.5px;line-height:1.45;color:var(--ink-2);margin:1px 0}
