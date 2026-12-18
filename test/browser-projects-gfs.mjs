@@ -34,6 +34,13 @@ try {
     await page.route('**/api/projects', route=>route.fulfill({json:{projects:local,hidden:[],loose:[],names:[]}}));
     await page.route('**/api/workspace/settings', route=>route.fulfill({json:{gfs:{endpointConfigured:true,tokenConfigured:true},ops:{sites:selected}}}));
     await page.route('**/api/gfs/portfolio', async route=>{startedInventory();await gate;return route.fulfill({json:{status:'ready',engines:[{id:'eng_a',name:'引擎 A'},{id:'eng_b',name:'引擎 B'}],sites:[...remote,paused]}});});
+    await page.route('**/api/overview/part?*', route=>{
+      const src=new URL(route.request().url()).searchParams.get('src');
+      return route.fulfill({json:src==='gfs'
+        ? {status:'ok',rows:{'merged.example':{uv:{now:70},pv:{now:140}},'same.example':{uv:{now:14},pv:{now:28}}}}
+        : {status:'ok',rows:{}}});
+    });
+    await page.route('**/api/ops/dashboard', route=>route.fulfill({json:{sites:[],entries:[]}}));
     await page.route('**/api/site/hub?*', route=>{
       const q=new URL(route.request().url()).searchParams,engineId=q.get('engineId'),siteId=q.get('siteId'),domain=q.get('domain');
       seen.push([engineId,siteId,domain]);
@@ -53,10 +60,10 @@ try {
     for(const row of await table.locator('.pj-hd,[data-pj],[data-gfs-project]').all()) {
       assert.deepEqual(await row.locator(':scope > [data-pj-col]').evaluateAll(els=>els.map(e=>e.dataset.pjCol)),schema);
     }
-    assert.match(await page.locator('.pj-page .lede').innerText(),/本地待办/);
+    assert.match(await page.locator('.pj-page .lede').innerText(),/共 20 个 GFS 站点/);
     assert.equal(await table.locator('.pj-gfs-tag').count(),20);
     assert.equal(await table.locator('[data-gfs-project]').count(),19);
-    assert.equal(await table.locator('[data-pj]').count(),2);
+    assert.equal(await table.locator('[data-pj]').count(),1);
     assert.equal(await table.getByText(/已上线/).count(),19);
     assert.equal(await page.getByText(/还没动静或已经停|GFS 站点项目|重复缓存/).count(),0);
     await table.getByText('暂无本地活动记录').first().waitFor();
@@ -65,14 +72,15 @@ try {
     assert.equal(await table.getByRole('link',{name:/同域甲.*数据和版本/}).getAttribute('href'),'#/site/same.example?gfsEngine=eng_a&gfsSite=s_3');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     const linked=table.locator('[data-pj="有本地动态的站"]');
-    await linked.locator('[data-pj-col="visitors"]').getByText(/本地统计/).waitFor();
-    assert.equal(await linked.getByRole('link',{name:'查看 GFS 访客'}).getAttribute('href'),'#/site/merged.example?gfsEngine=eng_a&gfsSite=s_1');
+    await linked.locator('[data-pj-col="visitors"]').getByText(/7天 UV 70 \/ PV 140/).waitFor();
+    assert.equal(await linked.getByRole('link',{name:'查看 GFS 访客'}).count(),0);
     const siteB=table.locator('[data-gfs-project]').filter({has:table.page().getByRole('link',{name:'同域乙',exact:true})});
-    for(const label of ['查看 GFS 访客','查看发布记录']) assert.equal(await siteB.getByRole('link',{name:label}).getAttribute('href'),'#/site/same.example?gfsEngine=eng_b&gfsSite=s_4');
+    await siteB.locator('[data-pj-col="visitors"]').getByText(/7天 UV 14 \/ PV 28/).waitFor();
+    assert.equal(await siteB.getByRole('link',{name:'查看发布记录'}).getAttribute('href'),'#/site/same.example?gfsEngine=eng_b&gfsSite=s_4');
     assert.deepEqual(seen,[],'No fan-out to site detail on project list');
     await page.evaluate(()=>document.documentElement.classList.add('pv-on'));
     await page.waitForFunction(()=>document.querySelectorAll('[data-gfs-project]').length===0);
-    await table.getByRole('link',{name:'有本地动态的站'}).waitFor();
+    assert.equal(await table.locator('[data-pj]').count(),0);
     await page.evaluate(()=>document.documentElement.classList.remove('pv-on'));
     await table.getByRole('link',{name:/同域乙.*数据和版本/}).click();
     await page.locator('[data-hub="gfs-native"]').getByText('v8',{exact:true}).waitFor();
