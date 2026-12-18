@@ -1303,12 +1303,33 @@ const server = http.createServer(async (req, res) => {
       const {readWorkspaceSettings,saveWorkspaceSettings} = await import('../integrations/dot-mcp/workspace-settings.mjs');
       const result = req.method === 'POST'
         ? saveWorkspaceSettings(await readJson(req, 64*1024)) : readWorkspaceSettings();
+      // MCP 管理清单（GFS 引擎/inf 自身/通用集成，不带令牌明文）
+      let mcpConnections;
+      try { mcpConnections = (await import('../integrations/dot-mcp/mcp-manage.mjs')).listMcpConnections(); } catch {}
       // 新接引擎/增删选中站：马上拉一轮搜索与 PVUV 归档，新站不用等 6 小时那轮
       if (req.method === 'POST' && result.registryChanged) kickRegistrySyncs().catch(() => {});
       return send(res, result.status === 'error' ? (req.method === 'POST' ? 400 : 503) : 200,
-        {...result, ...(result.ops ? {ops:{...result.ops,searchSyncAvailable:searchSyncAvailable()}} : {})});
+        {...result, ...(mcpConnections ? {mcpConnections} : {}),
+         ...(result.ops ? {ops:{...result.ops,searchSyncAvailable:searchSyncAvailable()}} : {})});
     } catch (e) {
       return send(res, [400,413].includes(e?.status) ? e.status : 503, {status:'error',reason:'workspace_settings_unavailable'});
+    }
+  }
+
+  if (pathname === '/api/workspace/mcp-test') {
+    const origin = req.headers.origin;
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (DEMO || req.method !== 'POST' || !origin || !ALLOWED_ORIGINS.has(origin) ||
+        (fetchSite && fetchSite !== 'same-origin') ||
+        !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+      return send(res, 403, {status:'error',reason:'settings_origin_denied'});
+    }
+    try {
+      const body = await readJson(req, 4096);
+      const {testMcpConnection} = await import('../integrations/dot-mcp/mcp-manage.mjs');
+      return send(res, 200, await testMcpConnection(typeof body?.key === 'string' ? body.key : ''));
+    } catch (e) {
+      return send(res, [400,413].includes(e?.status) ? e.status : 503, {status:'error',reason:'mcp_test_unavailable'});
     }
   }
 

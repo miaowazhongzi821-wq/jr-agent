@@ -105,6 +105,51 @@ function renderSites() {
     label.append(cb,info); picker.append(label);
   }
 }
+function renderConnections(r) {
+  const box = $('mcp-connections');
+  if (!box) return;
+  box.replaceChildren();
+  const list = rows(r.mcpConnections);
+  if (!list.length) { const p = el('p','暂无连接。'); p.className='hint'; box.append(p); return; }
+  for (const c of list) {
+    const row = el('div'); row.className = 'ws-check-row';
+    const info = el('span');
+    info.append(el('strong',str(c.label)||str(c.key)),
+      el('small',(str(c.host)||'本机') + ' · ' + (c.tokenConfigured ? '令牌已配置' : '未配置令牌')));
+    const status = el('span'); status.className = 'hint';
+    const test = el('button','测试连接'); test.type = 'button';
+    test.addEventListener('click', async () => {
+      test.disabled = true; status.textContent = '测试中…';
+      try {
+        const res = await call('/api/workspace/mcp-test',{method:'POST',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({key:str(c.key)})});
+        status.textContent = res.status === 'ok'
+          ? '连接正常' + (res.tools != null ? '，' + res.tools + ' 个工具' : '') + (res.latencyMs != null ? '，' + res.latencyMs + 'ms' : '') + (res.note ? '（' + res.note + '）' : '')
+          : res.status === 'not_configured' ? '未配置完整（地址或令牌缺失）'
+          : res.reason === 'authorization_failed' ? '令牌被拒绝，请轮换令牌' : '连接失败，请检查地址与令牌';
+      } catch { status.textContent = '测试失败，请稍后重试'; }
+      finally { test.disabled = false; }
+    });
+    row.append(info,test,status);
+    if (c.kind === 'integration') {
+      const del = el('button','删除'); del.type = 'button';
+      del.addEventListener('click', async () => {
+        del.disabled = true;
+        try {
+          const cur = await call(settings);
+          const items = rows(cur.integrations).filter(x => str(x.id) !== str(c.key).slice(12))
+            .map(x => ({id:str(x.id),label:str(x.label),type:str(x.type)||'mcp'}));
+          const saved = await call(settings,{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({integrations:{items}})});
+          hydrate(saved.gfs ? saved : await call(settings));
+          say('status-mcp-manage','集成已删除。');
+        } catch { say('status-mcp-manage','删除失败，请重试。'); del.disabled = false; }
+      });
+      row.append(del);
+    }
+    box.append(row);
+  }
+}
 function hydrate(r, module = 'all') {
   const use = key => module === 'all' || module === key;
   const gfs = r.gfs || {}, ops = r.ops || {};
@@ -121,6 +166,7 @@ function hydrate(r, module = 'all') {
     if (!rows(gfs.instances).length) { const row = el('p','尚未添加额外引擎。'); row.className='hint'; instBox.append(row); }
   }
   }
+  if (use('mcp-manage')) renderConnections(r);
   if (use('mcp')) $('ops-writes').checked = ops.allowWrites === true;
   if (use('schedule')) {
   for (const [id,value] of [['ops-enabled',ops.enabled],['ops-keyword',ops.keyword],['ops-search',ops.searchSync]]) $(id).checked = value === true;
@@ -237,6 +283,29 @@ let saving = false;
 for (const module of modules) $('form-'+module).addEventListener('submit', async e => {
   e.preventDefault();
   const status = 'status-'+module;
+  if (module === 'mcp-manage') {
+    const id = trim('int-id'), label = trim('int-label'), url = trim('int-url'),
+      secret = trim('int-token'), type = $('int-type').value;
+    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(id) || !label || (url && !validEndpoint(url))) {
+      say(status,'请填名称、英文标识和有效的 HTTPS MCP 地址。'); return;
+    }
+    say(status,'正在保存…');
+    try {
+      const cur = await call(settings);
+      const existing = rows(cur.integrations).map(x => ({id:str(x.id),label:str(x.label),type:str(x.type)||'mcp'}));
+      const isNew = !existing.some(x => x.id === id);
+      if (isNew && (!url || !secret)) { say(status,'新集成请填地址和令牌。'); return; }
+      const items = existing.filter(x => x.id !== id)
+        .concat([{id,label,type,...(url ? {url} : {}),...(secret ? {token:secret} : {})}]);
+      const saved = await call(settings,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({integrations:{items}})});
+      if (!['ready','ok','saved'].includes(saved.status)) throw Error();
+      $('int-token').value = '';
+      hydrate(saved.gfs ? saved : await call(settings));
+      say(status,'集成已保存，可在上方列表测试连接。');
+    } catch { say(status,'未能保存：改地址时须同时给新令牌，请核对后重试。'); }
+    return;
+  }
   if (saving) { say(status,'正在保存另一个分类，请稍后重试。'); return; }
   let payload;
   try { payload = modulePayload(module); }

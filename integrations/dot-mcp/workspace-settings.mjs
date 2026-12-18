@@ -15,6 +15,7 @@ const fileToken = 'DOT_GFS_PORTFOLIO_TOKEN_FILE';
 const fields = {
   mcp: ['token', 'clearToken'],
   gfs: ['url', 'token', 'clearToken', 'instances'],
+  integrations: ['items'],
   ops: ['enabled', 'allowWrites', 'keyword', 'sites','searchSync','time','competitorDay','backlinkDay','keywordDay'],
   pilot: ['gscProperty', 'gfsUrl', 'gfsToken', 'clearGfsToken'],
 };
@@ -78,6 +79,31 @@ function instances(value, current = [], persisted = false) {
     return { id, label: label.trim(), url, token: tok };
   });
 }
+const integrationTypes = ['mcp', 'gfs', 'other'];
+/** 通用 MCP 集成（devin 后续接其他 MCP 用）：与 GFS 额外引擎同规矩——令牌不回显、换地址不沿用旧令牌。 */
+function integrationItems(value, current = [], persisted = false) {
+  if (!Array.isArray(value) || value.length > 16) invalid();
+  const prior = new Map((Array.isArray(current) ? current : []).map(x => [x.id, x]));
+  const seen = new Set();
+  return value.map(row => {
+    if (!object(row) || Object.keys(row).some(k => !['id','label','url','token','type','clearToken'].includes(k)) ||
+        (persisted && row.clearToken !== undefined)) invalid();
+    const { id } = row;
+    if (typeof id !== 'string' || !instanceId.test(id) || seen.has(id)) invalid();
+    seen.add(id);
+    const label = row.label === undefined ? prior.get(id)?.label || id : row.label;
+    if (typeof label !== 'string' || !label.trim() || label.length > 60 || /[\x00-\x1f\x7f]/.test(label)) invalid();
+    const type = row.type === undefined ? prior.get(id)?.type || 'mcp' : row.type;
+    if (!integrationTypes.includes(type)) invalid();
+    const url = row.url ? endpoint(row.url) : prior.get(id)?.url;
+    if (!url) invalid();
+    let tok = row.token ? token(row.token) : prior.get(id)?.token ?? null;
+    if (row.clearToken === true) { if (row.token) invalid(); tok = null; }
+    else if (row.clearToken !== undefined && row.clearToken !== false) invalid();
+    if (prior.get(id) && prior.get(id).url !== url && !row.token && row.clearToken !== true) invalid();
+    return { id, label: label.trim(), url, token: tok, type };
+  });
+}
 function sites(value) {
   if (!Array.isArray(value) || value.length > 100 ||
       value.some(row => !object(row) || Object.keys(row).length !== 4 ||
@@ -99,6 +125,7 @@ function patch(input, current = {}, persisted = false) {
     const data = { ...current[section] };
     for (const [key, value] of Object.entries(delta)) {
       if (key === 'instances') { data.instances = instances(value, current[section]?.instances, persisted); continue; }
+      if (key === 'items') { data.items = integrationItems(value, current[section]?.items, persisted); continue; }
       if (key.startsWith('clear')) { boolean(value); continue; }
       if (persisted && value === null && ['token','gfsToken'].includes(key)) { data[key] = null; continue; }
       if (!persisted && typeof value === 'string' && !value.trim() && key !== 'sites' &&
@@ -149,6 +176,10 @@ function apply(env, settings) {
     if (settings.gfs.instances?.length) output.DOT_GFS_INSTANCES_JSON = JSON.stringify(settings.gfs.instances);
     else delete output.DOT_GFS_INSTANCES_JSON;
   }
+  if (has(settings.integrations ?? {}, 'items')) {
+    if (settings.integrations.items?.length) output.DOT_MCP_INTEGRATIONS_JSON = JSON.stringify(settings.integrations.items);
+    else delete output.DOT_MCP_INTEGRATIONS_JSON;
+  }
   for (const [section, pairs] of Object.entries(maps)) {
     for (const [key, name] of Object.entries(pairs)) {
       if (!has(settings[section] ?? {}, key)) continue;
@@ -172,6 +203,10 @@ function ui(env, status = 'ready') {
       instances: (() => { try { return (JSON.parse(env.DOT_GFS_INSTANCES_JSON || '[]')).map(x => ({
         id: x.id, label: x.label, host: safe(endpoint, x.url) ? new URL(x.url).host : '',
         endpointConfigured: !!safe(endpoint, x.url), tokenConfigured: !!safe(token, x.token) })); } catch { return []; } })() },
+    integrations: (() => { try { return (JSON.parse(env.DOT_MCP_INTEGRATIONS_JSON || '[]')).map(x => ({
+        id: x.id, label: x.label, type: integrationTypes.includes(x.type) ? x.type : 'mcp',
+        host: safe(endpoint, x.url) ? new URL(x.url).host : '',
+        endpointConfigured: !!safe(endpoint, x.url), tokenConfigured: !!safe(token, x.token) })); } catch { return []; } })(),
     ops: { enabled: env[maps.ops.enabled] === '1', allowWrites: env[maps.ops.allowWrites] === '1',
       keyword: env[maps.ops.keyword] === '1', sites: opsSites(env), searchSync:env[maps.ops.searchSync]==='1',
       time:safe(clockTime,env[maps.ops.time])||'18:00',
@@ -200,7 +235,7 @@ export function effectiveWorkspaceEnv(env = process.env) {
   catch {
     const result = { ...env };
     for (const section of Object.values(maps)) for (const name of Object.values(section)) delete result[name];
-    delete result[fileToken]; delete result.DOT_GFS_INSTANCES_JSON;
+    delete result[fileToken]; delete result.DOT_GFS_INSTANCES_JSON; delete result.DOT_MCP_INTEGRATIONS_JSON;
     return result;
   }
 }
