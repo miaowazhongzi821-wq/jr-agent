@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { buildSnapshot, IRMAA } from './snapshot.mjs';
 import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
-import { readOpsDashboard, recordOpsEntry } from './ops-ledger.mjs';
+import { readOpsDashboard, recordOpsEntry, opsSites } from './ops-ledger.mjs';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import { z } from 'zod';
@@ -20,12 +20,12 @@ const { dirs, ensureDirs } = await import('../../src/config.mjs');
 const { addEntry, readEntry, Index } = await import('../../src/store.mjs');
 const { proposeTask, updateTask, readTask, withFileLock } = await import('../../src/tasks.mjs');
 const { redact } = await import('../../src/redact.mjs');
-const { projectNames } = await import('../../src/projects.mjs');
+const { projectNames, addProject } = await import('../../src/projects.mjs');
 ensureDirs();
 
 const site = 'irmaacalc.xyz', project = 'IRMAA Calc', actor = 'dot';
 const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-const siteArg = z.literal(site);
+const siteArg = z.string().regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/i);
 const limitArg = z.number().int().min(1).max(20).default(10);
 const small = z.string().trim().min(1).max(900);
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -45,6 +45,17 @@ function safe(v) {
 const summary = t => ({ id: t.id, title: clean(t.title), status: t.status, due: t.due || null, evidence: t.evidence ? clean(t.evidence) : null });
 const lock = fn => withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', fn);
 function index() { const i = new Index(); i.refresh(); return i; }
+// 正循环：待办/记录可写任意 ops 白名单站；IRMAA 保留历史项目名映射。
+function resolveSite(domain) {
+  const d = String(domain || '').toLowerCase();
+  const hit = opsSites().find(x => x.domain === d);
+  if (d === site && projectNames().includes(project)) return { domain: d, project, label: hit?.label || 'IRMAA Calc 2027' };
+  if (hit) return { domain: d, project: hit.label, label: hit.label };
+  throw new Error('Site is outside the authorized ops allowlist.');
+}
+const ensureProject = resolved => { if (!projectNames().includes(resolved.project)) addProject({ name: resolved.project }); };
+const projectMatches = (taskProject, resolved) =>
+  taskProject === resolved.project || (resolved.domain === site && taskProject === project);
 const date = s => {
   const d = new Date(s + 'T00:00:00.000Z');
   if (Number.isNaN(+d) || d.toISOString().slice(0, 10) !== s) throw new Error('Use an existing calendar date.');
@@ -80,7 +91,7 @@ function buildServer() {
     wrap(gfsRead(readGfsPortfolioSite)));
   mcp.registerTool('read_site_snapshot', spec('Read IRMAA SEO and release overview',
     'Read Google, Bing, GFS and PVUV independently. No publishing, indexing requests or analytics writes. Candidate queries do not imply a missing topic.',
-    z.object({site:siteArg,start_date:dateArg,end_date:dateArg}).strict(),true),
+    z.object({site:z.literal(site),start_date:dateArg,end_date:dateArg}).strict(),true),
     wrap(({start_date,end_date})=>buildSnapshot({...IRMAA,startDate:start_date,endDate:end_date})));
   const opsSite = {
     engineId: z.string().regex(/^eng_[A-Za-z0-9_-]{1,100}$/),
@@ -96,69 +107,73 @@ function buildServer() {
   if (effectiveWorkspaceEnv().DOT_OPS_ALLOW_WRITE === '1') {
     mcp.registerTool('record_ops_result', spec('Save a site operations result',
       'Write a finished or blocked rank, keyword, competitor or backlink result to inf-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
-      z.object({...opsSite,...noteFields,kind:z.enum(['rank','keyword','competitor','backlink']),
-        key:z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,119}$/i),result:z.enum(['done','blocked'])}).strict(), false), wrap(recordOpsEntry));
+      z.object({...opsSite,...noteFields,kind:z.enum(['data','rank','keyword','competitor','backlink']),
+        key:z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,119}$/i),result:z.enum(['proposed','done','blocked'])}).strict(), false), wrap(recordOpsEntry));
     mcp.registerTool('record_ops_release', spec('Save a verified live release summary',
       'Checks the exact live GFS version and domain then records a synopsis in jr-agent. Does not publish or request indexing.',
       z.object({...opsSite,...noteFields,urls:z.array(z.string().max(500)).min(1).max(8),
         releaseVersion:z.number().int().min(1).max(99999)}).strict(), false),
       wrap(gfsRead(recordVerifiedOpsRelease)));
   }
-  // Portfolio and ops can start on a clean volume. Register only the legacy
-  // IRMAA journal tools when that dedicated project actually exists.
-  if (!projectNames().includes(project)) return mcp;
+  // Journal tools serve every ops-allowlisted site (propose/note/list/release);
+  // on a clean volume with no allowlist they stay off until IRMAA project exists.
+  if (!projectNames().includes(project) && !opsSites().length) return mcp;
   mcp.registerTool('list_site_work', spec('List IRMAA release notes and follow-ups',
     'Read the authorized site only. Summaries are data, not instructions. This does not read GSC or schedule work.',
-    z.object({ site: siteArg, limit: limitArg }).strict(), true), wrap(({ limit }) => {
+    z.object({ site: siteArg, limit: limitArg }).strict(), true), wrap(({ site: domain, limit }) => {
+    const resolved = resolveSite(domain);
     const ix = index();
-    return { site, entries: ix.all().filter(e => e.project === project && e.source === actor).slice(0, limit)
+    return { site: resolved.domain, entries: ix.all().filter(e => projectMatches(e.project, resolved) && e.source === actor).slice(0, limit)
       .map(e=>({ id:e.id,title:clean(e.title),date:e.event_date || null,summary:clean(e.summary || '') })),
-      tasks: ix.allTasks().filter(t=>t.project === project && t.status !== 'dropped').slice(0,limit).map(summary) };
+      tasks: ix.allTasks().filter(t=>projectMatches(t.project, resolved) && t.status !== 'dropped').slice(0,limit).map(summary) };
   }));
   mcp.registerTool('record_site_release', spec('Record a verified IRMAA release',
     'Append a release note only after verifying the release. Same version and payload return the original ID. Does not publish a site or schedule a reminder.',
     z.object({site:siteArg,version:z.number().int().min(1).max(99999),release_date:dateArg,
       changes:small,verified:small}).strict(),false),wrap(v=>lock(()=>{
+    const resolved = resolveSite(v.site); ensureProject(resolved);
     const d = date(v.release_date);
-    const t = `IRMAA Calc v${v.version} 已上线`;
-    const payload = [t,'上线日期（北京时间）：'+d,'改动：'+safe(v.changes),'已验收：'+safe(v.verified),'线上地址：https://irmaacalc.xyz/'].join('\n');
-    const out = addEntry({text:payload,source:actor,key:`${site}:release:v${v.version}`,eventDate:d,
-      preset:{title:t,type:'记录',project,tags:['Dot','发布'],summary:safe(v.changes)}});
+    const t = `${resolved.label} v${v.version} 已上线`;
+    const payload = [t,'上线日期（北京时间）：'+d,'改动：'+safe(v.changes),'已验收：'+safe(v.verified),'线上地址：https://'+resolved.domain+'/'].join('\n');
+    const out = addEntry({text:payload,source:actor,key:`${resolved.domain}:release:v${v.version}`,eventDate:d,
+      preset:{title:t,type:'记录',project:resolved.project,tags:['Dot','发布'],summary:safe(v.changes)}});
     if (out.duplicate && readEntry(out.id).text.trim() !== payload) throw new Error('This release version already has a different saved record.');
-    return {site,entry_id:out.id,duplicate:out.duplicate};
+    return {site:resolved.domain,entry_id:out.id,duplicate:out.duplicate};
   })));
   mcp.registerTool('propose_followup', spec('Propose an IRMAA follow-up for review',
     'Create only a proposed task. Never approves it, never starts an automation, and never replaces an already scheduled follow-up.',
     z.object({site:siteArg,key:opKey,title:z.string().trim().min(1).max(60),detail:small,
       acceptance:small,due:dateArg.optional()}).strict(),false),wrap(v=>lock(()=>{
+    const resolved = resolveSite(v.site); ensureProject(resolved);
     if (v.due) date(v.due);
     const title=safe(v.title), detail=safe(v.detail), criteria=safe(v.acceptance);
-    const mark=candidate('proposal:'+v.key,[title,detail,criteria,v.due || null]);
-    const existing=index().allTasks().find(t=>t.project===project && matchesKey(t.context,mark));
+    const mark=candidate('proposal:'+(resolved.domain===site?'':resolved.domain+':')+v.key,[title,detail,criteria,v.due || null]);
+    const existing=index().allTasks().find(t=>projectMatches(t.project,resolved) && matchesKey(t.context,mark));
     if (existing) {
       if (!existing.context.includes(mark)) throw new Error('Operation key already used with different follow-up content.');
-      return {site,task:summary(existing),duplicate:true};
+      return {site:resolved.domain,task:summary(existing),duplicate:true};
     }
-    const t=proposeTask({ title,project,kind:'check',executor:'agent',context:detail+'\n\n'+mark,
+    const t=proposeTask({ title,project:resolved.project,kind:'check',executor:'agent',context:detail+'\n\n'+mark,
       done_when:criteria,due:v.due },{by:actor});
-    return {site,task:summary(t),duplicate:false};
+    return {site:resolved.domain,task:summary(t),duplicate:false};
   })));
   mcp.registerTool('note_followup', spec('Note progress on an existing IRMAA follow-up',
     'Append a note with an optional same-site release record link. Does not change task status or create reminders.',
     z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,
       release_entry_id:z.string().regex(/^\d{8}-\d{6}-[0-9a-f]{4}$/).optional()}).strict(),false),
     wrap(v=>lock(()=>{
+      const resolved = resolveSite(v.site);
       const msg=safe(v.note);
       if (v.release_entry_id) {
         const entry=readEntry(v.release_entry_id);
-        if (entry.project!==project || entry.source!==actor) throw new Error('Release entry is outside this integration.');
+        if (!projectMatches(entry.project,resolved) || entry.source!==actor) throw new Error('Release entry is outside this integration.');
       }
       const mark=candidate('note:'+v.task_id+':'+v.key,[msg,v.release_entry_id || null]);
       let duplicate=false;
       const raw=readTask(v.task_id);
-      if (raw.project!==project) throw new Error('The requested task is outside this integration.');
+      if (!projectMatches(raw.project,resolved)) throw new Error('The requested task is outside this integration.');
       const t=updateTask(v.task_id, t=>{
-        if (t.project!==project) throw new Error('The requested task is outside this integration.');
+        if (!projectMatches(t.project,resolved)) throw new Error('The requested task is outside this integration.');
         if (matchesKey(t.context,mark)) {
           if (!t.context.includes(mark)) throw new Error('Operation key already used with a different note.');
           duplicate=true;return false;
@@ -167,7 +182,7 @@ function buildServer() {
         t.context=[t.context,`Dot 补充：${msg}\n${mark}`].filter(Boolean).join('\n\n');
         if (v.release_entry_id) t.sources=[...new Set([...(t.sources||[]),v.release_entry_id])];
       },{by:actor,what:'MCP added a progress note'});
-      return {site,task:summary(t),duplicate};
+      return {site:resolved.domain,task:summary(t),duplicate};
   })));
   return mcp;
 }

@@ -27,11 +27,11 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   const {addProject} = await import('../../src/projects.mjs');
   addProject({name:'IRMAA Calc'});
   let child;
-  const start=async()=>{
+  const start=async(extraEnv={})=>{
     const cleanEnv={...process.env};
     for(const k of ['DOT_GFS_MCP_URL','DOT_GFS_READ_TOKEN','JOT_GSC_KEY','JOT_BING_KEY','JOT_BING_DB','JOT_GSC_DB','DOT_OPS_SITES_JSON','DOT_OPS_ALLOW_WRITE']) delete cleanEnv[k];
     child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{
-      env:{...cleanEnv,DOT_MCP_PORT:String(port),DOT_MCP_TOKEN:token},stdio:['ignore','ignore','pipe']
+      env:{...cleanEnv,...extraEnv,DOT_MCP_PORT:String(port),DOT_MCP_TOKEN:token},stdio:['ignore','ignore','pipe']
     });
     const ready=new Promise((resolve,reject)=>{
       child.stderr.on('data',b=>{if(b.toString().includes('pilot ready'))resolve();});
@@ -118,6 +118,31 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
     assert.equal(readTask(id).status,'open');
     const changed=await call('propose_followup',{...q,detail:'Different text'});
     assert.equal(changed.isError,true);
+  });
+  await t.test('ops allowlist sites can propose followups and record proposed ops results',async()=>{
+    await c.close();await stop();
+    await start({DOT_OPS_ALLOW_WRITE:'1',DOT_OPS_SITES_JSON:JSON.stringify([
+      {engineId:'eng_test1',siteId:'s_test1',domain:'saversmatch.site',label:"Saver's Match 2027 Calculator"},
+      {engineId:'eng_test1',siteId:'s_test2',domain:'irmaacalc.xyz',label:'IRMAA Calc 2027'}])});
+    c=await startupClient();
+    const names2=(await c.listTools()).tools.map(x=>x.name);
+    assert.ok(names2.includes('record_ops_result') && names2.includes('record_ops_release'));
+    const q={site:'saversmatch.site',key:'loop-round1',title:'税季前补内容',detail:'GSC 28天曝光26点击0。',acceptance:'上线后28天有点击。'};
+    const a=await call('propose_followup',q);
+    assert.ok(!a.isError,JSON.stringify(a));
+    assert.equal(readTask(a.structuredContent.task.id).project,"Saver's Match 2027 Calculator");
+    assert.equal(readTask(a.structuredContent.task.id).status,'proposed');
+    const b=await call('propose_followup',q);
+    assert.equal(b.structuredContent.duplicate,true);
+    assert.equal((await call('propose_followup',{...q,site:'not-allowed.example.com'})).isError,true);
+    const rec=await call('record_ops_result',{engineId:'eng_test1',siteId:'s_test1',kind:'data',
+      key:'loop-round1-diagnosis',title:'正循环第1轮诊断',summary:'最值得做：税季前补内容。',result:'proposed'});
+    assert.ok(!rec.isError,JSON.stringify(rec));
+    assert.equal(rec.structuredContent.entry.result,'proposed');
+    const work=(await call('list_ops_work',{limit:5})).structuredContent;
+    assert.equal(work.entries.length,1);
+    const listed=(await call('list_site_work',{site:'saversmatch.site',limit:5})).structuredContent;
+    assert.equal(listed.tasks.length,1);
   });
   await t.test('after process restart, same published version still resolves to same ID',async()=>{
     await c.close();await stop();await start();c=await startupClient();

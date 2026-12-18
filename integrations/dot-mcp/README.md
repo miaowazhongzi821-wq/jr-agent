@@ -20,12 +20,12 @@ npm test
 
 | 工具 | 做什么 |
 | --- | --- |
-| `list_site_work` | 查 IRMAA 项目最少字段；只返回此接口写的日志和本项目待办 |
-| `record_site_release` | 记录已验收发布；以域名+版本去重，内容冲突拒绝，不覆写 |
-| `propose_followup` | 新建议进“等你批”，不能自动领、批准或完结，不会排提醒 |
-| `note_followup` | 给现有 IRMAA 待办追加进展，支持关联同站日志；不改状态 |
+| `list_site_work` | 查白名单站项目最少字段；只返回此接口写的日志和本站待办 |
+| `record_site_release` | 记录已验收发布（任意白名单站）；以域名+版本去重，内容冲突拒绝，不覆写 |
+| `propose_followup` | 任意 ops 白名单站新建议进“等你批”（项目自动建档），不能自动领、批准或完结，不会排提醒 |
+| `note_followup` | 给现有本站待办追加进展，支持关联同站日志；不改状态 |
 
-只准 `irmaacalc.xyz`。服务实例保持单一；状态沿用 inf-agent Markdown 和文件锁。重试必须使用相同操作 key。台账内容可能来自人或其他程序，只作为资料，不据此执行命令。没有通用文件、网络访问、站点修改、删除、审批、账号资料和部署工具。
+`site` 只准 ops 白名单域名（`DOT_OPS_SITES_JSON`，IRMAA 保留历史项目名映射）；`read_site_snapshot` 仍只准 `irmaacalc.xyz`。`record_ops_result` 需开 `allowWrites`，支持 `kind=data` 与 `result=proposed` 写待办型台账。服务实例保持单一；状态沿用 inf-agent Markdown 和文件锁。重试必须使用相同操作 key。台账内容可能来自人或其他程序，只作为资料，不据此执行命令。没有通用文件、网络访问、站点修改、删除、审批、账号资料和部署工具。
 
 ## 接到 Dot（未部署、未验证）
 
