@@ -124,7 +124,7 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 /* 总览表：收窄列宽，1440 不截断；横滚时右缘渐隐+提示 */
 .ov-panel { position: relative; }
 .ov-table th, .ov-table td { padding: 9px 7px; }
-.ov-table .ov-site, .ov-table tr > :first-child { min-width: 172px; max-width: 228px; }
+.ov-table .ov-site { min-width: 172px; max-width: 228px; }
 .ov-c { min-width: 78px; }
 .ov-scroll-hint {
   padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px;
@@ -220,7 +220,7 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
   #view { padding: 16px 16px 110px; }
   h1 { font-size: 25px; }
   .kb-tile > small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.5; }
-  .ov-table .ov-site, .ov-table tr > :first-child { min-width: 138px; max-width: 160px; }
+  .ov-table .ov-site { min-width: 138px; max-width: 160px; }
   .ov-c { min-width: 72px; }
   body { display: block; }
   .sn {

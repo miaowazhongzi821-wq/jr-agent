@@ -95,11 +95,24 @@ try {
     });
     console.log(width+' px overview',JSON.stringify(stats.headers.map(h=>h.text)),'rows',stats.rows);
     assert.equal(stats.rows,19,'19 live sites, paused folded');
-    assert.equal(stats.headers.length,5,'site + GFS/Google/Bing/todo columns');
+    assert.equal(stats.headers.length,6,'icon + site + GFS/Google/Bing/todo columns');
     assert.equal(stats.row.length,stats.headers.length,'row cells match headers');
     assert.ok(!stats.overflow,'no horizontal page overflow');
     if(width===1280) stats.row.forEach((c,i)=>assert.ok(Math.abs(c.x-stats.headers[i].x)<=2,'misaligned col '+i));
     assert.ok(await table.locator('.ov-type').count()>=19,'type tag on each site');
+    // 横滑只钉图标列：域名跟着滑走，图标留在原地
+    const slid=await page.evaluate(async()=>{
+      const wrap=document.querySelector('.ov-wrap'),row=document.querySelector('.ov-table tbody tr[data-q]');
+      const ic=row.querySelector('.ov-ic'),site=row.querySelector('.ov-site');
+      const before={ic:ic.getBoundingClientRect().x,site:site.getBoundingClientRect().x};
+      wrap.scrollLeft=220;await new Promise(r=>requestAnimationFrame(r));
+      return {before,after:{ic:ic.getBoundingClientRect().x,site:site.getBoundingClientRect().x},scrollLeft:wrap.scrollLeft};
+    });
+    if(slid.scrollLeft>0){
+      assert.ok(Math.abs(slid.after.ic-slid.before.ic)<=1,'icon column stays pinned while scrolling: '+JSON.stringify(slid));
+      assert.ok(slid.before.site-slid.after.site>100,'domain column slides with the table: '+JSON.stringify(slid));
+      await page.evaluate(()=>{document.querySelector('.ov-wrap').scrollLeft=0;});
+    }
     assert.match(await table.innerText(),/GFS 引擎 [AB] · v(8|12)/);
     // 时间筛选：默认 24 小时，切 7 天重新按范围拉数
     assert.equal(await page.locator('[data-ov-range="24h"]').getAttribute('aria-pressed'),'true');

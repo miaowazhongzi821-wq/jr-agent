@@ -444,7 +444,8 @@ function ovRow(s) {
     s.status === 'unpublished' && '<span class="ov-paused-tag">尚未确认上线</span>',
     s.gfs && `<span class="gfs-project-private">GFS${s.gfs.engineLabel && s.gfs.engineLabel !== 'GFS 引擎' ? ` ${esc(s.gfs.engineLabel)}` : ''}${s.gfs.liveVersion ? ` · v${esc(s.gfs.liveVersion)}` : ''}</span>`].filter(Boolean).join(' · ');
   return `<tr data-href="${href}" data-q="${q}"${s.gfsOnly ? ' class="gfs-project-private"' : ''}>
-    <th scope="row" class="ov-site"><a href="${href}" title="看 ${esc(s.domain)} 的总表">${tvIcon(s.domain)}<span><b>${esc(s.domain)}${s.type ? `<i class="ov-type">${esc(s.type)}</i>` : ''}</b>${meta ? `<small>${meta}</small>` : ''}</span></a></th>
+    <th class="ov-ic"><a href="${href}" title="看 ${esc(s.domain)} 的总表" aria-label="看 ${esc(s.domain)} 的总表">${tvIcon(s.domain)}</a></th>
+    <th scope="row" class="ov-site"><a href="${href}" title="看 ${esc(s.domain)} 的总表"><span><b>${esc(s.domain)}${s.type ? `<i class="ov-type">${esc(s.type)}</i>` : ''}</b>${meta ? `<small>${meta}</small>` : ''}</span></a></th>
     ${ovCols().map((c) => ovCell(s, c)).join('')}
   </tr>`;
 }
@@ -481,9 +482,9 @@ function ovPaint() {
     const tip = `${c.label}${c.hint ? `（${c.hint}）` : ''}${win ? `：${win}` : ''}。点一下按这列排，再点一下倒过来`;
     return `<th scope="col" data-ov-sort="${c.key}" class="${on ? 'on' : ''}" title="${esc(tip)}"${on ? ` aria-sort="${sort.asc ? 'ascending' : 'descending'}"` : ''}><span>${esc(c.label)}${on ? `<i>${sort.asc ? '↑' : '↓'}</i>` : ''}</span>${c.hint ? `<small>${esc(c.hint)}</small>` : ''}</th>`;
   }).join('');
-  const total = `<tr class="ov-total"><th scope="row" class="ov-site"><span><b>全部</b><small>${live.length} 个在运营的站合计</small></span></th>${cols.map((c) => ovTotal(c, live)).join('')}</tr>`;
+  const total = `<tr class="ov-total"><th class="ov-ic"></th><th scope="row" class="ov-site"><span><b>全部</b><small>${live.length} 个在运营的站合计</small></span></th>${cols.map((c) => ovTotal(c, live)).join('')}</tr>`;
   const pausedRows = paused.length
-    ? `<tr class="ov-fold"><td colspan="${cols.length + 1}"><button type="button" class="text-btn" data-ov-paused aria-expanded="${OV.showPaused}">${OV.showPaused ? '收起' : '看看'}暂停的 ${paused.length} 个站</button></td></tr>${OV.showPaused ? ovSorted(paused).map(ovRow).join('') : ''}`
+    ? `<tr class="ov-fold"><td colspan="${cols.length + 2}"><button type="button" class="text-btn" data-ov-paused aria-expanded="${OV.showPaused}">${OV.showPaused ? '收起' : '看看'}暂停的 ${paused.length} 个站</button></td></tr>${OV.showPaused ? ovSorted(paused).map(ovRow).join('') : ''}`
     : '';
   // 站多且按访客/搜索排时分两组：有数据的在前，暂无访客/搜索数据的收成一组（仍逐行显示，不折叠）
   const sorted = ovSorted(live, { remember: true });
@@ -492,14 +493,14 @@ function ovPaint() {
     const active = sorted.filter(ovHasTraffic);
     const quiet = sorted.filter((x) => !ovHasTraffic(x));
     if (active.length && quiet.length) {
-      const groupRow = (label, n) => `<tr class="ov-group-row" data-ov-group><td colspan="${cols.length + 1}">${label}<small>${n} 个站</small></td></tr>`;
+      const groupRow = (label, n) => `<tr class="ov-group-row" data-ov-group><td colspan="${cols.length + 2}">${label}<small>${n} 个站</small></td></tr>`;
       liveRows = `${groupRow('有访客或搜索点击', active.length)}${active.map(ovRow).join('')}${groupRow('暂无访客 / 搜索数据', quiet.length)}${quiet.map(ovRow).join('')}`;
     }
   }
   const keepX = wrap.scrollLeft || 0;
   const keepY = wrap.scrollTop || 0;
   wrap.innerHTML = `<table class="ov-table">
-    <thead><tr class="ov-g"><th></th>${groups}</tr><tr class="ov-h"><th scope="col">站点<small>点一行看总表</small></th>${heads}</tr></thead>
+    <thead><tr class="ov-g"><th class="ov-ic-h"></th><th></th>${groups}</tr><tr class="ov-h"><th class="ov-ic-h" scope="col"><span class="ov-sr">图标</span></th><th scope="col">站点<small>点一行看总表</small></th>${heads}</tr></thead>
     <tbody>${total}${liveRows}${unpublished.map(ovRow).join('')}${pausedRows}</tbody>
   </table>`;
   wrap.scrollLeft = keepX;

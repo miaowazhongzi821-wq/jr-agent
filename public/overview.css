@@ -1,5 +1,5 @@
 /* ---------- 总览（overview.js，#/overview）：上面一排指标格（board.css 的 .kb-tiles），下面所有站一张总表放在圆角面板里 ---------- */
-/* 列多，页面放宽一点；窗口窄了表格在面板里左右滚，站名那列钉在左边 */
+/* 列多，页面放宽一点；窗口窄了表格在面板里左右滚，只钉图标那列，域名跟着滑 */
 :root[data-page="overview"] #view { max-width: 1640px; }
 .ov-state { font-size: 12.5px; color: var(--ink-3); }
 .ov-page .kb { margin-bottom: 0; }
@@ -25,7 +25,7 @@
 .ov-table thead th { position: sticky; background: var(--raise); }
 .ov-g th { top: 0; z-index: 3; }
 .ov-h th { top: 34px; z-index: 3; }
-.ov-table thead th:first-child { z-index: 4; }
+.ov-table thead th.ov-ic-h { left: 0; z-index: 4; }
 /* 分组那一行：访客、搜索……每组底下一道线，把同组的几列框在一起 */
 .ov-g th { padding-top: 14px; padding-bottom: 4px; border-bottom: 0; text-align: center; font-size: 12px; letter-spacing: .08em; color: var(--ink-2); }
 .ov-g th:not(:first-child) { box-shadow: inset 0 -1px 0 var(--ink-4); }
@@ -35,8 +35,11 @@
 .ov-h th[data-ov-sort] { cursor: pointer; user-select: none; transition: color .12s; }
 .ov-h th[data-ov-sort]:hover, .ov-h th.on { color: var(--ink); }
 .ov-h th i { margin-left: 3px; font-style: normal; }
-/* 站名那列：钉在左边，背景不透明（面板的底色），左右滚时盖住后面的数 */
-.ov-table .ov-site, .ov-table tr > :first-child { position: sticky; left: 0; z-index: 1; min-width: 200px; max-width: 270px; text-align: left; background: var(--raise); }
+/* 图标那列钉在左边（背景不透明，左右滚时盖住后面的数）；域名那列不钉，跟着表格滑，手机上才看得到后面的数 */
+.ov-table .ov-ic { position: sticky; left: 0; z-index: 2; width: 44px; min-width: 44px; max-width: 44px; padding-right: 0; text-align: left; background: var(--raise); }
+.ov-table .ov-site { min-width: 200px; max-width: 270px; text-align: left; }
+.ov-ic a { display: block; }
+.ov-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ov-site a { display: flex; align-items: center; gap: 9px; min-width: 0; color: inherit; }
 .ov-site a > span, .ov-site > span { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
 .ov-site b { font-size: 14px; font-weight: 500; line-height: 1.35; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -67,7 +70,7 @@
 .ov-fold td { padding: 12px 18px 12px; text-align: left; }
 .ov-fold td:first-child { position: static; }
 @media (max-width: 640px) {
-  .ov-table .ov-site, .ov-table tr > :first-child { min-width: 160px; }
+  .ov-table .ov-site { min-width: 160px; }
 }
 
 /* 站的分组行：有访客或搜索点击 / 暂无数据 */
