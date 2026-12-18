@@ -10,7 +10,7 @@ import { addQuestion, answer, chatMode, listChats, normalizeFiles, normalizeRefs
 import { addDays, config, dirs, ensureDirs, isDate, localDate, PORT, PROVIDERS, publicConfig, ROOT, updateUserConfig } from './config.mjs';
 import { testAi } from './ai.mjs';
 import { modules } from './modules.mjs';
-import { connectStatus, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, saveConnect, saveRegistrySite, startConnectSync, startSync, syncEnabled, testConnect } from './connect.mjs';
+import { connectStatus, finishGscOAuth, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, saveConnect, saveRegistrySite, startConnectSync, startGscOAuth, startSync, syncEnabled, testConnect } from './connect.mjs';
 import { removeMailbox, saveMailbox, testMailboxConnect } from './connect-mail.mjs';
 import { forgetDb, forgetDbCa, saveDb, saveDbCa, sqlText, testDb, testGa4 } from './connect-db.mjs';
 import { autostartOff, autostartOn, autostartStatus } from './autostart.mjs';
@@ -988,6 +988,7 @@ const routes = [
     const result = await testConnect(m[1]);
     return { result, status: await connectStatus() };
   }],
+  ['POST', /^\/api\/connect\/gsc\/oauth\/start$/, async () => startGscOAuth()],
   ['POST', /^\/api\/connect\/(gsc|bing|mail)\/sync$/, async ({ m }) => {
     const r = await startSync(m[1], { full: true });
     return { ...r, status: await connectStatus() };
@@ -1204,6 +1205,17 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (authGate(req, res, pathname, url)) return;
+
+  if (pathname === '/api/connect/gsc/oauth/callback' && req.method === 'GET') {
+    try {
+      await finishGscOAuth({ code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
+      broadcast('change');
+      res.writeHead(302, { Location: '/#/connect?to=gsc&gsc_oauth=ok', 'Cache-Control': 'no-store' });
+    } catch (e) {
+      res.writeHead(302, { Location: `/#/connect?to=gsc&gsc_oauth=error&msg=${encodeURIComponent(e.message)}`, 'Cache-Control': 'no-store' });
+    }
+    return res.end();
+  }
 
   // 改成共用连接之前打开的窗口还会连这个地址。回 204 让它们别再重连，把连接名额让出来
   if (pathname === '/api/events') {

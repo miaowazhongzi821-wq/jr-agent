@@ -259,13 +259,20 @@ function cnGscCard(c, demo, node) {
     const who = c.client_email
       ? `<div class="cn-who">服务账号 <code>${esc(c.client_email)}</code><button type="button" class="btn small" data-cn-copy="${esc(c.client_email)}">复制邮箱</button>${c.project_id ? `<small>项目 ${esc(c.project_id)}</small>` : ''}</div>`
       : '';
-    body = `${who}${c.broken ? `<p class="st-hint"><b>存的密钥读不出来：${esc(c.broken)}</b></p>` : ''}
+    const oauth = `<div class="cn-grid">
+        <label class="st-f">OAuth 客户端 ID<input id="cnGscClientId" value="${esc(c.oauth_client_id || '')}" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false"${demo ? ' disabled' : ''}></label>
+        <label class="st-f">OAuth 客户端密钥<input id="cnGscClientSecret" type="password" placeholder="${c.auth_type === 'oauth' ? '已存，不改就留空' : '粘贴客户端密钥'}" autocomplete="off" spellcheck="false"${demo ? ' disabled' : ''}></label>
+      </div>
+      <div class="st-row"><button type="button" class="btn small primary" data-cn-gsc-oauth${demo ? ' disabled' : ''}>${c.oauth_authorized ? '重新去 Google 授权' : '保存并去 Google 授权'}</button>
+      <span class="st-hint">${c.oauth_authorized ? '已授权（只读），可直接试一下/同步。' : c.auth_type === 'oauth' ? '客户端已存，还没授权：点左边，用有 Search Console 权限的 Google 账号同意只读访问。' : '推荐：用你自己的 Google 账号授权只读访问，不用逐站加服务账号。'}</span></div>
+      <p class="st-hint">Google Cloud 该 OAuth 客户端的“已获授权的重定向 URI”要加：<code>${esc(c.oauth_redirect_uri || '')}</code></p>`;
+    body = `${who}${c.broken ? `<p class="st-hint"><b>存的密钥读不出来：${esc(c.broken)}</b></p>` : ''}${oauth}
       <div class="st-row"><label class="btn small${c.configured ? '' : ' primary'} cn-file${demo ? ' disabled' : ''}">${c.configured ? '换一个 JSON 文件' : '选 JSON 文件'}<input type="file" accept=".json,application/json" data-cn-file="gsc"${demo ? ' disabled' : ''}></label>
       <span class="st-hint">私钥仅存工作台服务器，不会再显示。</span></div>${steps}`;
   }
   return `<section class="st-card cn-card" id="cn-gsc">
     ${cnSearchHeader('gsc', 'Google 搜索（GSC）', c)}
-    <p class="st-sub">读取 Google 点击、展示、排名和搜索词。inf-agent 不会借用 Dot 的 Google 登录，也不用从 Search Console 导出 CSV。${c.configured ? ' 已有凭证可直接点「试一下」，不用重复上传。' : ' 这里接 Google 服务账号 JSON，不是数据导出。'}</p>
+    <p class="st-sub">读取 Google 点击、展示、排名和搜索词。inf-agent 不会借用 Dot 的 Google 登录，也不用从 Search Console 导出 CSV。${c.configured ? ' 已有凭证可直接点「试一下」，不用重复上传。' : ' 可用 OAuth 授权，或接 Google 服务账号 JSON，不是数据导出。'}</p>
     ${cnSearchCoverage('gsc', c)}
     ${body}
     ${cnButtons('gsc', c, demo, '')}
@@ -501,9 +508,22 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('click', async (ev) => {
-  const t = ev.target.closest?.('.cn [data-cn-save], .cn [data-cn-test], .cn [data-cn-forget], .cn [data-cn-sync], .cn [data-cn-copy], .cn [data-cn-edit], .cn [data-cn-del], .cn [data-cn-site-save], .cn [data-cn-site-cancel]');
+  const t = ev.target.closest?.('.cn [data-cn-save], .cn [data-cn-gsc-oauth], .cn [data-cn-test], .cn [data-cn-forget], .cn [data-cn-sync], .cn [data-cn-copy], .cn [data-cn-edit], .cn [data-cn-del], .cn [data-cn-site-save], .cn [data-cn-site-cancel]');
   if (!t || t.disabled) return;
   const ds = t.dataset;
+  if (ds.cnGscOauth !== undefined) {
+    const msg = $('#cnMsg-gsc');
+    try {
+      if (msg) msg.textContent = '正在存客户端凭证…';
+      const r = await api('/api/connect/gsc', { method: 'POST', body: { oauth_client_id: $('#cnGscClientId').value, oauth_client_secret: $('#cnGscClientSecret').value } });
+      CN.data = r.status;
+      const a = await api('/api/connect/gsc/oauth/start', { method: 'POST', body: {} });
+      location.href = a.auth_url;
+    } catch (err) {
+      if (msg) msg.innerHTML = `<span class="cn-bad">没成</span> ${esc(err.message)}`;
+    }
+    return;
+  }
   if (ds.cnSave) return cnSave(ds.cnSave);
   if (ds.cnTest) return cnTest(ds.cnTest);
   if (ds.cnCopy) {

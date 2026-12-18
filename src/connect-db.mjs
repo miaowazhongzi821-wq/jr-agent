@@ -368,6 +368,7 @@ export async function testDb({ domain } = {}) {
 function gscKey() {
   try {
     const k = parseGscKey(fs.readFileSync(process.env.JOT_GSC_KEY || KEYS.gsc, 'utf8'));
+    if (k.type === 'oauth') return null; // GA4 仍用服务账号，GSC OAuth 授权不覆盖 GA4
     return { client_email: k.client_email, project_id: k.project_id || null };
   } catch {
     return null;

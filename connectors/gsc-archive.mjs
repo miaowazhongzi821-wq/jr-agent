@@ -5,7 +5,7 @@
  * 按站点档案里在运营的站，把 Google Search Console 的搜索数据按天存进本地 SQLite。
  * GSC 只保留 16 个月，存在本地才有长期历史。jr-agent 的“搜索”页读这个归档（src/gsc.mjs）。
  *
- * - 只用只读权限（webmasters.readonly）。密钥是“接数据”页上传的服务账号 JSON（data/connect/gsc-service-account.json），不输出
+ * - 只用只读权限（webmasters.readonly）。凭证是“接数据”页存的服务账号 JSON 或 OAuth 客户端+refresh token（data/connect/gsc-service-account.json），不输出
  * - 站点 = 档案里在运营的域名 ∩ 服务账号现在能读的资源。在 Search Console 里给新站加了这个账号，下次自动带上
  * - 按天：第一次往回补 16 个月。之后从已存的最后一天往前退 4 天重拉（最近几天 GSC 还会补数），一直拉到今天。
  *   含 GSC 的“新数据”（dataState=all，和 GSC 网页上看到的一样），还没定稿的日子记在 site_meta.incomplete_date
@@ -83,6 +83,15 @@ export function parseKey(text) {
   } catch {
     fail('这不是 JSON 文件。要的是 Google Cloud 里服务账号“密钥”页下载的 JSON');
   }
+  if (k?.type === 'oauth') {
+    if (typeof k.client_id !== 'string' || !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(k.client_id)) fail('OAuth 客户端 ID 不对');
+    if (typeof k.client_secret !== 'string' || k.client_secret.length < 10 || k.client_secret.length > 200) fail('OAuth 客户端密钥不对');
+    if (k.refresh_token != null && (typeof k.refresh_token !== 'string' || k.refresh_token.length < 10 || k.refresh_token.length > 500)) fail('OAuth refresh token 不对');
+    return { type: 'oauth', client_id: k.client_id, client_secret: k.client_secret,
+      refresh_token: k.refresh_token || null,
+      client_email: typeof k.account_email === 'string' && EMAIL.test(k.account_email) ? k.account_email : null,
+      project_id: k.client_id.split('-')[0] || null };
+  }
   if (!k || k.type !== 'service_account') fail('这不是服务账号的密钥（里面的 type 要是 service_account）。要在 Google Cloud → 服务账号 → 密钥 里建 JSON 密钥');
   if (typeof k.client_email !== 'string' || !EMAIL.test(k.client_email) || k.client_email.length > 200) fail('密钥里没有 client_email');
   if (typeof k.private_key !== 'string') fail('密钥里没有 private_key');
@@ -92,6 +101,7 @@ export function parseKey(text) {
     fail('密钥里的 private_key 读不出来，重新下载一个 JSON 密钥');
   }
   return {
+    type: 'service_account',
     client_email: k.client_email,
     project_id: typeof k.project_id === 'string' ? k.project_id.slice(0, 100) : null,
     private_key: k.private_key,
@@ -103,7 +113,7 @@ export function readKey(file = keyFile()) {
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch {
-    fail('还没接 Google 搜索：到“接数据”页上传服务账号的 JSON 密钥');
+    fail('还没接 Google 搜索：到“接数据”页填 OAuth 客户端并授权，或上传服务账号的 JSON 密钥');
   }
   return parseKey(text);
 }
@@ -149,12 +159,15 @@ export function createClient(key, { tries = 6, signal } = {}) {
   async function getToken() {
     signal?.throwIfAborted();
     if (token && Date.now() - tokenAt < 50 * 60_000) return token;
+    if (key.type === 'oauth' && !key.refresh_token) fail('GSC OAuth 还没授权：到“接数据”页点“去 Google 授权”，用有 Search Console 权限的账号同意只读访问');
     let res;
     try {
       res = await fetch(tokenUrl(), {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: makeJwt(key) }),
+        body: key.type === 'oauth'
+          ? new URLSearchParams({ grant_type: 'refresh_token', client_id: key.client_id, client_secret: key.client_secret, refresh_token: key.refresh_token || '' })
+          : new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: makeJwt(key) }),
         redirect: 'error',
         signal: timebox(30_000),
       });
@@ -268,6 +281,7 @@ export async function check({ key = readKey(), tries = 2 } = {}) {
   });
   const known = new Set(sites.map((s) => s.domain));
   return {
+    auth_type: key.type || 'service_account',
     client_email: key.client_email,
     project_id: key.project_id,
     properties: list.map((p) => ({ ...p, domain: propertyDomain(p.siteUrl), registered: known.has(propertyDomain(p.siteUrl)) })),

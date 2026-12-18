@@ -9,6 +9,7 @@ import { effectiveWorkspaceEnv, readWorkspaceSettings } from '../integrations/do
 // - 本机原来就有档案、归档、取数脚本的（~/.config 下自己维护的），接着用原来的，这里只显示在用哪个
 // - 业务库（各站 Supabase 的只读账号）和 GA4 两张卡片在 connect-db.mjs
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dirs } from './config.mjs';
@@ -23,7 +24,7 @@ import { currentGfsRegistry, gfsRegistryConflicts, gfsRegistryStatus, refreshGfs
 import { resetKnownSecrets } from './secrets.mjs';
 import { clearTrafficCache, listTrafficSites, trafficStats } from './traffic.mjs';
 import { checkHost, DEFAULT_HOST } from '../connectors/plausible-stats.mjs';
-import { check as gscCheck, GscSyncError, parseKey as parseGscKey, readKey as readGscKey } from '../connectors/gsc-archive.mjs';
+import { check as gscCheck, GscSyncError, parseKey as parseGscKey, readKey as readGscKey, SCOPE as GSC_SCOPE, tokenUrl as googleTokenUrl } from '../connectors/gsc-archive.mjs';
 import { check as bingCheck, BingSyncError, KEY_RE as BING_KEY_RE, readKey as readBingKey } from '../connectors/bing-archive.mjs';
 
 export const SOURCES = ['plausible', 'gsc', 'bing'];
@@ -107,7 +108,9 @@ function gscKeyInfo() {
   if (text === null) return null;
   try {
     const k = parseGscKey(text);
-    return { client_email: k.client_email, project_id: k.project_id };
+    return { type: k.type || 'service_account', client_email: k.client_email, project_id: k.project_id,
+      oauth_client_id: k.type === 'oauth' ? k.client_id : null,
+      oauth_authorized: k.type === 'oauth' ? Boolean(k.refresh_token) : null };
   } catch (e) {
     return { broken: e.message };
   }
@@ -154,7 +157,7 @@ function configured(src) {
   if (src === 'mail') return mailConfigured();
   if (src === 'gsc') {
     const k = gscKeyInfo();
-    return Boolean(k && !k.broken);
+    return Boolean(k && !k.broken && (k.type !== 'oauth' || k.oauth_authorized));
   }
   return Boolean(bingKey());
 }
@@ -241,7 +244,7 @@ function card(src, state, archive) {
   if (src === 'gsc') {
     const k = s.from === 'own' ? gscKeyInfo() : null;
     if (k?.broken) out.broken = k.broken;
-    else if (k) Object.assign(out, { client_email: k.client_email, project_id: k.project_id });
+    else if (k) Object.assign(out, { client_email: k.client_email, project_id: k.project_id, auth_type: k.type, oauth_client_id: k.oauth_client_id, oauth_authorized: k.oauth_authorized, oauth_redirect_uri: gscOAuthRedirectUri() });
   }
   if (src === 'bing') out.key_tail = s.from === 'own' ? tail(bingKey()) : null;
   if (SYNCED.includes(src)) {
@@ -313,9 +316,19 @@ export function saveConnect(src, body = {}) {
     if (!key && !old?.apiKey) throw fail('先填密钥');
     const next = { ...(old?.raw || {}), host, api_key: key || old.apiKey };
     writeSecret(KEYS.plausible, `${JSON.stringify(next, null, 2)}\n`);
+  } else if (src === 'gsc' && (body.oauth_client_id || body.oauth_client_secret)) {
+    const client_id = String(body.oauth_client_id ?? '').trim();
+    const client_secret = String(body.oauth_client_secret ?? '').trim();
+    let old = null;
+    try { old = parseGscKey(readText(KEYS.gsc) || ''); } catch {}
+    const keep = old?.type === 'oauth' && old.client_id === client_id ? old : null;
+    const cred = { type: 'oauth', client_id, client_secret: client_secret || keep?.client_secret || '',
+      refresh_token: keep?.refresh_token || null, account_email: keep?.client_email || null };
+    try { parseGscKey(JSON.stringify(cred)); } catch (e) { throw fail(e.message); }
+    writeSecret(KEYS.gsc, `${JSON.stringify(cred, null, 2)}\n`);
   } else if (src === 'gsc') {
     const text = String(body.json ?? '');
-    if (!text.trim()) throw fail('先选服务账号的 JSON 密钥文件');
+    if (!text.trim()) throw fail('先填 OAuth 客户端 ID 和密钥，或选服务账号的 JSON 密钥文件');
     try {
       parseGscKey(text);
     } catch (e) {
@@ -333,12 +346,73 @@ export function saveConnect(src, body = {}) {
   return { ok: true };
 }
 
+
+// ---------- GSC OAuth（授权码 + PKCE，refresh token 只存 data/connect 0600） ----------
+const GSC_OAUTH_PENDING = () => path.join(CONNECT_DIR, 'gsc-oauth-pending.json');
+export const gscOAuthRedirectUri = () => process.env.JOT_GSC_OAUTH_REDIRECT_URI ||
+  `${(process.env.JOT_ADMIN_ORIGIN || 'https://sea.heimaomi.com').replace(/\/+$/, '')}/api/connect/gsc/oauth/callback`;
+
+function gscOAuthCred() {
+  let k;
+  try { k = parseGscKey(readText(KEYS.gsc) || ''); } catch { throw fail('先保存 OAuth 客户端 ID 和密钥'); }
+  if (k.type !== 'oauth') throw fail('当前存的不是 OAuth 客户端凭证');
+  return k;
+}
+
+export function startGscOAuth() {
+  canWrite('gsc');
+  const cred = gscOAuthCred();
+  const state = crypto.randomBytes(32).toString('base64url');
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  writeSecret(GSC_OAUTH_PENDING(), `${JSON.stringify({
+    state_hash: crypto.createHash('sha256').update(state).digest('hex'),
+    verifier, redirect_uri: gscOAuthRedirectUri(), expires_at: Date.now() + 10 * 60_000,
+  })}\n`);
+  const q = new URLSearchParams({
+    client_id: cred.client_id, redirect_uri: gscOAuthRedirectUri(), response_type: 'code',
+    scope: GSC_SCOPE, access_type: 'offline', prompt: 'consent', state,
+    code_challenge: challenge, code_challenge_method: 'S256',
+  });
+  return { auth_url: `https://accounts.google.com/o/oauth2/v2/auth?${q}`, redirect_uri: gscOAuthRedirectUri() };
+}
+
+export async function finishGscOAuth({ code, state, error } = {}) {
+  canWrite('gsc');
+  let pending;
+  try { pending = JSON.parse(readText(GSC_OAUTH_PENDING()) || ''); } catch { throw fail('授权已过期，回到接数据页重新点授权'); }
+  fs.rmSync(GSC_OAUTH_PENDING(), { force: true });
+  if (error) throw fail(`Google 授权未完成：${clean(error, 100)}`);
+  const hash = crypto.createHash('sha256').update(String(state || '')).digest('hex');
+  if (!code || pending.expires_at < Date.now() || hash !== pending.state_hash) throw fail('授权已过期或校验失败，回到接数据页重新点授权');
+  const cred = gscOAuthCred();
+  const res = await fetch(googleTokenUrl(), {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error',
+    signal: AbortSignal.timeout(30_000),
+    body: new URLSearchParams({ grant_type: 'authorization_code', code: String(code),
+      client_id: cred.client_id, client_secret: cred.client_secret,
+      redirect_uri: pending.redirect_uri, code_verifier: pending.verifier }),
+  }).catch(() => { throw fail('连不上 Google 换 token，稍后再试'); });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || typeof body?.refresh_token !== 'string') {
+    throw fail(body?.error === 'redirect_uri_mismatch'
+      ? `Google 客户端还没登记回调地址：到 Google Cloud 该 OAuth 客户端的“已获授权的重定向 URI”添加 ${pending.redirect_uri}`
+      : `Google 没给 refresh token（${clean(body?.error || res.status, 100)}），重新授权一次`);
+  }
+  writeSecret(KEYS.gsc, `${JSON.stringify({ type: 'oauth', client_id: cred.client_id,
+    client_secret: cred.client_secret, refresh_token: body.refresh_token,
+    account_email: cred.client_email || null }, null, 2)}\n`);
+  writeState((s) => { s.gsc = { ...(s.gsc || {}), savedAt: new Date().toISOString(), test: null }; });
+  return { ok: true };
+}
+
 /** 忘掉这一项的密钥（归档留着） */
 export function forgetConnect(src) {
   if (!SOURCES.includes(src)) throw fail('没有这一项', 404);
   canWrite(src);
   try {
     fs.rmSync(KEYS[src], { force: true });
+    if (src === 'gsc') fs.rmSync(GSC_OAUTH_PENDING(), { force: true });
   } catch {}
   resetKnownSecrets();
   clearTrafficCache();
@@ -412,7 +486,7 @@ async function testGsc() {
   const ok = r.sites.some((x) => x.state === 'ok') || (!r.sites.length && r.properties.length > 0);
   return {
     ok,
-    error: ok ? null : r.sites.length ? `档案里的站都读不到：在 Search Console 里把 ${r.client_email} 加成受限用户` : r.properties.length ? null : `这个服务账号还读不到任何资源：在 Search Console 里把 ${r.client_email} 加成受限用户`,
+    error: ok ? null : r.auth_type === 'oauth' ? '授权账号读不到档案里的站：确认授权时选的是有 Search Console 权限的账号' : r.sites.length ? `档案里的站都读不到：在 Search Console 里把 ${r.client_email} 加成受限用户` : r.properties.length ? null : `这个服务账号还读不到任何资源：在 Search Console 里把 ${r.client_email} 加成受限用户`,
     stage: r.sites.some((x) => x.state === 'ok') ? 'waiting_archive' : 'unmatched',
     client_email: r.client_email,
     properties: r.properties.slice(0, 100),
@@ -484,7 +558,7 @@ async function syncBlocker(src) {
   if (DEMO()) return '示例里不同步';
   const s = sourceOf(src);
   if (s.from === 'legacy') return `用的是本机原来的归档 ${tilde(s.file)}，它自己会更新`;
-  if (!configured(src)) return src === 'gsc' ? '先上传服务账号的 JSON 密钥' : src === 'mail' ? '先加一个客服邮箱' : '先填 Bing 的 API Key';
+  if (!configured(src)) return src === 'gsc' ? '先完成 GSC OAuth 授权，或上传服务账号的 JSON 密钥' : src === 'mail' ? '先加一个客服邮箱' : '先填 Bing 的 API Key';
   if (!(await loadSqlite())) return `这个 Node 版本（${process.versions.node}）没有 node:sqlite，要 Node 22.13 以上才能存归档`;
   return null;
 }
