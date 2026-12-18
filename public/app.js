@@ -3607,9 +3607,9 @@ function tvTrendChart(rows) {
   }).join('');
   const label = `近 ${n} 天走势：${rows.map((r) => `${r.date.slice(5)} PV ${fmt(r.pv)} UV ${fmt(r.uv)} GSC点击 ${fmt(r.clicks)}`).join('，')}`;
   const legend = [
-    has('pv') && `<span><i class="tv-sw pv"></i>PV（最高 ${tvN(pjNum(maxPvUv))}）</span>`,
-    has('uv') && '<span><i class="tv-sw uv"></i>UV</span>',
-    has('clicks') && `<span><i class="tv-sw clicks"></i>GSC 点击（最高 ${tvN(pjNum(maxClicks))}，虚线，自己的刻度）</span>`,
+    has('pv') && `<span><i class="tv-lg pv"></i>PV（最高 ${tvN(pjNum(maxPvUv))}）</span>`,
+    has('uv') && '<span><i class="tv-lg uv"></i>UV</span>',
+    has('clicks') && `<span><i class="tv-lg clicks"></i>GSC 点击（最高 ${tvN(pjNum(maxClicks))}，虚线，自己的刻度）</span>`,
   ].filter(Boolean).join('');
   return `<div class="tv-trend">
     <div class="tv-trend-legend">${legend}</div>

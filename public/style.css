@@ -1287,9 +1287,9 @@ a.dv-row:hover { background: var(--fill); }
 /* GFS 单站近 28 天同图：PV 实线、UV 细线同刻度，GSC 点击虚线自己的刻度 */
 .tv-trend-h { margin: 18px 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); }
 .tv-trend-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 6px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.tv-sw { display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--ink); }
-.tv-sw.uv { border-top-width: 1.5px; border-top-color: var(--ink-3); }
-.tv-sw.clicks { border-top-style: dashed; border-top-color: var(--now); }
+.tv-lg { display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--ink); }
+.tv-lg.uv { border-top-width: 1.5px; border-top-color: var(--ink-3); }
+.tv-lg.clicks { border-top-style: dashed; border-top-color: var(--now); }
 .dv-plot path.tv-line-pv { stroke: var(--ink); }
 .dv-plot path.tv-line-uv { stroke: var(--ink-3); stroke-width: 1.5; }
 .dv-plot path.tv-line-clicks { stroke: var(--now); stroke-dasharray: 3 4; }
