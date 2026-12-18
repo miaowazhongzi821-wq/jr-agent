@@ -46,7 +46,7 @@ test('blank-volume MCP plus opt-in scheduled work: scopes, write-back, reload an
     let m = start('integrations/dot-mcp/server.mjs');
     let c = await connect();
     assert.deepEqual((await c.listTools()).tools.map(t=>t.name).sort(),
-        ['list_gfs_portfolio','list_ops_work','read_gfs_portfolio_site','read_site_snapshot']);
+        ['list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','read_gfs_portfolio_site','read_site_series','read_site_snapshot']);
     assert.deepEqual((await payload(c,'list_ops_work')).entries,[]);
     await c.close();await stop(m);
     m=start('integrations/dot-mcp/server.mjs',{DOT_OPS_ALLOW_WRITE:'1'});

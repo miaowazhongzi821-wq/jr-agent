@@ -60,14 +60,14 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   const call=(name,args)=>c.callTool({name,arguments:args});
   const v={site:'irmaacalc.xyz',version:7,release_date:'2030-03-01',changes:'试点示例发布',verified:'模拟验收通过；此条只写入测试数据。'};
   const names=(await c.listTools()).tools.map(x=>x.name).sort();
-  assert.deepEqual(names,['list_gfs_portfolio','list_ops_work','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_snapshot','record_site_release']);
+  assert.deepEqual(names,['list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release']);
 
   await t.test('snapshot read returns unconfigured data sources without treating them as zero',async()=>{
     const input={site:'irmaacalc.xyz',start_date:'2026-11-18',end_date:'2026-12-15'};
     const rsp=await call('read_site_snapshot',input);
     assert.equal(rsp.isError,undefined);
     assert.deepEqual(Object.values(rsp.structuredContent.sources).map(s=>s.status),Array(4).fill('not_configured'));
-    assert.equal(rsp.structuredContent.analysis,null);
+    assert.deepEqual(rsp.structuredContent.analysis.opportunities,[]);
     const forbidden=await call('read_site_snapshot',{...input,site:'different.site'});
     assert.equal(forbidden.isError,true);
   });
@@ -143,6 +143,46 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
     assert.equal(work.entries.length,1);
     const listed=(await call('list_site_work',{site:'saversmatch.site',limit:5})).structuredContent;
     assert.equal(listed.tasks.length,1);
+  });
+  await t.test('archive tools read any allowlisted site and list_ops_work carries alerts',async()=>{
+    const {DatabaseSync}=await import('node:sqlite');
+    await fs.mkdir(path.join(dir,'archive'),{recursive:true});
+    const mk=(name,schema)=>{const db=new DatabaseSync(path.join(dir,'archive',name));db.exec(schema);return db;};
+    const gsc=mk('gsc.sqlite',`create table site_daily(site text,date text,clicks integer,impressions integer,ctr real,position real,primary key(site,date));
+      create table dim_daily(site text,date text,dim text,key text,clicks integer,impressions integer,ctr real,position real,primary key(site,date,dim,key));
+      create table query_page_daily(site text,date text,query text,page text,clicks integer,impressions integer,ctr real,position real,primary key(site,date,query,page));
+      create table site_meta(site text primary key,incomplete_date text,incomplete_hour text,hourly_at text,hourly_error text);`);
+    const bing=mk('bing.sqlite',`create table site_daily(site text,date text,clicks integer,impressions integer,primary key(site,date));
+      create table weekly(site text,dim text,week text,key text,clicks integer,impressions integer,position real,click_position real,primary key(site,dim,week,key));
+      create table site_meta(site text primary key,bing_url text,fetched_at text,error text);`);
+    const gfs=mk('gfs.sqlite',`create table site_daily(site text,date text,pv integer,uv integer,uv_clean integer,uv_all integer,sessions integer,primary key(site,date));
+      create table site_meta(site text primary key,gfs_site_id text,engine_id text,fetched_at text,error text);`);
+    const day=(from,n)=>new Date(Date.parse(from)+n*86400000).toISOString().slice(0,10);
+    for(let i=0;i<28;i++){const d=day('2026-11-20',i);
+      gsc.prepare('insert into site_daily values (?,?,?,?,?,?)').run('saversmatch.site',d,i<21?10:2,200,.05,12);
+      bing.prepare('insert into site_daily values (?,?,?,?)').run('saversmatch.site',d,i<21?5:0,i<21?100:0);
+      gfs.prepare('insert into site_daily values (?,?,?,?,?,?,?)').run('saversmatch.site',d,50,30,20,40,25);}
+    gsc.prepare("insert into site_meta(site,incomplete_date) values ('saversmatch.site','2026-12-18')").run();
+    gsc.prepare('insert into query_page_daily values (?,?,?,?,?,?,?,?)')
+      .run('saversmatch.site','2026-12-01','savers match 2027','https://saversmatch.site/',0,120,0,9);
+    bing.prepare("insert into site_meta values ('saversmatch.site','https://saversmatch.site/','2026-12-18T00:00:00Z',null)").run();
+    gfs.prepare("insert into site_meta values ('saversmatch.site','s_test1','eng_test1','2026-12-18T00:00:00Z',null)").run();
+    gsc.close();bing.close();gfs.close();
+    const snap=(await call('read_site_snapshot',{site:'saversmatch.site',start_date:'2026-11-20',end_date:'2026-12-17'})).structuredContent;
+    assert.deepEqual(Object.values(snap.sources).map(s=>s.status),Array(4).fill('ready'));
+    assert.equal(snap.sources.pvuv.data.pv,28*50);
+    assert.equal(snap.analysis.opportunities[0].query,'savers match 2027');
+    const opps=(await call('list_opportunities',{days:28})).structuredContent;
+    assert.ok(opps.opportunities.some(o=>o.site==='saversmatch.site'&&o.kind==='ctr'));
+    const series=(await call('read_site_series',{site:'saversmatch.site',days:7})).structuredContent;
+    assert.equal(series.rows.length,7);
+    assert.equal(series.rows.at(-1).bing.impressions,0);
+    const alerts=(await call('list_alerts',{})).structuredContent;
+    assert.ok(alerts.alerts.some(a=>a.site==='saversmatch.site'&&a.type==='zero_impressions'&&a.source==='bing'),JSON.stringify(alerts));
+    assert.ok(alerts.alerts.some(a=>a.site==='saversmatch.site'&&a.type==='clicks_drop_7d'&&a.source==='google'));
+    const work=(await call('list_ops_work',{limit:5})).structuredContent;
+    assert.ok(Array.isArray(work.alerts)&&work.alerts.length>0);
+    assert.equal((await call('read_site_series',{site:'not-allowed.example.com'})).isError,true);
   });
   await t.test('after process restart, same published version still resolves to same ID',async()=>{
     await c.close();await stop();await start();c=await startupClient();

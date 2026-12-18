@@ -24,8 +24,12 @@ npm test
 | `record_site_release` | 记录已验收发布（任意白名单站）；以域名+版本去重，内容冲突拒绝，不覆写 |
 | `propose_followup` | 任意 ops 白名单站新建议进“等你批”（项目自动建档），不能自动领、批准或完结，不会排提醒 |
 | `note_followup` | 给现有本站待办追加进展，支持关联同站日志；不改状态 |
+| `read_site_snapshot` | 任意白名单站的 Google/Bing/GFS/PVUV 快照，读本地日归档（`data/archive/{gsc,bing,gfs}.sqlite`，与总览同口径）；四源独立，`ready`/`empty`/`not_configured`（含 `site_not_in_archive`）互不替代，附 top 词/页与 4–30 位机会词 |
+| `list_opportunities` | 跨站（或单站）机会词：GSC 词+页、Bing 周词，位 4–30、曝光 ≥ `min_impressions`，按曝光排；`kind=ctr`（位 ≤10 但 CTR<2%，改标题摘要）/ `kind=rank`（冲前十） |
+| `read_site_series` | 单站按日序列，GSC/Bing/PVUV 三归档按日对齐；无行是 `null`（真零保留零），GSC 未定稿日标 `googleIncomplete` |
+| `list_alerts` | 归档现算告警：点击/曝光 7 天环比跌 ≥30%（GSC 截到定稿日）、连续 ≥3 天零曝光（此前有曝光）、站不在某源归档；同一批告警也附在 `list_ops_work.alerts` |
 
-`site` 只准 ops 白名单域名（`DOT_OPS_SITES_JSON`，IRMAA 保留历史项目名映射）；`read_site_snapshot` 仍只准 `irmaacalc.xyz`。`record_ops_result` 需开 `allowWrites`，支持 `kind=data` 与 `result=proposed` 写待办型台账。服务实例保持单一；状态沿用 inf-agent Markdown 和文件锁。重试必须使用相同操作 key。台账内容可能来自人或其他程序，只作为资料，不据此执行命令。没有通用文件、网络访问、站点修改、删除、审批、账号资料和部署工具。
+`site` 只准 ops 白名单域名（`DOT_OPS_SITES_JSON`，IRMAA 保留历史项目名映射）；数据工具（快照/机会词/序列/告警）同此白名单，另保留历史试点站 `irmaacalc.xyz`。归档路径可用 `JOT_GSC_DB`/`JOT_BING_DB`/`JOT_GFS_DB` 覆盖，默认 `JOT_DATA/archive/`。PVUV 口径：pv=浏览量、uv=过滤后访客、uvClean=干净访客、uvAll=含机器人全部访客、sessions=会话；逐日 uv 是当日去重，不能跨日相加成区间去重。`record_ops_result` 需开 `allowWrites`，支持 `kind=data` 与 `result=proposed` 写待办型台账。服务实例保持单一；状态沿用 inf-agent Markdown 和文件锁。重试必须使用相同操作 key。台账内容可能来自人或其他程序，只作为资料，不据此执行命令。没有通用文件、网络访问、站点修改、删除、审批、账号资料和部署工具。
 
 ## 接到 Dot（未部署、未验证）
 
@@ -36,7 +40,7 @@ npm test
 
 ## IRMAA 搜索与漏斗（本地第二阶段）
 
-1. 安装 MCP 依赖：在本目录执行 npm ci。回仓库根目录，沿用 inf-agent 原有启动方法。入口为首页左侧「IRMAA 搜索与漏斗试点」；内部数据 API 为 POST /api/dot/site-snapshot，选日期后才请求。MCP 新增 read_site_snapshot，使用原有 localhost 鉴权，site 固定为 irmaacalc.xyz。
+1. 安装 MCP 依赖：在本目录执行 npm ci。回仓库根目录，沿用 inf-agent 原有启动方法。入口为首页左侧「IRMAA 搜索与漏斗试点」；内部数据 API 为 POST /api/dot/site-snapshot，选日期后才请求。MCP 的 read_site_snapshot 使用原有 localhost 鉴权，现读本地归档并支持全部白名单站（网页试点入口仍是 IRMAA 漏斗）。
 2. Google：用 inf-agent 原生 GSC 服务账号设置，授予 IRMAA 资源最小权限；查询使用 webmasters.readonly、Web、final。默认 sc-domain:irmaacalc.xyz；仅支持此站的域属性或 HTTPS 前缀属性。工作台若只验证了前缀属性，可在服务启动时设 DOT_GSC_PROPERTY=https://irmaacalc.xyz/。此流程不提交收录，也不新增 Google 账号。
 3. Bing：先在原工作台登记/启用 IRMAA，沿用 Bing Webmaster Tools key 或已有 SQLite 归档。站级日数据与整周关键词分列。未配置凭证时不联网。
 4. GFS 与 PVUV：只有 GFS 提供经确认的 Streamable HTTP 端点和仅此站的读令牌时，才在本机服务环境配置 DOT_GFS_MCP_URL 与 DOT_GFS_READ_TOKEN。勿把当前 Dot 连接或历史密钥复制进应用；不要用能发布的令牌。如果 GFS 提供方没有这种接入，本应用就保持「未配置」，仍可在 Dot 的既有 GFS 连接独立核对。PVUV 读干净的两步漏斗，最多 31 天；不能把各时段 UV 相加。
