@@ -40,7 +40,9 @@
 <script>
   const f = document.getElementById('f'), err = document.getElementById('err'), b = document.getElementById('b');
   const next = new URLSearchParams(location.search).get('next');
-  const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  let saved = null; try { saved = sessionStorage.getItem('inf-next'); } catch {}
+  const cand = next || saved;
+  const dest = cand && cand.startsWith('/') && !cand.startsWith('//') ? cand : '/';
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.style.display = 'none';
@@ -51,7 +53,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user: document.getElementById('u').value.trim(), password: document.getElementById('p').value }),
       });
-      if (r.ok) { location.replace(dest); return; }
+      if (r.ok) { try { sessionStorage.removeItem('inf-next'); } catch {} location.replace(dest); return; }
       err.textContent = r.status === 429 ? '尝试太多次了，等一会儿再试。' : '用户名或密码不对。';
     } catch { err.textContent = '连不上服务，稍后再试。'; }
     err.style.display = 'block';

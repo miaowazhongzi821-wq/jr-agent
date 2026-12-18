@@ -219,7 +219,10 @@ function siteOwners(s, regs = registrySites()) {
     else if (reg.project && own.includes(reg.project)) p = reg.project;
     else {
       const named = reg.status === 'live' && reg.project && NAME_OK(reg.project) ? reg.project : null;
-      p = named || guessDomain(reg.domain, own, s, folders);
+      // GFS 站名带年份等后缀（IRMAA Calc 2027）时，归到同名本地项目（IRMAA Calc），取最长前缀匹配
+      const prefixOwn = named ? own.filter(o => norm(o).length >= 4 && norm(named).startsWith(norm(o)))
+        .sort((a, b) => norm(b).length - norm(a).length)[0] : null;
+      p = prefixOwn || named || guessDomain(reg.domain, own, s, folders);
       if (!p && reg.status === 'live') p = reg.domain;
       if (p && !own.includes(p) && !auto.includes(p)) auto.push(p);
     }

@@ -151,10 +151,10 @@ function hubPriorityItems(h, gfsRead = null, now = Date.now()) {
     const time = Date.parse(value);
     return Number.isFinite(time) ? value.slice(0,10) : null;
   };
-  const moment = value => day(value) && value.includes('T') ? new Date(value).toISOString().slice(0,16).replace('T',' ') : day(value);
+  const moment = value => day(value) && value.includes('T') ? new Date(value).toLocaleString('zh-CN',{hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : day(value);
   if (gfsRead) {
     const checked = moment(gfsRead.at);
-    const detail = [gfsRead.period === '30d' ? '最近 30 天' : '最近 7 天', checked && `页面读取 ${checked} UTC`].filter(Boolean).join(' · ');
+    const detail = [gfsRead.period === '30d' ? '最近 30 天' : '最近 7 天', checked && `页面读取 ${checked}（本地时间）`].filter(Boolean).join(' · ');
     if (gfsRead.state === 'unavailable') push(2,'重试 GFS 访客读取',detail + '，暂未取得数据，不计为 0。','重新读取');
     if (gfsRead.state === 'empty') push(6,'检查 GFS 访客统计',detail + '，没有返回可用指标，不计为 0。','查看访客统计');
   }
@@ -164,7 +164,7 @@ function hubPriorityItems(h, gfsRead = null, now = Date.now()) {
     const archived = day(ev.latest_data_date), checked = moment(ev.checked_at);
     const archiveRoute = `#/${source}/${encodeURIComponent(h.domain)}`;
     const connect = '#/connect?' + new URLSearchParams({to:source});
-    const facts = [checked && `最近检查 ${checked} UTC`, archived && `归档截至 ${archived}`].filter(Boolean).join(' · ');
+    const facts = [checked && `最近检查 ${checked}（本地时间）`, archived && `归档截至 ${archived}`].filter(Boolean).join(' · ');
     const explain = text => facts ? `${text} · ${facts}` : text;
     if (ev.stage === 'authorization_failed') push(0,`修复${title}授权`,explain('最近一次授权未通过。'),'检查连接',connect);
     else if (ev.stage === 'sync_failed' || ev.stage === 'check_failed') push(1,`排查${title}失败`,explain(ev.stage === 'sync_failed'?'最近同步未成功。':'最近连接检查未成功。'),'检查连接',connect);

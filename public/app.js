@@ -36,6 +36,10 @@ async function api(url, opts = {}) {
     body: opts.body ? JSON.stringify(opts.body) : opts.method && opts.method !== 'GET' ? '{}' : undefined,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    try { sessionStorage.setItem('inf-next', location.pathname + location.hash); } catch {}
+    location.replace('/login?next=' + encodeURIComponent(location.pathname + location.hash));
+  }
   if (!res.ok) throw Object.assign(new Error(data.error || `请求失败 ${res.status}`), { status: res.status });
   return data;
 }
@@ -2228,7 +2232,7 @@ function pjRow(p, n) {
     ${!refs.length ? '<small>本地项目</small>' : ''}${p.goal ? `<small class="pj-aim" title="${esc(p.goal)}">${esc(p.goal)}</small>` : ''}</div></div>`;
   const values = {name,
     status:refs.length ? refs.map(pjGfsBadge).join('') : pjDim(p.stage ? `本地阶段：${p.stage}` : '未关联线上状态'),
-    visitors:remote ? pjDataLinks(refs,'查看 GFS 访客') || pjDim('域名未配置') : `<div class="pj-tv">${p.traffic_sites?.length ? pjDim('读取中…') : pjDim('本地统计未关联')}</div>` + pjDataLinks(refs,'查看 GFS 访客'),
+    visitors:`<div class="pj-tv" data-gfs-visitors="${esc(refs.map(g=>g.domain).filter(Boolean).join(','))}">${refs.length ? pjDim('读取中…') : p.traffic_sites?.length ? pjDim('读取中…') : pjDim('本地统计未关联')}</div>`, 
     tasks:remote ? pjDim('未关联本地项目') : pjTaskSummary(p,n),
     latest:remote ? pjDataLinks(refs,'查看发布记录') || pjDim('域名未配置') : pjDid(p),
     action:(!remote ? `<a class="pj-action" href="${pjHref(p.name)}">项目详情</a>` : '') + refs.map(pjSiteLink).join(''),
@@ -2449,7 +2453,7 @@ async function renderProjects({ refresh = false } = {}) {
     tvIconBind();
     PA.list = localProjects;
     paListPaint(animate);
-    pjTvList();
+    pjTvList(); pjGfsVisitors();
   };
   paintList([], first, 'loading');
   pjListMount = () => pjGfsLoad(panel, (node, snap) => {
@@ -2720,7 +2724,7 @@ function pjTraffic() {
 }
 
 function pjTvApply(data) {
-  document.querySelectorAll('.pj-row[data-pj] .pj-tv').forEach((cell) => {
+  document.querySelectorAll('.pj-row[data-pj] .pj-tv').forEach((cell) => { if (cell.dataset.gfsVisitors) return; // 有 GFS 站的由 pjGfsVisitors 填
     const sites = data?.projects[cell.closest('.pj-row').dataset.pj] || [];
     const ok = sites.filter((s) => !s.error && Number.isFinite(s.now?.visitors_avg) && s.now.visitors_avg >= 0);
     if (!ok.length) {
@@ -2740,6 +2744,26 @@ function pjTvApply(data) {
   if (note) note.hidden = !data;
 }
 
+let pjGfsVisitorsCache=null;
+async function pjGfsVisitors(){
+  const cells=[...document.querySelectorAll('[data-gfs-visitors]')].filter(c=>c.dataset.gfsVisitors);
+  if(!cells.length) return;
+  try{
+    if(!pjGfsVisitorsCache || Date.now()-pjGfsVisitorsCache.at>SITE_TTL){
+      const d=await api('/api/overview/part?src=gfs');
+      pjGfsVisitorsCache={at:Date.now(),rows:d.rows||{}};
+    }
+  }catch{ cells.forEach(c=>{c.innerHTML=pjDim('GFS 访客暂未读到')}); return; }
+  const rows=pjGfsVisitorsCache.rows;
+  for(const c of cells){
+    const ds=c.dataset.gfsVisitors.split(',');
+    const ok=ds.map(d=>rows[d]).filter(r=>r&&!r.error&&Number.isFinite(r.uv?.now));
+    if(!ok.length){ c.innerHTML=pjDim('GFS 访客暂未读到'); continue; }
+    const uv=ok.reduce((a,r)=>a+r.uv.now,0), pv=ok.reduce((a,r)=>a+(r.pv?.now||0),0);
+    c.title=ds.map(d=>rows[d]&&!rows[d].error?`${d} 7天 UV ${pjNum(rows[d].uv.now)} · PV ${pjNum(rows[d].pv?.now||0)}`:`${d} 暂未读到`).join('\n');
+    c.innerHTML=`<b>${tvN(pjNum(Math.round(uv/7*10)/10))}</b><span class="pj-hint">日均 · 7天 UV ${tvN(pjNum(uv))} / PV ${tvN(pjNum(pv))}</span>`;
+  }
+}
 async function pjTvList() {
   if (state.pjTv) pjTvApply(state.pjTv.data);
   let data;

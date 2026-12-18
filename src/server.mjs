@@ -1213,9 +1213,13 @@ const server = http.createServer(async (req, res) => {
     try {
       await finishGscOAuth({ code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
       broadcast('change');
-      res.writeHead(302, { Location: '/#/connect?to=gsc&gsc_oauth=ok', 'Cache-Control': 'no-store' });
+      const dest = '/#/connect?to=gsc&gsc_oauth=ok';
+      const authed = !AUTH || verifySession(AUTH, cookieValue(req));
+      res.writeHead(302, { Location: authed ? dest : `/login?next=${encodeURIComponent(dest)}`, 'Cache-Control': 'no-store' });
     } catch (e) {
-      res.writeHead(302, { Location: `/#/connect?to=gsc&gsc_oauth=error&msg=${encodeURIComponent(e.message)}`, 'Cache-Control': 'no-store' });
+      const dest = `/#/connect?to=gsc&gsc_oauth=error&msg=${encodeURIComponent(e.message)}`;
+      const authed = !AUTH || verifySession(AUTH, cookieValue(req));
+      res.writeHead(302, { Location: authed ? dest : `/login?next=${encodeURIComponent(dest)}`, 'Cache-Control': 'no-store' });
     }
     return res.end();
   }
