@@ -80,10 +80,10 @@ export async function publicGfsFetch(url, init) {
     req.end(init.body);
   });
 }
-async function session(url, token, fetcher, operation) {
+async function session(url, token, fetcher, operation, limit = LIMIT) {
   let denied = false;
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), LIMIT);
+  const timer = setTimeout(() => abort.abort(), limit);
   const client = new Client({ name: 'jr-agent-gfs-portfolio-reader', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(url, {
     requestInit: { headers: { Authorization: 'Bearer ' + token }, redirect: 'error' },
@@ -101,9 +101,9 @@ async function session(url, token, fetcher, operation) {
     },
   });
   try {
-    await client.connect(transport, { signal: abort.signal, timeout: LIMIT });
+    await client.connect(transport, { signal: abort.signal, timeout: Math.min(limit, LIMIT) });
     const output = await operation(async (name, args) => decode(await client.callTool(
-      { name, arguments: args }, undefined, { signal: abort.signal, timeout: LIMIT })));
+      { name, arguments: args }, undefined, { signal: abort.signal, timeout: Math.min(limit, LIMIT) })));
     if (denied) throw new GfsAuthorizationError();
     return output;
   } catch (e) {
@@ -183,7 +183,7 @@ async function configured(env, deps, operation) {
         typeof token !== 'string' || !/^[A-Za-z0-9_.~+\/=-]{12,2048}$/.test(token)) {
       return err('invalid_gfs_mcp_configuration');
     }
-    return await session(url, token, deps.fetch ?? publicGfsFetch, operation);
+    return await session(url, token, deps.fetch ?? publicGfsFetch, operation, deps.timeoutMs);
   } catch (e) { return err(e instanceof GfsAuthorizationError ? 'gfs_authorization_failed' : 'gfs_portfolio_read_failed'); }
 }
 export async function readGfsPortfolio({ env = effectiveWorkspaceEnv() } = {}, deps = {}) {
@@ -204,9 +204,9 @@ function releases(data, site) {
 function overview(data, period) {
   if (data?.domain_warning) return err('pvuv_domain_not_registered');
   const totals = data?.totals ?? data?.overview ?? data?.summary ?? data;
-  const pv = count(totals?.pv), uv = count(totals?.uv), uvClean = count(totals?.uv_clean), sessions = count(totals?.sessions);
+  const pv = count(totals?.pv), uv = count(totals?.uv), uvClean = count(totals?.uv_clean), sessions = count(totals?.sessions), uvAll = count(totals?.uv_all);
   if (pv === null && uv === null && uvClean === null && sessions === null) return err('pvuv_metrics_unavailable');
-  return { status: 'ready', period, pv, uv, uvClean, sessions, historyQualityNotice: Boolean(data?.data_note) };
+  return { status: 'ready', period, pv, uv, uvClean, uvAll, sessions, historyQualityNotice: Boolean(data?.data_note) };
 }
 export async function readGfsPortfolioSite({ id, engineId, env = effectiveWorkspaceEnv(), period = '7d' } = {}, deps = {}) {
   if (typeof id !== 'string' || !siteKey.test(id) || typeof engineId !== 'string' || !engineKey.test(engineId)) {
@@ -300,5 +300,40 @@ export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=eff
       rawOrganic[0].counts.every((n,i)=>n<=counts[i]) ? rawOrganic[0].counts : null;
     const side = data.side_steps?.find(s=>s.value==='full_export_gate_open')?.visitors;
     return {status:'ready',window,counts,organic,fullExportOpened:count(side),historyQualityNotice:Boolean(data.data_note)};
+  });
+}
+
+/** 按日批量读 PVUV：GFS 接口只给区间汇总，逐日用单日区间查，一次会话跑完。
+ *  sites: [{id, engineId}]，dates: ['YYYY-MM-DD']，返回 {status, rows:[{id,engineId,date,pv,uv,uvClean,uvAll,sessions}|{id,engineId,date,status:'error',reason}]}
+ *  归档日采/回补用，调用多时传 deps.timeoutMs 放宽会话上限。 */
+export async function readGfsPvuvDaily({ sites = [], dates = [], env = effectiveWorkspaceEnv() } = {}, deps = {}) {
+  const wanted = [...new Map((Array.isArray(sites) ? sites : [])
+    .filter(x => siteKey.test(x?.id || '') && engineKey.test(x?.engineId || ''))
+    .map(x => [`${x.engineId}/${x.id}`, x])).values()].slice(0, 200);
+  const days = [...new Set((Array.isArray(dates) ? dates : [])
+    .filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(0, 400);
+  if (!wanted.length || !days.length) return { status: 'ready', rows: [] };
+  return configured(env, deps, async call => {
+    const { status, sites: inventory } = await readInventory(call);
+    const jobs = [], rows = [];
+    for (const w of wanted) {
+      const site = inventory.find(x => x.id === w.id && x.engineId === w.engineId);
+      const scopeOk = site && status === 'ready' && inventory.filter(x => x.id === w.id).length === 1;
+      for (const date of days) {
+        if (!scopeOk) rows.push({ id: w.id, engineId: w.engineId, date, ...err(site ? 'gfs_site_scope_unconfirmed' : 'site_not_in_gfs_inventory') });
+        else jobs.push({ ...w, date });
+      }
+    }
+    let cursor = 0;
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => {
+      while (cursor < jobs.length) {
+        const j = jobs[cursor++];
+        const r = await call('pvuv_report', { site: j.id, report: 'overview', params: { period: `${j.date}..${j.date}` } })
+          .then(data => overview(data, j.date)).catch(() => err('pvuv_read_failed'));
+        rows.push({ id: j.id, engineId: j.engineId, date: j.date, ...r });
+      }
+    }));
+    rows.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+    return { status: 'ready', rows };
   });
 }

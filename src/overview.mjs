@@ -241,6 +241,21 @@ async function projectPart(index) {
 let gfsCache = null;
 async function gfsPart(fresh) {
   if (!fresh && gfsCache && Date.now() - gfsCache.at < 15 * 60_000) return gfsCache.out;
+  // 归档优先：日采落库的近 7 个完整日，能和 GSC 按日对齐；归档还没数据才实时读
+  if (!fresh) {
+    const { gfsArchiveSums } = await import('./gfs-archive.mjs');
+    const sums = await gfsArchiveSums({ days: 7 }).catch(() => null);
+    if (sums) {
+      const rows = {};
+      for (const [domain, r] of Object.entries(sums.rows)) {
+        rows[domain] = { uv: pair(r.uv, null), pv: pair(r.pv, null), uv_clean: r.uv_clean,
+          sessions: r.sessions, covered_days: r.covered, latest_data_date: r.last };
+      }
+      const out = { window: `近 7 天（GFS PVUV 归档 ${sums.start}~${sums.end}）`, rows };
+      gfsCache = { at: Date.now(), out };
+      return out;
+    }
+  }
   await refreshGfsRegistry({ maxWait: 5000 }).catch(() => {});
   const reg = registrySites().filter((s) => s.gfs?.siteId && s.gfs?.engineId);
   if (!reg.length) throw none('还没有选中的 GFS 站点');

@@ -1326,6 +1326,21 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // GFS PVUV 归档按日序列（拼漏斗：和 GSC 点击同日对齐）；缺的日子没有行，不填零
+  if (pathname === '/api/gfs/daily') {
+    if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+    const site = (url.searchParams.get('site') || '').toLowerCase();
+    const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 28));
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(site)) return send(res, 400, { status: 'error', reason: 'invalid_site' });
+    try {
+      const { gfsArchiveDaily } = await import('./gfs-archive.mjs');
+      const out = await gfsArchiveDaily(site, { days });
+      return send(res, 200, out ? { status: 'ready', ...out } : { status: 'none', site, rows: [] });
+    } catch {
+      return send(res, 503, { status: 'error', reason: 'archive_unavailable' });
+    }
+  }
+
   if (pathname === '/api/dot/site-snapshot' && req.method === 'POST') {
     try {
       const input = await readJson(req, 2048);

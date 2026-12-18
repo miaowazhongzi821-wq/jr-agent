@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dirs } from './config.mjs';
-import { CONNECT_DIR, CONNECTORS, KEYS, OWN, bingSource, exists, gscSource, mailSource, plausibleSource, sitesSource, tilde } from './connect-files.mjs';
+import { CONNECT_DIR, CONNECTORS, KEYS, OWN, bingSource, exists, gfsSource, gscSource, mailSource, plausibleSource, sitesSource, tilde } from './connect-files.mjs';
 import { mailCard, mailConfigured } from './connect-mail.mjs';
 import { dbCard, ga4Card } from './connect-db.mjs';
 import { bingOverview } from './bing.mjs';
@@ -28,12 +28,12 @@ import { check as gscCheck, GscSyncError, parseKey as parseGscKey, readKey as re
 import { check as bingCheck, BingSyncError, KEY_RE as BING_KEY_RE, readKey as readBingKey } from '../connectors/bing-archive.mjs';
 
 export const SOURCES = ['plausible', 'gsc', 'bing'];
-const SYNCED = ['gsc', 'bing', 'mail']; // mail：客服邮件，卡片和存、删、试在 connect-mail.mjs
+const SYNCED = ['gsc', 'bing', 'mail', 'gfs']; // gfs：PVUV 日采落库，无接数据卡片，只调度 // mail：客服邮件，卡片和存、删、试在 connect-mail.mjs
 const DEMO = () => process.env.JOT_DEMO === '1';
 const STATE = () => path.join(dirs.state, 'connect.json');
 // 后台多久拉一次；第一次开着 inf-agent 时过 15 秒先拉一次
-const EVERY = { gsc: 55 * 60_000, bing: 6 * 3600_000 - 5 * 60_000, mail: 9 * 60_000 };
-const TIMEOUT = { gsc: 2 * 3600_000, bing: 30 * 60_000, mail: 20 * 60_000 };
+const EVERY = { gsc: 55 * 60_000, bing: 6 * 3600_000 - 5 * 60_000, mail: 9 * 60_000, gfs: 6 * 3600_000 - 5 * 60_000 };
+const TIMEOUT = { gsc: 2 * 3600_000, bing: 30 * 60_000, mail: 20 * 60_000, gfs: 30 * 60_000 };
 const TICK = 5 * 60_000;
 const FIRST_TICK = 15_000;
 
@@ -149,6 +149,7 @@ function sitesCard() {
 function sourceOf(src) {
   if (src === 'plausible') return plausibleSource();
   if (src === 'mail') return mailSource();
+  if (src === 'gfs') return gfsSource();
   return src === 'gsc' ? gscSource() : bingSource();
 }
 
@@ -158,6 +159,10 @@ function configured(src) {
   if (src === 'gsc') {
     const k = gscKeyInfo();
     return Boolean(k && !k.broken && (k.type !== 'oauth' || k.oauth_authorized));
+  }
+  if (src === 'gfs') {
+    const env = effectiveWorkspaceEnv();
+    return Boolean(env.DOT_GFS_PORTFOLIO_MCP_URL && (env.DOT_GFS_PORTFOLIO_READ_TOKEN || env.DOT_GFS_PORTFOLIO_TOKEN_FILE));
   }
   return Boolean(bingKey());
 }
@@ -171,7 +176,7 @@ function latest(st) {
   return items[0] || null;
 }
 
-const running = { gsc: null, bing: null, mail: null };
+const running = { gsc: null, bing: null, mail: null, gfs: null };
 
 // Authorization, site matching, and archive availability are separate facts.
 export function providerConnectStage({ demo, from, configured, broken, archive, test }) {
@@ -558,7 +563,7 @@ async function syncBlocker(src) {
   if (DEMO()) return '示例里不同步';
   const s = sourceOf(src);
   if (s.from === 'legacy') return `用的是本机原来的归档 ${tilde(s.file)}，它自己会更新`;
-  if (!configured(src)) return src === 'gsc' ? '先完成 GSC OAuth 授权，或上传服务账号的 JSON 密钥' : src === 'mail' ? '先加一个客服邮箱' : '先填 Bing 的 API Key';
+  if (!configured(src)) return src === 'gsc' ? '先完成 GSC OAuth 授权，或上传服务账号的 JSON 密钥' : src === 'mail' ? '先加一个客服邮箱' : src === 'gfs' ? 'GFS 只读连接还没配置' : '先填 Bing 的 API Key';
   if (!(await loadSqlite())) return `这个 Node 版本（${process.versions.node}）没有 node:sqlite，要 Node 22.13 以上才能存归档`;
   return null;
 }
@@ -573,7 +578,7 @@ export async function startSync(src, { full = false } = {}) {
   const why = await syncBlocker(src);
   if (why) throw fail(why, 409);
   const db = sourceOf(src).file || OWN[src];
-  const args = [CONNECTORS[src], '--json', '--key', KEYS[src], '--db', db, ...(src === 'gsc' && full ? ['--daily'] : [])];
+  const args = [CONNECTORS[src], '--json', ...(src === 'gfs' ? [] : ['--key', KEYS[src]]), '--db', db, ...(src === 'gsc' && full ? ['--daily'] : [])];
   const startedAt = new Date().toISOString();
   const first = !exists(db);
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });

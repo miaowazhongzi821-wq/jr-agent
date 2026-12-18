@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
+import { readGfsPortfolio, readGfsPortfolioSite, readGfsPvuvDaily } from './gfs-portfolio.mjs';
 
 const url = 'https://edge.example.com/reader/mcp';
 const token = 'test_portfolio_token';
@@ -72,7 +72,7 @@ test('detail validates exact pair and calls only curated read methods', async ()
   assert.deepEqual(m.calls.slice(6), [['list_versions', { site: 's_a' }],
     ['pvuv_report', { site: 's_a', report: 'overview', params: { period: '30d' } }]]);
   assert.equal(r.release.liveVersion, 7);
-  assert.deepEqual(r.pvuv, { status: 'ready', period: '30d', pv: 0, uv: 0, uvClean: null, sessions: 0, historyQualityNotice: false });
+  assert.deepEqual(r.pvuv, { status: 'ready', period: '30d', pv: 0, uv: 0, uvClean: null, uvAll: null, sessions: 0, historyQualityNotice: false });
 });
 test('redirect blocked and errors sanitized; local URLs and pilot creds rejected', async () => {
   let requests = 0;
@@ -95,7 +95,7 @@ test('native GFS versions and overview with distinct raw and clean visitors', as
   const params = { env, id: 's_a', engineId: 'eng_a' };
   const r = await readGfsPortfolioSite(params, m);
   assert.equal(r.release.releaseCreatedAt, '2026-12-02T00:00:00.000Z');
-  assert.deepEqual(r.pvuv, { status: 'ready', period: '7d', pv: 20, uv: 10, uvClean: 8,
+  assert.deepEqual(r.pvuv, { status: 'ready', period: '7d', pv: 20, uv: 10, uvClean: 8, uvAll: null,
     sessions: 12, historyQualityNotice: true });
   assert.ok(!JSON.stringify(r).includes('private'));
   const broken = await readGfsPortfolioSite(params, mock({ pvuv_report: { pv: 0, uv: 0, domain_warning: 'private' } }));
@@ -140,4 +140,14 @@ test('a gateway HTTP authorization rejection does not look like missing traffic'
     assert.deepEqual(r, {engines:[],sites:[],status:'error',reason:'gfs_authorization_failed'});
     assert.equal(count, 1);
   }
+});
+
+test('readGfsPvuvDaily 逐日单日区间查，返回按日行', async () => {
+  const m = mock({ pvuv_report: ({ params }) => ({ pv: 3, uv: 2, uv_clean: 1, uv_all: 4, sessions: 2, period: params.period }) });
+  const r = await readGfsPvuvDaily({ env, sites: [{ id: 's_a', engineId: 'eng_a' }], dates: ['2026-12-17', '2026-12-16'] }, m);
+  assert.equal(r.status, 'ready');
+  assert.deepEqual(r.rows.map(x => [x.date, x.pv, x.uv, x.uvAll]),
+    [['2026-12-16', 3, 2, 4], ['2026-12-17', 3, 2, 4]]);
+  assert.deepEqual(m.calls.filter(([n]) => n === 'pvuv_report').map(([, a]) => a.params.period).sort(),
+    ['2026-12-16..2026-12-16', '2026-12-17..2026-12-17']);
 });

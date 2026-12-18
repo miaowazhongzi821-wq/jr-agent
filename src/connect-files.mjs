@@ -30,6 +30,7 @@ export const OWN = {
   sites: path.join(DATA, 'sites.json'),
   gsc: path.join(DATA, 'archive', 'gsc.sqlite'),
   bing: path.join(DATA, 'archive', 'bing.sqlite'),
+  gfs: path.join(DATA, 'archive', 'gfs.sqlite'),
   mail: path.join(DATA, 'archive', 'mail.sqlite'),
 };
 
@@ -49,6 +50,7 @@ export const CONNECTORS = {
   plausible: path.join(ROOT, 'connectors', 'plausible-stats.mjs'),
   gsc: path.join(ROOT, 'connectors', 'gsc-archive.mjs'),
   bing: path.join(ROOT, 'connectors', 'bing-archive.mjs'),
+  gfs: path.join(ROOT, 'connectors', 'gfs-archive.mjs'),
   siteStats: path.join(ROOT, 'connectors', 'site-stats.mjs'),
   ga4: path.join(ROOT, 'connectors', 'ga4-stats.mjs'),
   mail: path.join(ROOT, 'connectors', 'mail-archive.mjs'),
@@ -75,6 +77,7 @@ function pick(envName, legacy, own) {
 export const sitesSource = () => pick('JOT_SITES', LEGACY.sites, OWN.sites);
 export const gscSource = () => pick('JOT_GSC_DB', LEGACY.gsc, OWN.gsc);
 export const bingSource = () => pick('JOT_BING_DB', LEGACY.bing, OWN.bing);
+export const gfsSource = () => ({ file: process.env.JOT_GFS_DB || OWN.gfs, from: 'own' });
 export const mailSource = () => pick('JOT_MAIL_DB', LEGACY.mail, OWN.mail);
 
 /** 访客统计的取数脚本：自带的那个要先在“接数据”页填了 Plausible 的密钥才算有 */
