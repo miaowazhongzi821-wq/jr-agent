@@ -285,30 +285,46 @@ test('命令行：tasks --ready 只列能直接做的，claim 返回一行 JSON�
   assert.match(jot('task', 'set', ready.id, '--due', '明天').out, /YYYY-MM-DD/);
 });
 
-test('agent 提的卡要等用户批：没批不能领，agent 不能自己批，批了能领，不做就关掉', () => {
+test('agent 提的卡要等批：没批不能领，用户或 agent 都可批（记批准人和理由），批了能领，打回就关掉', () => {
   const p = T.proposeTask({ title: '给 solo 加导出', project: 'solo', executor: 'agent', kind: 'do', done_when: '能导出 CSV', context: '做什么：导出\n为什么：用户要' }, { by: 'claude' });
   assert.equal(p.status, 'proposed');
   const row = T.readiness(p);
   assert.equal(row.state, 'proposed');
   assert.equal(row.ready, false);
-  assert.throws(() => T.claimTask(p.id, { by: 'codex' }), /等用户批准/);
-  assert.throws(() => T.setTask(p.id, { status: 'open' }, { by: 'claude' }), /agent 不能自己改成 open/);
+  assert.throws(() => T.claimTask(p.id, { by: 'codex' }), /等批/);
 
-  const ok = T.approveTask(p.id);
+  // agent 也可批：set --status open 放行，批准人记 by、理由记 reason
+  const ok = T.setTask(p.id, { status: 'open' }, { by: 'claude', reason: '常规运营项，成本为零' });
   assert.equal(ok.status, 'open');
+  assert.equal(ok.review_decision, 'approve');
+  assert.equal(ok.reviewed_by, 'claude');
+  assert.equal(ok.review_reason, '常规运营项，成本为零');
+  assert.ok(ok.reviewed_at);
+  assert.equal(ok.log.at(-1).by, 'claude');
+  assert.match(ok.log.at(-1).what, /批准了：常规运营项/);
   assert.equal(T.readiness(ok).ready, true);
   assert.throws(() => T.approveTask(p.id), /不是等批的/);
 
   const q = T.proposeTask({ title: '想想 blue 改名' }, { by: 'claude' });
-  assert.equal(T.rejectTask(q.id).status, 'dropped');
+  const no = T.rejectTask(q.id, { by: 'agent', reason: '和现有卡重复' });
+  assert.equal(no.status, 'dropped');
+  assert.equal(no.review_decision, 'reject');
+  assert.equal(no.reviewed_by, 'agent');
+  assert.equal(no.review_reason, '和现有卡重复');
 
   const r = T.proposeTask({ title: '再提一件' }, { by: 'claude' });
-  assert.equal(T.setTask(r.id, { status: 'open' }, { by: '我' }).status, 'open');
+  const mine = T.approveTask(r.id, { reason: '页面上点的' });
+  assert.equal(mine.status, 'open');
+  assert.equal(mine.reviewed_by, '我');
+  // 改回等批清掉上一轮审批记录
+  const back = T.setTask(r.id, { status: 'proposed' }, { by: '我' });
+  assert.equal(back.review_decision, undefined);
+  assert.equal(back.reviewed_by, undefined);
 
   const cli = jot('task', 'propose', '--title', '命令行提一件', '--project', 'solo', '--by', 'claude');
   assert.equal(cli.code, 0);
   assert.equal(JSON.parse(cli.out).status, 'proposed');
-  assert.match(jot('tasks').out, /等用户批[\s\S]*命令行提一件/);
+  assert.match(jot('tasks').out, /等批[\s\S]*命令行提一件/);
 });
 
 test('交验收：卡挂“可能已完成”并记一条记录，用户确认才关，说没做完就回到能领', () => {
@@ -326,7 +342,7 @@ test('交验收：卡挂“可能已完成”并记一条记录，用户确认�
   T.reviewTask(t.id, { by: 'claude', evidence: '提交 def5678，再看首页' });
   assert.equal(T.confirmMaybe(t.id).status, 'done');
   const p = T.proposeTask({ title: '没批的' }, { by: 'claude' });
-  assert.throws(() => T.reviewTask(p.id, { by: 'claude', evidence: '提交 abc1234' }), /等用户批准/);
+  assert.throws(() => T.reviewTask(p.id, { by: 'claude', evidence: '提交 abc1234' }), /等批/);
 });
 
 test('自动整理：把开着的任务交给模型对照，按它说的新建和关闭', async () => {

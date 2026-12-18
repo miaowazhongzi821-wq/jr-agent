@@ -97,7 +97,7 @@ test('全景：各节三四个数加一句话，各写各的日子，链接打�
   assert.equal(p.domain, 'shop.com', '旧域名认到新域名上');
   assert.equal(p.site, 'shop');
   assert.deepEqual(p.tag_line, ['ShipAny', 'Creem', '4 种语言', '图片'], '档案里的标签写在标题下面');
-  assert.deepEqual(p.sections.map((s) => s.key), ['biz', 'money', 'traffic', 'ai', 'ga4', 'gsc', 'bing', 'links', 'mail', 'project']);
+  assert.deepEqual(p.sections.map((s) => s.key), ['biz', 'money', 'traffic', 'ai', 'gsc', 'bing', 'links', 'mail', 'project'], 'GA4 没配置整节不出现');
 
   const biz = sec(p, 'biz');
   assert.equal(biz.status, 'ok');
@@ -134,9 +134,8 @@ test('全景：各节三四个数加一句话，各写各的日子，链接打�
   assert.deepEqual(['买过', '已发', '已收录', '花了'].map((k) => nums(l)[k][0]), [2, 1, 1, 10000]);
   assert.match(l.line, /1 条还在等发/);
 
-  // 没接的写原因，不算出错
-  assert.equal(sec(p, 'ga4').status, 'none');
-  assert.match(sec(p, 'ga4').why, /GA4 脚本/);
+  // 没接的写原因，不算出错；GA4 没配置连节都没有
+  assert.equal(sec(p, 'ga4'), undefined);
   assert.equal(sec(p, 'bing').status, 'none');
   assert.equal(sec(p, 'mail').status, 'none');
   assert.equal(sec(p, 'project').status, 'none');

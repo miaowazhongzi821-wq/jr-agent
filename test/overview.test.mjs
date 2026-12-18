@@ -90,7 +90,8 @@ test('总览：站点名单是档案里的全部站，在运营的在前，暂�
   assert.deepEqual(sites.map((s) => [s.domain, s.status]), [['bare.com', 'live'], ['shop.com', 'live'], ['zzz-paused.com', 'paused']]);
   assert.equal(sites[1].stats, 'shop');
   assert.deepEqual(sites[1].aliases, ['old-shop.com']);
-  assert.deepEqual(parts, OVERVIEW_PARTS);
+  assert.deepEqual(parts, ['biz', 'traffic', 'gsc', 'links', 'project'], '没配置的 GFS/GA4/Bing/客服不占列、不拉数');
+  assert.ok(OVERVIEW_PARTS.includes('ga4'));
 });
 
 test('总览：业务和流量按档案的域名对上，带这一段和前一段', async () => {

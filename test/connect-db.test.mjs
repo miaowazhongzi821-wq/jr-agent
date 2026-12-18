@@ -312,7 +312,7 @@ test('示例里业务库只能看：存、删、传证书都是 409', async (t) 
   assert.ok(r.body.result.sites[0].yesterday);
 });
 
-test('GA4：没传服务账号先说去传；传了以后试一下列出能读的媒体资源、对上哪些站、哪些站没有', async (t) => {
+test('GA4：没传服务账号先说去传；光传 GSC 服务账号不算接了 GA4，显式启用并试一下才算；断开后入口消失', async (t) => {
   const { call } = await startServer(t);
   for (const domain of ['alpha.com', 'beta.io']) await call('POST', '/api/connect/site', { site: { domain } });
   let st = (await call('GET', '/api/connect')).body;
@@ -324,10 +324,11 @@ test('GA4：没传服务账号先说去传；传了以后试一下列出能读�
 
   assert.equal((await call('POST', '/api/connect/gsc', { json: SA })).status, 200);
   st = (await call('GET', '/api/connect')).body;
-  assert.equal(st.ga4.configured, true);
+  assert.equal(st.ga4.configured, false, '光有 GSC 服务账号不算接了 GA4');
+  assert.equal(st.ga4.can_enable, true);
   assert.equal(st.ga4.client_email, EMAIL);
   assert.equal(st.ga4.project_id, 'sample-proj');
-  assert.equal(st.ga4.status, 'off', '没试过不算接上');
+  assert.equal(st.ga4.status, 'off', '没显式启用不算接上');
 
   r = await call('POST', '/api/connect/ga4/test', {});
   assert.equal(r.status, 200);
@@ -342,5 +343,14 @@ test('GA4：没传服务账号先说去传；传了以后试一下列出能读�
   assert.equal(side.registered, false);
   assert.match(side.error, /查看者|权限/);
   assert.deepEqual(res.missing, ['beta.io']);
+  assert.equal(r.body.status.ga4.configured, true, '试一下即显式启用');
   assert.equal(r.body.status.ga4.status, 'on');
+
+  // 断开只删启用标记，GSC 服务账号不动；断开后不再算配置
+  r = await call('DELETE', '/api/connect/ga4');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status.ga4.configured, false);
+  assert.equal(r.body.status.ga4.can_enable, true);
+  assert.equal(r.body.status.ga4.status, 'off');
+  assert.equal(r.body.status.gsc.configured, true, '断开 GA4 不动 GSC');
 });

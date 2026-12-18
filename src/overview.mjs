@@ -16,6 +16,8 @@ import { bingOverview } from './bing.mjs';
 import { listBacklinks } from './backlinks.mjs';
 import { mailList } from './mail.mjs';
 import { domainProjects, projectsOverview } from './projects.mjs';
+import { ga4Configured, plausibleConfigured } from './connect-files.mjs';
+import { sources } from './modules.mjs';
 
 export const OVERVIEW_PARTS = ['biz', 'traffic', 'gfs', 'ga4', 'gsc', 'bing', 'links', 'mail', 'project'];
 const TIMEOUT = 45_000;
@@ -37,6 +39,28 @@ function withTimeout(p, ms = TIMEOUT) {
  * 表上的站：档案里的每个站，带归哪个项目、业务库叫什么。在运营的在前，暂停的页面折在最下面。
  * { sites: [{ domain, status, project, stats, aliases }], parts }
  */
+/**
+ * 这一路在总览上露不露面：没配置的数据源不占列、不拉数、不报错。
+ * GA4 尤其要显式启用过才算（光有 GSC 密钥不算，见 connect-files 的 ga4Configured），
+ * Plausible 没填密钥同理；业务库/GFS 看站点名单里有没有对应的站，搜索/外链/客服看接没接。
+ */
+export function overviewParts(reg = registrySites()) {
+  let src = {};
+  try { src = sources(); } catch {}
+  const on = {
+    biz: reg.some((s) => s.stats),
+    traffic: plausibleConfigured(),
+    gfs: reg.some((s) => s.gfs) || Boolean(src.gfsPVUV?.on),
+    ga4: ga4Configured(),
+    gsc: Boolean(src.gsc?.on),
+    bing: Boolean(src.bing?.on),
+    links: Boolean(src.backlinks?.on),
+    mail: Boolean(src.mail?.on),
+    project: true,
+  };
+  return OVERVIEW_PARTS.filter((k) => on[k]);
+}
+
 export function overviewSites() {
   const reg = registrySites();
   const owner = domainProjects(reg.map((s) => s.domain));
@@ -44,7 +68,7 @@ export function overviewSites() {
     .map((s) => ({ domain: s.domain, status: s.status, project: owner[s.domain] || null, stats: s.stats, aliases: s.aliases,
       ...(s.gfs ? { gfs: s.gfs, gfsOnly: s.gfsOnly === true } : {}) }))
     .sort((a, b) => (a.status === 'paused') - (b.status === 'paused') || a.domain.localeCompare(b.domain));
-  return { sites, parts: OVERVIEW_PARTS };
+  return { sites, parts: overviewParts(reg) };
 }
 
 export async function overviewSitesWithGfs() {
@@ -292,6 +316,9 @@ const PARTS = {
  */
 export async function overviewPart(src, { index = null, fresh = false } = {}) {
   if (!Object.hasOwn(PARTS, src)) throw Object.assign(new Error(`不认识的数据源：${String(src).slice(0, 20)}`), { status: 400 });
+  // 没配置的可选来源直接回 none，不去拉数（拉了只会报错刷屏）
+  if (src === 'traffic' && !plausibleConfigured()) return { src, status: 'none', why: 'Plausible 未配置' };
+  if (src === 'ga4' && !ga4Configured()) return { src, status: 'none', why: 'GA4 未显式启用' };
   try {
     const out = await withTimeout(PARTS[src]({ index, fresh }));
     return { src, status: 'ok', ...out, fetched_at: new Date().toISOString() };

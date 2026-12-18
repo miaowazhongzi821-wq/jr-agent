@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DATA, ROOT } from './config.mjs';
+import { DATA, ROOT, dirs } from './config.mjs';
 
 const home = os.homedir();
 
@@ -43,6 +43,7 @@ export const KEYS = {
   db: path.join(CONNECT_DIR, 'db.json'), // 业务库：一个站一个只读账号的连接
   dbCa: path.join(CONNECT_DIR, 'db-ca.pem'), // 业务库多信任的一张根证书（Supabase 的），没有就只认系统的
   mail: path.join(CONNECT_DIR, 'mail.json'), // 客服邮箱：IMAP 收信、SMTP 发信的服务器和应用专用密码
+  ga4: path.join(CONNECT_DIR, 'ga4.json'), // GA4 的显式启用标记 { enabled: true }：光有 GSC 服务账号不算接了 GA4
 };
 
 /** 仓库里自带的取数脚本 */
@@ -104,11 +105,52 @@ export function siteStatsSource() {
   return { file: Object.keys(dbSites()).length ? CONNECTORS.siteStats : null, from: 'own' };
 }
 
-/** GA4 的取数脚本：自带的那个和 Google 搜索共用服务账号的 JSON，传了那个才算有 */
+const readJson = (file) => {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return v && typeof v === 'object' ? v : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Plausible 算不算已配置：环境变量/本机原来的脚本在，或在“接数据”页填了密钥。
+ * 没配置时页面不放入口、不拉数、不报错（接数据页的可选区里还能展开接入）。
+ */
+export function plausibleConfigured() {
+  const s = plausibleSource();
+  if (s.from !== 'own') return exists(s.file);
+  return Boolean(readJson(KEYS.plausible)?.api_key);
+}
+
+/** GA4 能用的服务账号在不在：GSC 的 OAuth 授权不覆盖 GA4，只有服务账号 JSON 才行 */
+export function ga4ServiceAccount() {
+  const k = readJson(process.env.JOT_GSC_KEY || KEYS.gsc);
+  return k && k.type !== 'oauth' && typeof k.client_email === 'string' && k.client_email ? k : null;
+}
+
+/**
+ * GA4 算不算已配置：必须显式启用过（data/connect/ga4.json 的 enabled，
+ * 在接数据页点“启用并试一下”时写入），光有 GSC 密钥不算——不然只接了 GSC 的人
+ * 导航、流量页、总览里全是 GA4 入口和读不到的报错。
+ * 以前试通过（connect 状态里 ga4.test.ok）的老用户算已启用，不用再点一次；
+ * 断开时会清掉那个状态，不会自己长回来。
+ * 环境变量/本机原来的 GA4 脚本是显式配置，照旧算已配置。
+ */
+export function ga4Configured() {
+  if (process.env.JOT_GA4_STATS) return exists(process.env.JOT_GA4_STATS);
+  if (!testMode() && exists(LEGACY.ga4)) return true;
+  if (!ga4ServiceAccount()) return false;
+  if (readJson(KEYS.ga4)?.enabled === true) return true;
+  return readJson(path.join(dirs.state, 'connect.json'))?.ga4?.test?.ok === true;
+}
+
+/** GA4 的取数脚本：自带的那个和 Google 搜索共用服务账号的 JSON，但要显式启用过才算有（见 ga4Configured） */
 export function ga4Source() {
   if (process.env.JOT_GA4_STATS) return { file: process.env.JOT_GA4_STATS, from: 'env' };
   if (!testMode() && exists(LEGACY.ga4)) return { file: LEGACY.ga4, from: 'legacy' };
-  return { file: exists(process.env.JOT_GSC_KEY || KEYS.gsc) ? CONNECTORS.ga4 : null, from: 'own' };
+  return { file: ga4Configured() ? CONNECTORS.ga4 : null, from: 'own' };
 }
 
 /** 写成 ~/… 给人看 */

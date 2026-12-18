@@ -127,9 +127,9 @@ function hubPaint() {
     h.site && `<a href="#/users/${encodeURIComponent(h.domain)}" title="谁注册了、剩多少积分、付没付钱，每次付款成没成功">注册用户和付款记录</a>`,
     `<a href="#/audit" title="这个站该有的样子，逐项核对">审查清单</a>`,
   ].filter(Boolean).join(' · ');
-  const on = (p) => p.key === 'pano' || h.parts?.[p.key]?.on !== false;
+  const on = (p) => p.key === 'pano' || (h.parts?.[p.key]?.on !== false && !h.parts?.[p.key]?.hidden);
   const parts = sharedDomain ? [] : HUB_PARTS.filter(on);
-  const off = sharedDomain ? [] : HUB_PARTS.filter((p) => !on(p));
+  const off = sharedDomain ? [] : HUB_PARTS.filter((p) => !on(p) && !h.parts?.[p.key]?.hidden);
   const gfsTab = h.gfs ? '<button type="button" class="gfs-project-private" data-hub-gfs-go>GFS 访客与版本</button>' : '';
   $('.hub-nav', root).innerHTML = gfsTab + parts.map((p) => `<button type="button" data-hub-go="${p.key}">${esc(p.title)}</button>`).join('');
   $('.hub-body', root).innerHTML = hubPrioritiesHtml(h) + hubTaskHtml(h) + hubStatusHtml(h) + (h.gfs ? `<section class="hub-sec gfs-project-private" data-hub="gfs-native" aria-label="GFS 访客与版本">

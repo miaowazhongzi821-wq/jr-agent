@@ -13,6 +13,7 @@ import { mailList } from './mail.mjs';
 import { domainProjects, projectDetail } from './projects.mjs';
 import { isAiSource, siteFlow, UNKNOWN } from './flow.mjs';
 import { gscWeek } from './brief.mjs';
+import { ga4Configured, plausibleConfigured } from './connect-files.mjs';
 import { siteTags, tagsLine } from './sitetags.mjs';
 
 const TIMEOUT = 25_000;
@@ -180,7 +181,7 @@ async function aiSection(domain, stats, tsite, flowP, fresh) {
     // 访客流向没读成、注册来源读出错（不是没装）的，照实说
     const err = f?.error || (flow?.signups?.error && !flow.signups.missing ? flow.signups.error : null);
     if (err) throw new Error(err);
-    throw none(`${stats ? 'Plausible 里没有这个站，也没装注册来源' : 'Plausible 里没有这个站，站点档案里也没写业务库'}，看不到从 AI 来的人`);
+    throw none(`${plausibleConfigured() ? 'Plausible 里没有这个站' : '没接访客统计'}${stats ? '，也没装注册来源' : '，站点档案里也没写业务库'}，看不到从 AI 来的人`);
   }
   const v = rows.reduce((a, r) => a + r.visitors, 0);
   const t = Object.fromEntries(['signups', 'payers', 'revenue_cents'].map((k) => [k, rows.reduce((a, r) => a + (r[k] || 0), 0)]));
@@ -200,7 +201,7 @@ async function aiSection(domain, stats, tsite, flowP, fresh) {
   const notes = [];
   if (win && tracked) notes.push(`访客按 ${win.tz || 'UTC'} 分天，注册按 UTC`);
   if (win && !tracked) notes.push(stats ? '没装注册来源，看不到 AI 来的人注册没有' : '没写业务库，看不到注册');
-  if (!win) notes.push('Plausible 里没有这个站，看不到从 AI 点进来的访客');
+  if (!win) notes.push(plausibleConfigured() ? 'Plausible 里没有这个站，看不到从 AI 点进来的访客' : '没接访客统计，看不到从 AI 点进来的访客');
   // 画成一条链：点进来 → 注册 → 付钱。量不到的那一环是 null
   const chain = {
     visitors: win ? v : null,
@@ -349,7 +350,9 @@ export async function sitePanorama(domain, { index = null, fresh = false } = {})
   const d = reg.domain;
   const stats = reg.stats;
   const enc = encodeURIComponent;
-  const tsite = (await listTrafficSites({ fresh }).catch(() => [])).find((x) => x.domain === d) || null;
+  const hasPlausible = plausibleConfigured();
+  const hasGa4 = ga4Configured();
+  const tsite = hasPlausible ? (await listTrafficSites({ fresh }).catch(() => [])).find((x) => x.domain === d) || null : null;
   // 业务库和访客流向两节共用，各读一次
   const rep = stats ? withTimeout(siteReport(stats, { days: 7, fresh })).catch((e) => ({ error: e.message })) : null;
   const flowP = stats ? withTimeout(siteFlow(stats, d, { days: 7, fresh })).catch((e) => ({ error: e.message })) : Promise.resolve(null);
@@ -357,9 +360,10 @@ export async function sitePanorama(domain, { index = null, fresh = false } = {})
   const sections = await Promise.all([
     section({ key: 'biz', title: '业务', href: stats ? `#/data/${enc(stats)}` : null, links: stats ? [{ label: '数据页', href: `#/data/${enc(stats)}` }, { label: '作品', href: `#/works/${enc(stats)}` }] : [] }, () => bizSection(stats, rep)),
     section({ key: 'money', title: '付费', href: stats ? `#/data/${enc(stats)}` : null, links: stats ? [{ label: '数据页的订单和来源', href: `#/data/${enc(stats)}` }] : [] }, () => moneySection(stats, rep, flowP)),
-    section({ key: 'traffic', title: '流量（Plausible）', href: `#/traffic/${enc(d)}`, links: [{ label: '流量页', href: `#/traffic/${enc(d)}` }] }, () => trafficSection(d, tsite, fresh)),
-    section({ key: 'ai', title: 'AI 渠道', href: stats ? `#/data/${enc(stats)}` : `#/traffic/${enc(d)}`, links: [...(stats ? [{ label: '数据页的访客流向', href: `#/data/${enc(stats)}` }] : []), { label: '流量页', href: `#/traffic/${enc(d)}` }] }, () => aiSection(d, stats, tsite, stats ? flowP : null, fresh)),
-    section({ key: 'ga4', title: 'GA4', href: `#/ga4/${enc(d)}`, links: [{ label: 'GA4 页', href: `#/ga4/${enc(d)}` }] }, () => ga4Section(d, fresh)),
+    // 没配置的 Plausible / GA4 整节不出现、不拉数；AI 渠道没访客统计时只在有业务库（注册那一半）时留
+    ...(hasPlausible ? [section({ key: 'traffic', title: '流量（Plausible）', href: `#/traffic/${enc(d)}`, links: [{ label: '流量页', href: `#/traffic/${enc(d)}` }] }, () => trafficSection(d, tsite, fresh))] : []),
+    ...(hasPlausible || stats ? [section({ key: 'ai', title: 'AI 渠道', href: stats ? `#/data/${enc(stats)}` : `#/traffic/${enc(d)}`, links: [...(stats ? [{ label: '数据页的访客流向', href: `#/data/${enc(stats)}` }] : []), ...(hasPlausible ? [{ label: '流量页', href: `#/traffic/${enc(d)}` }] : [])] }, () => aiSection(d, stats, tsite, stats ? flowP : null, fresh))] : []),
+    ...(hasGa4 ? [section({ key: 'ga4', title: 'GA4', href: `#/ga4/${enc(d)}`, links: [{ label: 'GA4 页', href: `#/ga4/${enc(d)}` }] }, () => ga4Section(d, fresh))] : []),
     section({ key: 'gsc', title: '搜索（GSC）', href: `#/gsc/${enc(d)}`, links: [{ label: 'GSC 页', href: `#/gsc/${enc(d)}` }] }, () => gscSection(d)),
     section({ key: 'bing', title: '搜索（Bing）', href: `#/bing/${enc(d)}`, links: [{ label: 'Bing 页', href: `#/bing/${enc(d)}` }] }, () => bingSection(d)),
     section({ key: 'links', title: '外链', href: `#/links?s=${enc(d)}`, links: [{ label: '外链页', href: `#/links?s=${enc(d)}` }] }, async () => linksSection(d)),

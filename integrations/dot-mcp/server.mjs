@@ -18,7 +18,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Inv
 
 const { dirs, ensureDirs } = await import('../../src/config.mjs');
 const { addEntry, readEntry, Index } = await import('../../src/store.mjs');
-const { proposeTask, updateTask, readTask, withFileLock } = await import('../../src/tasks.mjs');
+const { proposeTask, approveTask, rejectTask, updateTask, readTask, withFileLock } = await import('../../src/tasks.mjs');
 const { redact } = await import('../../src/redact.mjs');
 const { projectNames, addProject } = await import('../../src/projects.mjs');
 ensureDirs();
@@ -42,7 +42,9 @@ function safe(v) {
   }
   return raw;
 }
-const summary = t => ({ id: t.id, title: clean(t.title), status: t.status, due: t.due || null, evidence: t.evidence ? clean(t.evidence) : null });
+const summary = t => ({ id: t.id, title: clean(t.title), status: t.status, due: t.due || null, evidence: t.evidence ? clean(t.evidence) : null,
+  ...(t.review_decision ? { review_decision: t.review_decision, reviewed_by: t.reviewed_by || null,
+    reviewed_at: t.reviewed_at || null, review_reason: t.review_reason ? clean(t.review_reason) : null } : {}) });
 const lock = fn => withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', fn);
 function index() { const i = new Index(); i.refresh(); return i; }
 // 正循环：待办/记录可写任意 ops 白名单站；IRMAA 保留历史项目名映射。
@@ -160,7 +162,7 @@ function buildServer() {
     return {site:resolved.domain,entry_id:out.id,duplicate:out.duplicate};
   })));
   mcp.registerTool('propose_followup', spec('Propose an IRMAA follow-up for review',
-    'Create only a proposed task. Never approves it, never starts an automation, and never replaces an already scheduled follow-up.',
+    'Create only a proposed task awaiting review (the user or an agent can approve/reject it). Never starts an automation, and never replaces an already scheduled follow-up.',
     z.object({site:siteArg,key:opKey,title:z.string().trim().min(1).max(60),detail:small,
       acceptance:small,due:dateArg.optional()}).strict(),false),wrap(v=>lock(()=>{
     const resolved = resolveSite(v.site); ensureProject(resolved);
@@ -203,6 +205,39 @@ function buildServer() {
       },{by:actor,what:'MCP added a progress note'});
       return {site:resolved.domain,task:summary(t),duplicate};
   })));
+  // 审批：devin 授权 agent 也可批准/打回等批的待办。带 site 校验（卡必须属于本站项目）、
+  // 必填理由、操作 key 幂等（同 key 同内容重试返回 duplicate，同 key 不同内容报错），批准人记 by（默认 agent，不许冒充“我”）
+  const reviewFollowup = decision => v => lock(() => {
+    const resolved = resolveSite(v.site);
+    const reason = safe(v.reason);
+    const by = (v.by || 'agent').trim();
+    if (by === '我') throw new Error('Agent review must record the agent as approver, not the user.');
+    const mark = candidate(decision + ':' + v.task_id + ':' + v.key, [reason, by]);
+    const raw = readTask(v.task_id);
+    if (!projectMatches(raw.project, resolved)) throw new Error('The requested task is outside this integration.');
+    if (matchesKey(raw.review_op, mark)) {
+      if (raw.review_op !== mark) throw new Error('Operation key already used with a different review.');
+      return { site: resolved.domain, task: summary(raw), duplicate: true };
+    }
+    if (raw.status !== 'proposed') {
+      // 已经按同一结论批/打回过了（比如用户先在页面批了）：重试算 duplicate，不重复记；结论相反才报错
+      const settled = (decision === 'approve' && raw.review_decision === 'approve' && raw.status !== 'dropped')
+        || (decision === 'reject' && raw.review_decision === 'reject' && raw.status === 'dropped');
+      if (settled) return { site: resolved.domain, task: summary(raw), duplicate: true };
+      throw new Error('Task is not awaiting review (status: ' + raw.status + ').');
+    }
+    const fn = decision === 'approve' ? approveTask : rejectTask;
+    const t = fn(v.task_id, { by, reason, op: mark });
+    return { site: resolved.domain, task: summary(t), duplicate: false };
+  });
+  const reviewSchema = z.object({ site: siteArg, task_id: taskIdArg, key: opKey, reason: small,
+    by: z.string().trim().min(1).max(40).optional() }).strict();
+  mcp.registerTool('approve_followup', spec('Approve a proposed follow-up',
+    'Approve a proposed (awaiting-review) task on an ops-allowlisted site so an agent can claim it. Requires a reason; records the approver (by, default "agent"). Idempotent per operation key: retries return duplicate instead of approving twice. Does not claim or start the task.',
+    reviewSchema, false), wrap(reviewFollowup('approve')));
+  mcp.registerTool('reject_followup', spec('Reject a proposed follow-up',
+    'Reject a proposed (awaiting-review) task on an ops-allowlisted site, closing it as not-to-do. Requires a reason; records who rejected it (by, default "agent"). Idempotent per operation key: retries return duplicate instead of rejecting twice.',
+    reviewSchema, false), wrap(reviewFollowup('reject')));
   return mcp;
 }
 function auth(req) {

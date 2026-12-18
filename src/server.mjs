@@ -12,7 +12,7 @@ import { testAi } from './ai.mjs';
 import { modules } from './modules.mjs';
 import { connectStatus, finishGscOAuth, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, kickRegistrySyncs, saveConnect, saveRegistrySite, startConnectSync, startGscOAuth, startSync, syncEnabled, testConnect } from './connect.mjs';
 import { removeMailbox, saveMailbox, testMailboxConnect } from './connect-mail.mjs';
-import { forgetDb, forgetDbCa, saveDb, saveDbCa, sqlText, testDb, testGa4 } from './connect-db.mjs';
+import { forgetDb, forgetDbCa, forgetGa4, saveDb, saveDbCa, sqlText, testDb, testGa4 } from './connect-db.mjs';
 import { autostartOff, autostartOn, autostartStatus } from './autostart.mjs';
 import { gscOverview, gscProjects, gscSite, gscTable } from './gsc.mjs';
 import { bingOverview, bingSite, bingTable } from './bing.mjs';
@@ -235,14 +235,17 @@ function taskRow(t) {
     blocked_reason: full.blocked_reason || null,
     maybe_done: full.maybe_done || null,
     ...(full.site_ref ? { site_ref: full.site_ref } : {}),
-    // 等你批的卡要让你看清做什么、为什么、花多少，才好拍板
+    // 等批的卡要让你看清做什么、为什么、花多少，才好拍板（你或 agent 都可批）
     ...(r.state === 'proposed' ? { context: full.context || '', done_when: full.done_when || null, by: full.log?.[0]?.by || null } : {}),
+    // 审批记录：谁批的/打回的、为什么，卡上显示批准人
+    ...(full.review_decision ? { review_decision: full.review_decision, reviewed_by: full.reviewed_by || null,
+      reviewed_at: full.reviewed_at || null, review_reason: full.review_reason || null } : {}),
   };
 }
 
 function todosView() {
   const today = localDate();
-  // proposed：agent 提的、等你批的，单独一栏，不算进“没做完的待办”
+  // proposed：agent 提的、等批的（你或 agent 都可批），单独一栏，不算进“没做完的待办”
   const groups = { proposed: [], overdue: [], today: [], upcoming: [], undated: [] };
   for (const t of index.openTodos().map(taskRow)) {
     if (t.state === 'proposed') groups.proposed.push(t);
@@ -1029,8 +1032,9 @@ const routes = [
   }],
   ['POST', /^\/api\/connect\/db-ca$/, async ({ body }) => ({ ...saveDbCa(body || {}), status: await connectStatus() })],
   ['DELETE', /^\/api\/connect\/db-ca$/, async () => ({ ...forgetDbCa(), status: await connectStatus() })],
-  // GA4：和 Google 搜索共用服务账号，这里只有试一下
+  // GA4：和 Google 搜索共用服务账号，但要显式启用（试一下即启用）；断开只删启用标记，不动 GSC 密钥
   ['POST', /^\/api\/connect\/ga4\/test$/, async () => ({ result: await testGa4(), status: await connectStatus() })],
+  ['DELETE', /^\/api\/connect\/ga4$/, async () => { const r = forgetGa4(); broadcast('change'); return { ...r, status: await connectStatus() }; }],
   // 开机自动开服务（装到桌面的图标点开就能用）：测试时不碰真实系统
   // 示例：主程序上点“先看看示例”开一份（重新生成），示例里点“关掉示例”退出
   ['GET', /^\/api\/demo$/, () => ({ demo: DEMO })],

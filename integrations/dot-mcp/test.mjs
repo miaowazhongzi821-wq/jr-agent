@@ -60,7 +60,7 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   const call=(name,args)=>c.callTool({name,arguments:args});
   const v={site:'irmaacalc.xyz',version:7,release_date:'2030-03-01',changes:'试点示例发布',verified:'模拟验收通过；此条只写入测试数据。'};
   const names=(await c.listTools()).tools.map(x=>x.name).sort();
-  assert.deepEqual(names,['list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release']);
+  assert.deepEqual(names,['approve_followup','list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release','reject_followup']);
 
   await t.test('snapshot read returns unconfigured data sources without treating them as zero',async()=>{
     const input={site:'irmaacalc.xyz',start_date:'2026-11-18',end_date:'2026-12-15'};
@@ -75,7 +75,7 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
     const base={method:'POST',headers:{'content-type':'application/json','accept':'application/json, text/event-stream'},body:'{}'};
     assert.equal((await fetch(endpoint,base)).status,401);
     assert.equal((await fetch(endpoint,{...base,headers:{...base.headers,authorization:'Bearer '+token,origin:'https://untrusted.example'}})).status,403);
-    assert.ok(!names.some(n=>/delete|shell|deploy|approve|finish/.test(n)));
+    assert.ok(!names.some(n=>/delete|shell|deploy|finish/.test(n)));
     const wrong=await call('list_site_work',{site:'saversmatch.site'});assert.equal(wrong.isError,true);
     const injected=await call('record_site_release',{...v,status:'published',repo:'/tmp/test'});assert.equal(injected.isError,true);
   });
@@ -118,6 +118,40 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
     assert.equal(readTask(id).status,'open');
     const changed=await call('propose_followup',{...q,detail:'Different text'});
     assert.equal(changed.isError,true);
+  });
+  await t.test('agent can approve/reject proposed followups: site check, reason, idempotent, approver recorded',async()=>{
+    const q={site:v.site,key:'review-approve',title:'仅测试：agent 批准',detail:'临时数据。',acceptance:'批准后能领。'};
+    const id=(await call('propose_followup',q)).structuredContent.task.id;
+    assert.equal(readTask(id).status,'proposed');
+    // 越站批不了；理由必填（schema 挡）；不许冒充“我”
+    assert.equal((await call('approve_followup',{site:'saversmatch.site',task_id:id,key:'review-approve-1',reason:'跨站'})).isError,true);
+    assert.equal((await call('approve_followup',{site:v.site,task_id:id,key:'review-approve-1'})).isError,true);
+    assert.equal((await call('approve_followup',{site:v.site,task_id:id,key:'review-approve-1',reason:'冒充',by:'我'})).isError,true);
+    assert.equal(readTask(id).status,'proposed');
+    const a=await call('approve_followup',{site:v.site,task_id:id,key:'review-approve-1',reason:'常规运营项'});
+    assert.ok(!a.isError,JSON.stringify(a));
+    assert.equal(a.structuredContent.duplicate,false);
+    assert.equal(a.structuredContent.task.status,'open');
+    assert.equal(a.structuredContent.task.reviewed_by,'agent');
+    assert.equal(a.structuredContent.task.review_reason,'常规运营项');
+    assert.equal(readTask(id).review_decision,'approve');
+    // 同 key 同内容重试幂等；同 key 不同理由报错；批过再打回报错
+    const retry=await call('approve_followup',{site:v.site,task_id:id,key:'review-approve-1',reason:'常规运营项'});
+    assert.equal(retry.structuredContent.duplicate,true);
+    assert.equal((await call('approve_followup',{site:v.site,task_id:id,key:'review-approve-1',reason:'换个理由'})).isError,true);
+    assert.equal((await call('reject_followup',{site:v.site,task_id:id,key:'review-reject-1',reason:'反悔'})).isError,true);
+    assert.equal(readTask(id).status,'open');
+    // 打回：记录打回人（by 可写 agent 名字），重试幂等，关掉后不能再批
+    const q2={site:v.site,key:'review-reject',title:'仅测试：agent 打回',detail:'临时数据。',acceptance:'打回后关掉。'};
+    const id2=(await call('propose_followup',q2)).structuredContent.task.id;
+    const r=await call('reject_followup',{site:v.site,task_id:id2,key:'review-reject-2',reason:'和现有卡重复',by:'claude'});
+    assert.ok(!r.isError,JSON.stringify(r));
+    assert.equal(r.structuredContent.task.status,'dropped');
+    assert.equal(r.structuredContent.task.reviewed_by,'claude');
+    assert.equal((await call('reject_followup',{site:v.site,task_id:id2,key:'review-reject-2',reason:'和现有卡重复',by:'claude'})).structuredContent.duplicate,true);
+    assert.equal((await call('approve_followup',{site:v.site,task_id:id2,key:'review-approve-2',reason:'改主意'})).isError,true);
+    // 没等批的普通卡不能批
+    assert.equal((await call('approve_followup',{site:v.site,task_id:old.id,key:'review-approve-3',reason:'本来就开着'})).isError,true);
   });
   await t.test('ops allowlist sites can propose followups and record proposed ops results',async()=>{
     await c.close();await stop();

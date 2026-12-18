@@ -47,6 +47,12 @@ test('名单里没有：false；名单读不到或还没读完：null（页面�
   assert.deepEqual(hubParts({ ...ALL, ga4: null }).ga4, { on: null });
 });
 
+test('Plausible / GA4 没配置：整块隐藏，不进没接名单', () => {
+  const p = hubParts({ ...ALL, trafficConfigured: false, ga4Configured: false });
+  assert.deepEqual(p.traffic, { on: false, hidden: true });
+  assert.deepEqual(p.ga4, { on: false, hidden: true });
+});
+
 test('Bing 接上了还在等第一批数：原因说清楚', () => {
   const p = hubParts({ ...ALL, bing: { available: true, sites: [], missing: [{ site: 'a.com', waiting: true }] } });
   assert.equal(p.bing.on, false);

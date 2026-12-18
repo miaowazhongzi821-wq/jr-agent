@@ -63,10 +63,11 @@ agent 干完活写记录，按这个格式（用 --stdin 和单引号 heredoc）
   jot task merge <编号> --into <编号>    两张卡是同一件事，前一张并进后一张
   jot task set <编号> [--done-when …] [--where …] [--repo 路径] [--executor agent|human|either]
                      [--kind do|check|research|decide] [--due 日期] [--wait-until 日期] [--wait-for …]
-                     [--project …] [--title …] [--status open|dropped|proposed]   补字段，传空字符串表示清掉
+                     [--project …] [--title …] [--status open|dropped|proposed] [--by 名字] [--reason 理由]
+                                       补字段，传空字符串表示清掉。等批的卡改 open 是批准、改 dropped 是打回（用户或 agent 都可），--by 记批准人、--reason 记理由
   jot task propose --title "…" --by 名字 [--executor agent] [--kind do] [--repo 路径] [--where …] [--done-when …] [--project …] [--stdin]
-                                       提一件新任务给用户批：状态是“等你批”，用户在待办页点“批准”后才能领，点“不做”就关掉。
-                                       做什么、为什么、价格成本这些细节从 --stdin 读进正文。agent 不能自己把它改成 open
+                                       提一件新任务等批：状态是“等批”，用户或 agent 批准后才能领，打回就关掉。
+                                       做什么、为什么、价格成本这些细节从 --stdin 读进正文。批准/打回用 jot task set <编号> --status open|dropped --by 名字 --reason "理由"，或 MCP 的 approve_followup / reject_followup
   jot todos                            旧名字，等于 jot tasks
 
 经验（以前做同类站学到的坑和打法，从记录里的“经验：”行来，你确认过的排前面）
@@ -301,7 +302,7 @@ function listTasks(idx) {
     .map((t) => ({ t, r: readiness(t) }));
   const groups = [
     ['可以直接做', (x) => x.r.ready],
-    ['agent 提的，等用户批（批了才能领）', (x) => x.r.state === 'proposed'],
+    ['agent 提的，等批（用户或 agent 批了才能领）', (x) => x.r.state === 'proposed'],
     ['可能已完成，等用户确认', (x) => x.t.maybe_done],
     ['有人在做', (x) => x.r.state === 'claimed'],
     ['卡住了', (x) => x.r.state === 'blocked'],
@@ -341,7 +342,8 @@ function showTask(t) {
     ['项目', t.project], ['类型', KIND_CN[t.kind]], ['谁来做', EXECUTOR_CN[t.executor]], ['状态', STATE_CN[r.state]],
     ['在哪', t.where && safe(t.where)], ['仓库', r.repo.path || (r.repo.choices.length ? `没定，候选：${r.repo.choices.join('、')}` : null)],
     ['完成标准', t.done_when && safe(t.done_when)], ['截止', t.due], ['等到', t.wait_until], ['等', t.wait_for && safe(t.wait_for)],
-    ['领取', r.state === 'claimed' ? `${t.claimed_by}，到 ${t.claim_until}` : null], ['卡在', t.blocked_reason && safe(t.blocked_reason)],
+    ['领取', r.state === 'claimed' ? `${t.claimed_by}，到 ${t.claim_until}` : null],
+    ['审批', t.review_decision ? `${t.reviewed_by || ''} ${t.review_decision === 'approve' ? '批准' : '打回'}${t.review_reason ? `：${safe(t.review_reason)}` : ''}` : null], ['卡在', t.blocked_reason && safe(t.blocked_reason)],
     ['可能已完成', t.maybe_done && `“${safe(t.maybe_done.evidence)}”（记录 ${t.maybe_done.entry_id}）`],
     ['做完', t.status === 'done' ? `${t.done_at} ${t.done_by || ''}：${safe(t.evidence || '')}` : null],
     ['缺', r.missing.length ? r.missing.join('、') : null], ['能直接做', r.ready ? '能' : '不能'], ['来源记录', t.sources.join(' ')],
@@ -368,7 +370,7 @@ function taskCmd(idx) {
       return fail(e.message, false);
     }
   }
-  // agent 提一件新任务，等用户在待办页点“批准”。细节（做什么、为什么、花多少）用 --stdin 写进正文
+  // agent 提一件新任务，等批（用户或 agent 都可批）。细节（做什么、为什么、花多少）用 --stdin 写进正文
   if (sub === 'propose') {
     const context = flags.stdin ? fs.readFileSync(0, 'utf8') : flags.context;
     const fields = { title: flags.title, context, project: flags.project, kind: flags.kind, executor: flags.executor, where: flags.where, repo: flags.repo, done_when: flags['done-when'], due: flags.due };
@@ -405,7 +407,7 @@ function taskCmd(idx) {
       const map = { title: 'title', project: 'project', kind: 'kind', executor: 'executor', where: 'where', repo: 'repo', 'done-when': 'done_when', due: 'due', 'wait-until': 'wait_until', 'wait-for': 'wait_for', status: 'status' };
       const fields = {};
       for (const [flag, key] of Object.entries(map)) if (flag in flags) fields[key] = flags[flag] ?? '';
-      return run(() => setTask(id, fields, { by: by || 'cli' }));
+      return run(() => setTask(id, fields, { by: by || 'cli', reason: flags.reason }));
     }
     default:
       fail(`不认识 task ${sub}，看 jot help`, false);

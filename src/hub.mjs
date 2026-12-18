@@ -12,6 +12,7 @@ import { gscOverview } from './gsc.mjs';
 import { bingOverview } from './bing.mjs';
 import { domainProjects } from './projects.mjs';
 import { siteTags, tagsLine } from './sitetags.mjs';
+import { ga4Configured, plausibleConfigured } from './connect-files.mjs';
 
 const GA4_WAIT = 1500;
 
@@ -23,7 +24,7 @@ const within = (p, ms) => Promise.race([p.catch(() => null), new Promise((ok) =>
  * 纯函数，方便测：traffic 是 Plausible 名单，ga4 是 ga4Properties() 的结果，gsc、bing 是各自 overview 的结果；
  * 读不到的传 null，还没读完的传 undefined
  */
-export function hubParts({ domain, stats, traffic, ga4, gsc, bing }) {
+export function hubParts({ domain, stats, traffic, ga4, gsc, bing, trafficConfigured = true, ga4Configured: ga4OnConfigured = true }) {
   const biz = stats ? { on: true } : { on: false, why: '站点档案里没写它的业务库（stats）' };
   const part = (on, why) => (on === null ? { on: null } : on ? { on: true } : { on: false, why });
   const has = (list, key = 'site') => (Array.isArray(list) ? list.some((x) => x?.[key] === domain) : null);
@@ -34,8 +35,9 @@ export function hubParts({ domain, stats, traffic, ga4, gsc, bing }) {
   return {
     orders: biz,
     data: biz,
-    traffic: part(traffic ? has(traffic, 'domain') : null, 'Plausible 里没有这个站'),
-    ga4: part(ga4On, 'GA4 里没有这个站的媒体资源'),
+    // 没配置的可选来源整块隐藏（hidden），不进“没接的”名单，也不拉数
+    traffic: trafficConfigured ? part(traffic ? has(traffic, 'domain') : null, 'Plausible 里没有这个站') : { on: false, hidden: true },
+    ga4: ga4OnConfigured ? part(ga4On, 'GA4 里没有这个站的媒体资源') : { on: false, hidden: true },
     gsc: part(gsc?.available ? has(gsc.sites) : null, 'GSC 归档里没有这个站（多半是只读账号没加进它的 GSC）'),
     bing: part(bingOn, bingWait ? 'Bing 已经接上，还在等第一批数' : 'Bing 归档里没有这个站'),
     works: biz,
@@ -73,9 +75,11 @@ export async function siteHub(raw, pair = null) {
   }
   if (!reg) throw Object.assign(new Error(`站点档案里没有 ${raw}`), { status: 404 });
   const d = reg.domain;
+  const trafficConfigured = plausibleConfigured();
+  const ga4OnConfigured = ga4Configured();
   const [traffic, ga4, gsc, bing] = await Promise.all([
-    listTrafficSites().catch(() => null),
-    within(ga4Properties(), GA4_WAIT),
+    trafficConfigured ? listTrafficSites().catch(() => null) : null,
+    ga4OnConfigured ? within(ga4Properties(), GA4_WAIT) : null,
     gscOverview({ range: '7d', coverage: true }).catch(() => null),
     bingOverview({ range: '7d', coverage: true }).catch(() => null),
   ]);
@@ -91,7 +95,7 @@ export async function siteHub(raw, pair = null) {
     ...(reg.gfs ? { gfs: reg.gfs, gfsOnly: reg.gfsOnly === true } : {}),
     search: { gsc: hubSearchEvidence('gsc', d, gsc), bing: hubSearchEvidence('bing', d, bing) },
     ops: await hubOps(reg.gfs),
-    parts: hubParts({ domain: d, stats: reg.stats, traffic, ga4, gsc, bing }),
+    parts: hubParts({ domain: d, stats: reg.stats, traffic, ga4, gsc, bing, trafficConfigured, ga4Configured: ga4OnConfigured }),
   };
 }
 

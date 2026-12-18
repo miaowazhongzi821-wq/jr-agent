@@ -7,7 +7,7 @@ import path from 'node:path';
 import { backlinksFile } from './backlinks.mjs';
 import { bingFile } from './bing.mjs';
 import { BUTLER, config } from './config.mjs';
-import { ga4Source, KEYS, plausibleSource, siteStatsSource } from './connect-files.mjs';
+import { ga4Configured, KEYS, plausibleConfigured, siteStatsSource } from './connect-files.mjs';
 import { gscFile } from './gsc.mjs';
 import { mailArchiveScript, mailFile, zohoArchiveScript } from './mail.mjs';
 import { cardsFile } from './orders.mjs';
@@ -24,7 +24,6 @@ const exists = (p) => {
 };
 // 和 sites.mjs、ga4.mjs 里找脚本的位置一样
 const siteStats = () => siteStatsSource().file;
-const ga4 = () => ga4Source().file;
 
 // 站点、Plausible、Google 搜索、Bing、GA4、业务库在“接数据”页一步一步接；别的照说明手动接
 const CONNECT = '#/connect';
@@ -36,15 +35,14 @@ export function sources() {
   try {
     sites = registrySites().length;
   } catch {}
-  const plausible = plausibleSource().file;
   const workspace = readWorkspaceSettings();
   const gfsConfigured = workspace?.status === 'ready' && workspace.gfs?.endpointConfigured && workspace.gfs?.tokenConfigured;
   return {
     gfsPVUV: { on: !!gfsConfigured, selected: gfsConfigured ? (workspace.ops?.sites?.length || 0) : 0, name: 'GFS PVUV', how: '在 GFS 与自动化里保存只读连接和站点范围', link: '#/settings?section=workspace' },
     registry: { on: sites > 0, name: '站点', how: '在“接数据”页加上你的网站（填域名就行）', link: `${CONNECT}?to=sites` },
     siteStats: { on: exists(siteStats()), name: '业务库（注册、付费、生成）', how: '在“接数据”页给各站的 Supabase 建一个只读账号，填上连接串', link: `${CONNECT}?to=db` },
-    plausible: { on: exists(plausible), name: 'Plausible 访客', how: '在“接数据”页填上 Plausible 的 Stats API 密钥', link: `${CONNECT}?to=plausible` },
-    ga4: { on: exists(ga4()), name: 'GA4', how: '和 Google 搜索共用服务账号：在“接数据”页启用两个 GA4 的 API，再把服务账号加成 GA4 的查看者', link: `${CONNECT}?to=ga4` },
+    plausible: { on: plausibleConfigured(), name: 'Plausible 访客', how: '在“接数据”页的可选数据源里展开 Plausible，填上 Stats API 密钥', link: `${CONNECT}?to=plausible` },
+    ga4: { on: ga4Configured(), name: 'GA4', how: '在“接数据”页的可选数据源里展开 GA4 并显式启用（和 Google 搜索共用服务账号，GSC 的 OAuth 不覆盖 GA4）；光有 GSC 密钥不算接了 GA4', link: `${CONNECT}?to=ga4` },
     gsc: { on: exists(gscFile()) || exists(KEYS.gsc), name: 'Google 搜索（GSC）', how: '在“接数据”页上传 Google 服务账号的 JSON 密钥，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=gsc` },
     bing: { on: exists(bingFile()) || exists(KEYS.bing), name: 'Bing 搜索', how: '在“接数据”页填上 Bing Webmaster 的 API Key，inf-agent 会定时把数据存到本机', link: `${CONNECT}?to=bing` },
     orders: { on: exists(siteStats()) || exists(cardsFile()), name: '订单', how: '订单从业务库读：在“接数据”页接上业务库，再执行“订单”那份 SQL（shipany 模板才有金额；mksaas 模板的库里没有）', link: `${CONNECT}?to=db` },
@@ -81,6 +79,7 @@ export function modules() {
     tabs[tab] = { on, show: (on || c.showAll) && !hidden.has(tab), needs };
   }
   for (const tab of hidden) if (!tabs[tab]) tabs[tab] = { on: true, show: false, needs: [] };
-  const subs = Object.fromEntries(Object.entries(SUB_NEEDS).map(([k, s]) => [k, { on: src[s].on, show: src[s].on || c.showAll }]));
+  // Plausible / GA4 没配置就连子项都不显示（showAll 也不放）：没接的可选来源不该占导航、更不该报错
+  const subs = Object.fromEntries(Object.entries(SUB_NEEDS).map(([k, s]) => [k, { on: src[s].on, show: ['plausible', 'ga4'].includes(k) ? src[s].on : src[s].on || c.showAll }]));
   return { tabs, subs, sources: src, showAll: c.showAll, keepVisible: process.env.JOT_WORKSPACE_MODE === 'gfs', hiddenTabs: [...hidden] };
 }

@@ -103,3 +103,9 @@
 .cn-coverage ul { list-style: none; margin: 6px 0 0; padding: 0; }
 .cn-coverage li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 4px 0; }
 .cn-coverage time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* 可选数据源（Plausible / GA4 未配置时）：收起来，不占卡片、不报错 */
+.cn-optional > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; color: var(--ink); }
+.cn-optional > summary span { font-size: 12.5px; color: var(--ink-3); }
+.cn-optional[open] > summary { margin-bottom: 14px; }
+.cn-optional .cn-card { box-shadow: none; }

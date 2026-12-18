@@ -18,11 +18,12 @@ export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
 export const KIND_CN = { do: '执行', check: '检查', research: '调研', decide: '拍板' };
 export const EXECUTOR_CN = { agent: 'agent', human: '只有你能做', either: '谁都行' };
-export const STATE_CN = { proposed: '等你批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
+export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
 const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources', 'site_ref', 'site_request_id',
-  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into', 'log'];
+  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
+  'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'log'];
 const LOG_MAX = 60;
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -91,7 +92,7 @@ export function updateTask(id, fn, { by = '我', what, now = new Date() } = {}) 
     const t = readTask(id);
     if (fn(t) === false) return t;
     t.updated_at = localIso(now);
-    if (what) pushLog(t, by, what, now);
+    if (what) pushLog(t, by, typeof what === 'function' ? what() : what, now);
     writeAtomic(taskPath(id), toFile(t));
     return t;
   });
@@ -213,7 +214,7 @@ export function readiness(t, { now = new Date() } = {}) {
 function whyNot(t, r) {
   if (r.state === 'done') return '已经做完了';
   if (r.state === 'dropped') return '用户说这件不做了';
-  if (r.state === 'proposed') return '这件是 agent 提的，还在等用户批准，批了才能领';
+  if (r.state === 'proposed') return '这件是 agent 提的，还在等批（用户或 agent 都可批），批了才能领';
   if (r.state === 'blocked') return `卡住了：${t.blocked_reason || '没写原因'}。等用户处理，或者用 jot task set ${t.id} --status open 放回去`;
   if (t.executor === 'human') return '这件只有用户本人能做。能帮忙准备的（查资料、整理信息），用 jot task note 写进卡里';
   if (t.kind === 'decide') return '这件要用户拍板。能帮忙准备的，用 jot task note 写进卡里';
@@ -307,7 +308,7 @@ export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) 
   const ev = String(evidence || '').trim();
   if (ev.length < 4) throw bad('要带证据才能交验收：--evidence "提交号 / 线上地址 / 要用户看哪里"');
   const t0 = readTask(id);
-  if (['done', 'dropped', 'proposed'].includes(t0.status)) throw bad(t0.status === 'proposed' ? '这件还在等用户批准' : '这张卡已经关了');
+  if (['done', 'dropped', 'proposed'].includes(t0.status)) throw bad(t0.status === 'proposed' ? '这件还在等批（用户或 agent 都可批）' : '这张卡已经关了');
   if (taskState(t0, now) === 'claimed' && t0.claimed_by !== by) throw bad(`${t0.claimed_by} 领着这件，${hm(t0.claim_until)} 前让它交`, 409);
   const source = ['codex', 'claude', 'grok'].includes(by) ? by : 'cli';
   const out = addEntry({
@@ -384,7 +385,7 @@ export function mergeTask(fromId, intoId, { by = '我', now = new Date() } = {})
 }
 
 /** 补字段。空字符串表示清掉。agent 查到了仓库、完成标准，或者确认等的事已经发生，都用这个 */
-export function setTask(id, fields, { by = '我', now = new Date() } = {}) {
+export function setTask(id, fields, { by = '我', reason, now = new Date() } = {}) {
   const patch = {};
   const changed = [];
   for (const [k, raw] of Object.entries(fields)) {
@@ -429,7 +430,7 @@ export function setTask(id, fields, { by = '我', now = new Date() } = {}) {
         break;
       }
       case 'status':
-        if (!['open', 'dropped', 'proposed'].includes(v)) throw bad('status 只能改成 open（放回去）、dropped（不做了）或 proposed（改回等用户批）；做完用 jot task done');
+        if (!['open', 'dropped', 'proposed'].includes(v)) throw bad('status 只能改成 open（放回去 / 批准等批的卡）、dropped（不做了 / 打回等批的卡）或 proposed（改回等批）；做完用 jot task done');
         patch.status = v;
         break;
       default:
@@ -438,24 +439,31 @@ export function setTask(id, fields, { by = '我', now = new Date() } = {}) {
     changed.push(k);
   }
   if (!changed.length) throw bad('没有要改的字段');
+  let what = `改了 ${changed.join('、')}`;
   return updateTask(id, (t) => {
-    // 等批的卡只有用户（页面上的“我”）能放行，agent 不能自己 set --status open 绕过去
-    if (t.status === 'proposed' && patch.status === 'open' && by !== '我') throw bad('这件还在等用户批准，agent 不能自己改成 open', 409);
+    // 等批的卡用户和 agent 都能批/打回（devin 授权）：set --status open 是批准、dropped 是打回，
+    // 批准人记 by、理由记 reason，页面上能看到是谁批的
+    if (t.status === 'proposed' && (patch.status === 'open' || patch.status === 'dropped')) {
+      markReview(t, patch.status === 'open' ? 'approve' : 'reject', { by, reason, now });
+      what = patch.status === 'open' ? `批准了${reason ? `：${String(reason).slice(0, 200)}` : ''}` : `打回，不做${reason ? `：${String(reason).slice(0, 200)}` : ''}`;
+    } else if (patch.status === 'proposed') {
+      for (const k of REVIEW_KEYS) delete t[k]; // 改回等批：上一轮审批记录清掉，等重新批
+    }
     Object.assign(t, patch);
     if (patch.status) for (const k of ['blocked_reason', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence']) delete t[k];
-  }, { by, what: `改了 ${changed.join('、')}`, now });
+  }, { by, what: () => what, now });
 }
 
-// ---------- agent 提的任务：先等用户批 ----------
+// ---------- agent 提的任务：先等批（用户或 agent 都可批） ----------
 
 /**
- * agent 直接提一张卡（不经记录整理），状态是“等你批”：页面待办最上面一栏，用户点“批准”才变成没开始、能领，
- * 点“不做”就关掉。字段规矩和 jot task set 一样，复用 setTask 的校验
+ * agent 直接提一张卡（不经记录整理），状态是“等批”：页面待办最上面一栏，用户或 agent 批准才变成没开始、能领，
+ * 打回（点“不做”）就关掉。字段规矩和 jot task set 一样，复用 setTask 的校验
  */
 export function proposeTask(fields, { by = 'cli', now = new Date() } = {}) {
   const title = line(fields.title, 60);
   if (!title) throw bad('要写标题：--title "……"');
-  const card = createTask({ title, status: 'proposed', context: String(fields.context || '').trim().slice(0, 4000) }, { by, what: '提出来，等用户批', now });
+  const card = createTask({ title, status: 'proposed', context: String(fields.context || '').trim().slice(0, 4000) }, { by, what: '提出来，等批', now });
   const rest = {};
   for (const k of ['project', 'kind', 'executor', 'where', 'repo', 'done_when', 'due']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
@@ -467,18 +475,33 @@ export function proposeTask(fields, { by = 'cli', now = new Date() } = {}) {
   }
 }
 
-export function approveTask(id, { by = '我', now = new Date() } = {}) {
+// 审批记录：谁批的/打回的、什么时候、为什么。op 是 MCP 幂等标记（重试同 key 不重复批），页面不显示
+const REVIEW_KEYS = ['review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op'];
+function markReview(t, decision, { by, reason, op, now }) {
+  t.review_decision = decision;
+  t.reviewed_by = by;
+  t.reviewed_at = localIso(now);
+  const why = String(reason || '').trim().slice(0, 500);
+  if (why) t.review_reason = why; else delete t.review_reason;
+  if (op) t.review_op = op; else delete t.review_op;
+}
+
+/** 批准等批的卡：用户（页面上的“我”）和 agent 都可批，批准人记 by，理由记 reason */
+export function approveTask(id, { by = '我', reason, op, now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
     t.status = 'open';
-  }, { by, what: '批准了', now });
+    markReview(t, 'approve', { by, reason, op, now });
+  }, { by, what: `批准了${reason ? `：${String(reason).slice(0, 200)}` : ''}`, now });
 }
 
-export function rejectTask(id, { by = '我', now = new Date() } = {}) {
+/** 打回等批的卡：关掉不做，打回人记 by，理由记 reason */
+export function rejectTask(id, { by = '我', reason, op, now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
     t.status = 'dropped';
-  }, { by, what: '没批，不做', now });
+    markReview(t, 'reject', { by, reason, op, now });
+  }, { by, what: `打回，不做${reason ? `：${String(reason).slice(0, 200)}` : ''}`, now });
 }
 
 // ---------- 自动整理：新建、合并、关闭 ----------

@@ -213,8 +213,9 @@ function dueLabel(due) {
 // 待办就是任务卡（T-0042）：后面的小字说它现在在等什么、谁在做、能不能交给 agent、还缺什么
 function taskChips(t) {
   if (t.done) return '';
-  if (t.state === 'proposed') return '<span class="tchip ask">等你批</span>';
+  if (t.state === 'proposed') return '<span class="tchip ask" title="你或 agent 都可批">等批</span>';
   const c = [];
+  if (t.review_decision === 'approve' && t.reviewed_by) c.push(`<span class="tchip ok" title="${esc([t.review_reason, t.reviewed_at && String(t.reviewed_at).slice(0, 10)].filter(Boolean).join(' · '))}">${esc(t.reviewed_by === '我' ? '你' : t.reviewed_by)}批的</span>`);
   if (t.maybe_done) c.push(`<span class="tchip maybe" title="${esc(t.maybe_done.evidence)}">可能已完成</span>`);
   if (t.state === 'claimed') c.push(`<span class="tchip run">${esc(t.claimed_by || 'agent')} 在做</span>`);
   else if (t.state === 'blocked') c.push(`<span class="tchip bad" title="${esc(t.blocked_reason || '')}">卡住了</span>`);
@@ -362,7 +363,7 @@ document.addEventListener('focusin', (ev) => {
 });
 
 // ---------- 左侧栏 ----------
-// 没做完几件：和待办页那一格同一个数。等你批的还没答应做，不算在里面，另外写
+// 没做完几件：和待办页那一格同一个数。等批的还没答应做，不算在里面，另外写
 const todoTotal = (o) => o.todos.overdue.length + o.todos.today.length + o.todos.upcoming.length + o.todos.undated.length;
 const RECENT_FOLD = 'jot-recent-fold-v1';
 const IMG_ICON = '<svg viewBox="0 0 16 16" aria-label="带图片"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1"/><path d="m3 11.5 3-2.5 2 1.5 2.5-2.5 2.5 2.5"/></svg>';
@@ -431,6 +432,9 @@ function applyModules(o) {
   const m = o.modules;
   if (!m) return;
   tvGfsDefault = m.sources?.gfsPVUV?.on === true;
+  tvConfigured = { gfs: tvGfsDefault, plausible: m.sources?.plausible?.on === true, ga4: m.sources?.ga4?.on === true, gsc: m.sources?.gsc?.on === true, bing: m.sources?.bing?.on === true };
+  // Plausible / GA4 没配置就不在导航里出现（GA4 光有 GSC 密钥不算配置，服务端已判好）
+  document.querySelectorAll('#tabs [data-src="plausible"], #tabs [data-src="ga4"]').forEach((a) => { a.hidden = !tvConfigured[a.dataset.src]; });
   const hidden = new Set(m.hiddenTabs || []);
   document.querySelectorAll('#tabs [data-tab]').forEach((a) => {
     const key = a.dataset.tab;
@@ -541,7 +545,7 @@ async function paintHome() {
   paintInfStart(o);
   meta.innerHTML = `<div class="home-stats">
       <a href="#/day">今天记了 <b>${day.entries.length}</b> 条</a>
-      <a href="#/todos">待办 <b>${todoTotal(o)}</b> 件${o.todos.overdue.length ? `<span class="over">，${o.todos.overdue.length} 件过期</span>` : ''}${o.todos.proposed?.length ? `<span class="over">，${o.todos.proposed.length} 件等你批</span>` : ''}</a>
+      <a href="#/todos">待办 <b>${todoTotal(o)}</b> 件${o.todos.overdue.length ? `<span class="over">，${o.todos.overdue.length} 件过期</span>` : ''}${o.todos.proposed?.length ? `<span class="over">，${o.todos.proposed.length} 件等批</span>` : ''}</a>
       ${o.focus?.active ? `<a href="#/focus">主线 <b>${o.focus.active}</b> 件在推进${o.focus.verify ? `<span class="now">，${o.focus.verify} 件等你验证</span>` : ''}</a>` : ''}
       ${sop.daily.length ? `<a href="#/day">今天的 SOP <b>${sopDone}</b>/${sop.daily.length}</a>` : ''}
     </div>
@@ -1798,7 +1802,7 @@ async function renderSopHistory() {
 }
 
 // ---------- 待办 ----------
-// 上面是看板：五格（没做完、等你批、已过期、近期到期、可能做完了）、还没做完的是哪几周记下的、各项目；
+// 上面是看板：五格（没做完、等批、已过期、近期到期、可能做完了）、还没做完的是哪几周记下的、各项目；
 // 下面是列表，一组一个面板，一组先放 40 件，多的点“再看”。点格子、项目、上面的切换只看那一部分（不重新读数）。
 const TD_PAGE = 40;
 const TD_KINDS = [
@@ -1818,7 +1822,7 @@ const tdWho = (x) => {
   if (k === 'ready' || k === 'run') return 'agent';
   return k === 'you' || k === 'block' || (x.due && x.due <= today()) ? 'you' : '';
 };
-const TD_SECS = [['ask', '等你批', 'now'], ['maybe', '可能做完了，等你确认', 'over'], ['over', '已过期', 'over'], ['today', '今天', 'now'], ['upcoming', '接下来', ''], ['undated', '没定日期', '']];
+const TD_SECS = [['ask', '等批，你或 agent 都可批', 'now'], ['maybe', '可能做完了，等你确认', 'over'], ['over', '已过期', 'over'], ['today', '今天', 'now'], ['upcoming', '接下来', ''], ['undated', '没定日期', '']];
 
 async function renderTodos() {
   state.route = { name: 'todos' };
@@ -1861,7 +1865,7 @@ function paintTodoPage(o = state.overview) {
   const tile = (sec, x) => ({ ...x, act: `data-td-sec="${sec}"`, on: T.sec === sec });
   const tiles = kbTiles([
     tile('all', { label: '没做完', value: kbN(all.length), unit: '件', sub: `agent 能接 <b>${kinds.ready}</b> · 在等 <b>${kinds.wait}</b> · 你来做 <b>${kinds.you}</b>`, mix: TD_KINDS.map(([k, name, c]) => ({ v: kinds[k], c, name })) }),
-    tile('ask', { label: '等你批', value: kbN(asks.length), unit: '件', tone: asks.length ? 'now' : 'dim', sub: 'agent 提的，批了才能领' }),
+    tile('ask', { label: '等批', value: kbN(asks.length), unit: '件', tone: asks.length ? 'now' : 'dim', sub: 'agent 提的，你或 agent 都可批，批了才能领' }),
     tile('over', { label: '已过期', value: kbN(t.overdue.length), unit: '件', tone: t.overdue.length ? 'over' : 'dim', sub: firstOver ? `最早 ${esc(shortDay(firstOver))} 到期` : '没有过期的' }),
     tile('upcoming', { label: '有日期的', value: kbN(soon), unit: '件', sub: `今天 <b>${t.today.length}</b> · 接下来 <b>${t.upcoming.length}</b>` }),
     tile('maybe', { label: '可能做完了', value: kbN(maybe.length), unit: '件', tone: maybe.length ? '' : 'dim', sub: maybe.length ? '记录里说做完了，等你点一下' : '没有' }),
@@ -1918,7 +1922,7 @@ function paintTodoPage(o = state.overview) {
       ${x.done_when ? `<div class="td-dw">完成标准：${esc(x.done_when)}</div>` : ''}
       ${x.context ? `<details class="kb-fold"><summary>做什么、花多少、为什么</summary><div class="tctx">${esc(x.context)}</div></details>` : ''}
       <a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.by ? ` · ${esc(SOURCE[x.by] || x.by)} 提的` : ''}</a></div>
-      <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
+      <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
     </div>`;
   const draw = { ask: askCard, maybe: maybeCard };
   const want = T.sec === 'all' ? TD_SECS : TD_SECS.filter(([k]) => k === T.sec || (T.sec === 'upcoming' && k === 'today'));
@@ -1937,7 +1941,7 @@ function paintTodoPage(o = state.overview) {
   const whoChip = T.who ? `<button type="button" class="od-fc" data-td-who>只看${esc(PJ_WHO[T.who])}的<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
 
   const lede = !all.length && !asks.length ? '都做完了。'
-    : `<b>${kbN(all.length)}</b> 件没做完${t.overdue.length ? `，<b class="over">${t.overdue.length}</b> 件过期` : ''}${asks.length ? `，<b>${asks.length}</b> 件等你批` : ''}。`;
+    : `<b>${kbN(all.length)}</b> 件没做完${t.overdue.length ? `，<b class="over">${t.overdue.length}</b> 件过期` : ''}${asks.length ? `，<b>${asks.length}</b> 件等批` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>待办</h1></div><p class="lede">${lede}</p></div>
     ${workspacePanelNav('todos')}
     <div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div>
@@ -2106,7 +2110,7 @@ function pjNeeds(o) {
   };
   const TAG = { run: (x) => `${x.claimed_by || 'agent'} 在做`, block: () => '卡住了', wait: () => '在等', miss: () => '缺信息' };
   const put = (n, who, x, rank, tag = '') => n[who].push({ id: x.id, tick: x.state !== 'proposed' && !x.maybe_done, text: x.text, due: x.due || null, captured: x.captured || '', rank, tag });
-  for (const x of o.todos.proposed || []) put(get(x.project || PJ_NONE), 'you', x, 2, '等你批');
+  for (const x of o.todos.proposed || []) put(get(x.project || PJ_NONE), 'you', x, 2, '等批');
   for (const x of [...o.todos.overdue, ...o.todos.today, ...o.todos.upcoming, ...o.todos.undated]) {
     const n = get(x.project || PJ_NONE);
     const k = tdKind(x);
@@ -2497,7 +2501,7 @@ const PJ_DAY_MAX = 6; // 一天先摆几件
 const PJ_GIT_MAX = 4;
 const pjFold = (key, summary, body, cls = 'kb-fold') => `<details class="${cls}" data-pj-k="${esc(key)}"><summary>${summary}</summary>${body}</details>`;
 
-/** 等你做的一件：能勾的直接勾，等你批、等你确认的去待办页点 */
+/** 等你做的一件：能勾的直接勾，等批、等你确认的去待办页点 */
 const pjTick = (t, name) => (t.tick === false
   ? `<a class="pj-tk" href="#/todos?pj=${encodeURIComponent(name)}&who=you"><i></i><span class="txt">${esc(t.text)}${pjTag(t)}</span></a>`
   : `<label class="todo pj-tk" data-stop><input class="check" type="checkbox" data-task="${esc(t.id)}" aria-label="完成"><span class="txt">${esc(t.text)}${pjTag(t)}</span></label>`);
@@ -3392,17 +3396,33 @@ function tvFilter() {
 /** 流量页看哪个来源：Plausible 的访客、GA4，或 GSC / Bing 的搜索。记在本机，链接里带 ?src= 的以链接为准 */
 const TV_SRCS = [['gfs', 'GFS PVUV'], ['plausible', 'Plausible 访客'], ['ga4', 'GA4 分析'], ['gsc', 'GSC 搜索'], ['bing', 'Bing 搜索']];
 let tvGfsDefault;
+let tvConfigured = null; // 各来源配没配（服务端判定）；null 是还没读到，Plausible/GA4 先不露面
+const tvSrcOn = (k) => !['plausible', 'ga4'].includes(k) || tvConfigured?.[k] === true;
+const tvVisibleSrcs = () => TV_SRCS.filter(([k]) => tvSrcOn(k));
 const tvRememberedSrc = () => {
   try {
     const v = localStorage.getItem('jot.tvSrc');
     return TV_SRCS.some(([k]) => k === v) ? v : null;
   } catch { return null; }
 };
-const tvSrc = () => tvRememberedSrc() || (tvGfsDefault ? 'gfs' : 'plausible');
+// 记住的是没配置的 Plausible/GA4 就不算数，退回已配置的来源，不打开一个只会报错的页
+const tvSrc = () => {
+  const remembered = tvRememberedSrc();
+  if (remembered && tvSrcOn(remembered)) return remembered;
+  if (tvGfsDefault || tvConfigured?.gfs) return 'gfs';
+  if (tvConfigured?.plausible) return 'plausible';
+  if (tvConfigured?.gsc) return 'gsc';
+  if (tvConfigured?.bing) return 'bing';
+  if (tvConfigured?.ga4) return 'ga4';
+  return 'gfs';
+};
 async function tvLoadDefault() {
-  if (tvRememberedSrc() || typeof tvGfsDefault === 'boolean') return;
-  try { tvGfsDefault = (await api('/api/settings'))?.modules?.sources?.gfsPVUV?.on === true; }
-  catch { /* Temporary status failure does not prevent explicitly selecting GFS. */ }
+  if (tvConfigured) return;
+  try {
+    const src = (await api('/api/settings'))?.modules?.sources || {};
+    tvGfsDefault = src.gfsPVUV?.on === true;
+    tvConfigured = { gfs: tvGfsDefault, plausible: src.plausible?.on === true, ga4: src.ga4?.on === true, gsc: src.gsc?.on === true, bing: src.bing?.on === true };
+  } catch { /* Temporary status failure does not prevent explicitly selecting GFS. */ }
 }
 const tvSetSrc = (src) => {
   try {
@@ -3504,7 +3524,7 @@ document.addEventListener('click', (ev) => {
   }
 });
 /** 流量页的标题：标题右边是来源开关 */
-const tvHead = (src, lede) => `<div class="page-head"><div class="ph-title"><h1>流量</h1><div class="seg tv-srcsw" role="group" aria-label="看哪个来源">${TV_SRCS.map(([k, label]) => `<button data-tv-src="${k}"${k === src ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div></div>${lede ? `<p class="lede">${lede}</p>` : ''}</div>`;
+const tvHead = (src, lede) => `<div class="page-head"><div class="ph-title"><h1>流量</h1><div class="seg tv-srcsw" role="group" aria-label="看哪个来源">${tvVisibleSrcs().map(([k, label]) => `<button data-tv-src="${k}"${k === src ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</div></div>${lede ? `<p class="lede">${lede}</p>` : ''}</div>`;
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('[data-tv-src]');
   if (!b || b.classList.contains('on')) return;
@@ -3648,7 +3668,7 @@ function tvPaintGfs(panel, { rows, unavailable, failed, denied, configured }) {
   const withDomain = rows.filter(row => row.domain);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区';
   panel.innerHTML = `<h2 class="pj-g">GFS PVUV<small>只读</small></h2>
-    <p class="pj-hidden">这是 GFS 的浏览与访客统计，不计入 Google、Bing、Plausible 或 GA4。选一个站直接看数据；时间按你的时区（${esc(tz)}）显示。</p>
+    <p class="pj-hidden">这是 GFS 的浏览与访客统计，不计入 Google、Bing 搜索点击。选一个站直接看数据；时间按你的时区（${esc(tz)}）显示。</p>
     ${withDomain.length ? `<div class="dv-bar tv-tbar">
       <div class="tv-left"><label>站点 <select data-tv-gfs-site aria-label="选择 GFS 站点">${withDomain.map((row, i) =>
         `<option value="${i}">${esc(row.label)}（${esc(row.domain)}）</option>`).join('')}</select></label></div>
@@ -3746,7 +3766,7 @@ function renderGfsTraffic() {
     if (!status.isConnected) return;
     const config = d?.modules?.sources || {};
     $('.pj-hidden',status).remove();
-    for (const [key,label] of TV_SRCS.filter(([key]) => key !== 'gfs')) {
+    for (const [key,label] of TV_SRCS.filter(([key]) => key !== 'gfs' && !(['plausible','ga4'].includes(key) && !config[key]?.on))) {
       const row = document.createElement('p'); row.className = 'pj-hidden';
       const link = document.createElement('a'); link.href = '#/connect?to=' + key;
       const source = config[key]; link.textContent = source?.on ? '核对' : '查看配置';
@@ -5607,10 +5627,19 @@ async function navigate() {
         tvSetSrc(src);
         history.replaceState(null, '', '#/traffic');
       }
+      if (r.arg) {
+        await tvLoadDefault();
+        // Plausible 没配置时单站访客页只会报错，回这个站的总表
+        if (tvConfigured && !tvConfigured.plausible) { location.hash = `#/site/${encodeURIComponent(r.arg)}`; return; }
+      }
       await (r.arg ? renderTrafficSite(r.arg) : renderTraffic());
     } else if (r.name === 'gsc') await (r.arg ? renderGscSite(r.arg, r.q) : (location.hash = '#/traffic?src=gsc'));
     else if (r.name === 'bing') await (r.arg ? renderBingSite(r.arg, r.q) : (location.hash = '#/traffic?src=bing'));
-    else if (r.name === 'ga4') await (r.arg ? renderGa4Site(r.arg, r.q) : (location.hash = '#/traffic?src=ga4'));
+    else if (r.name === 'ga4') {
+      await tvLoadDefault();
+      if (tvConfigured && !tvConfigured.ga4) location.hash = r.arg ? `#/site/${encodeURIComponent(r.arg)}` : '#/traffic';
+      else await (r.arg ? renderGa4Site(r.arg, r.q) : (location.hash = '#/traffic?src=ga4'));
+    }
     else if (r.name === 'sop') await renderSopHistory();
     else if (r.name === 'styles') renderStyles();
     else if (r.name === 'archive') await renderArchive(r.q);

@@ -242,7 +242,7 @@ function stModulesCard(d) {
     const status = tab === 'traffic' && gfs?.on
       ? (gfs.selected ? '已配置 GFS PVUV' : 'GFS 已配置，待选站点')
       : t.on ? (['overview','audit'].includes(tab) ? '已有站点' : '检测到配置，待读取核对') : '未检测到配置';
-    const how = needs.filter(s=>!s.on).map((s) => `<li><b>${esc(s.name)}</b>：${esc(s.how)}${s.link ? ` <a class="st-go" href="${esc(s.link)}">去接</a>` : ''}</li>`).join('');
+    const how = t.needs.filter((k) => !['plausible','ga4'].includes(k)).map((k) => m.sources[k]).filter((s) => s && !s.on).map((s) => `<li><b>${esc(s.name)}</b>：${esc(s.how)}${s.link ? ` <a class="st-go" href="${esc(s.link)}">去接</a>` : ''}</li>`).join('');
     const go = tab === 'traffic' ? '#/traffic?src=gfs' : (!t.on ? needs.find((s) => s.link)?.link : null);
     const on = t.on || (tab === 'traffic' && gfs?.on);
     return `<div class="st-mod${on ? ' on' : ''}"><span class="st-mod-n">${esc(name)}</span>
@@ -264,7 +264,7 @@ function stModulesCard(d) {
     <h2>管理侧栏</h2>
     <p class="st-sub">取消勾选可隐藏单个入口，重新勾选可恢复。首页和设置始终可用。隐藏不影响已有数据和连接。</p>
     <div class="inf-nav-controls">${controls}</div>
-    <div class="st-row"><button type="button" class="btn small" data-st-sidebar-reset>恢复默认布局</button><span class="st-hint">默认常用： 首页、项目、待办、流量、设置；其他页面收在「更多」。</span></div>
+    <div class="st-row"><button type="button" class="btn small" data-st-sidebar-reset>恢复默认布局</button><span class="st-hint">默认常用： 首页、总览、项目、待办、流量、设置；其他页面收在「更多」。</span></div>
   </section>
   <details class="st-card"><summary>查看数据接入状态</summary><div class="st-mods">${rows}</div></details>
   <input type="checkbox" id="stShowAll"${d.showAll ? ' checked' : ''} hidden>`;
@@ -314,11 +314,11 @@ async function renderSettings(q, { reload = false } = {}) {
 /** 去接数据：站点、访客、搜索数据在“接数据”页一步一步接 */
 function stConnectCard(d) {
   const src = d.modules?.sources || {};
-  const keys = ['registry', 'plausible', 'gsc', 'bing'];
+  const keys = ['registry', 'gsc', 'bing'];
   const on = keys.filter((k) => src[k]?.on).length;
   return `<section class="st-card st-connect">
       <div><h2>接数据</h2></div>
-      <p class="st-sub">${on ? `站点、访客、搜索数据接上了 ${on} 样（共 ${keys.length} 样）。` : '还没接网站的数据。'}照着步骤填几个密钥，总览、流量、搜索这几页就有数了，每一项都能当场“试一下”。</p>
+      <p class="st-sub">${on ? `站点、搜索数据接上了 ${on} 样（共 ${keys.length} 样）。` : '还没接网站的数据。'}照着步骤填几个密钥，总览、流量、搜索这几页就有数了，每一项都能当场“试一下”。</p>
       <a class="btn small${on < keys.length ? ' primary' : ''}" href="#/connect">去接数据</a>
     </section>`;
 }

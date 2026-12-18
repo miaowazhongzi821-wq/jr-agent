@@ -23,7 +23,7 @@ try {
  await page.goto(host);
  await page.locator('#homeHi').getByText('自定义称呼',{exact:false}).waitFor();
  const top=page.locator('#tabs .inf-main-nav a:visible');
- assert.deepEqual(await top.evaluateAll(nodes=>nodes.map(n=>n.dataset.tab)),['home','projects','todos','traffic','settings']);
+ assert.deepEqual(await top.evaluateAll(nodes=>nodes.map(n=>n.dataset.tab)),['home','overview','projects','todos','traffic','settings']);
  const more=page.locator('.inf-nav-more');
  assert.equal(await more.getAttribute('open'),null);
  await page.getByRole('link',{name:'配置 GFS 只读连接',exact:true}).waitFor();
@@ -53,7 +53,7 @@ try {
  await phone.goto(host);
  await phone.getByRole('link',{name:'打开 GFS 流量',exact:true}).waitFor();
  await phone.getByText(/Google：检测到配置或归档/).waitFor();
- assert.equal(await phone.locator('#tabs .inf-main-nav .sn-l:visible').count(),5);
+ assert.equal(await phone.locator('#tabs .inf-main-nav .sn-l:visible').count(),6);
  assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await phone.locator('.inf-nav-more summary').click();
  assert.equal(await phone.locator('#tabs [data-tab=overview] .sn-l').isVisible(),true);

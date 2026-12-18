@@ -1,11 +1,12 @@
-// 总览：#/overview（侧栏“总览”）。所有站一张总表，一个站一行：业务（注册、成功生成、已付订单）、访客（Plausible、GA4）、
-// 搜索（Google、Bing 点击）、外链、客服邮件、待办，最上面一行是全部加起来。点一行进这个站的总表（hub.js）。
+// 总览：#/overview（主导航第二项）。所有站一张总表，一个站一行，最上面一行是全部加起来。点一行进这个站的总表（hub.js）。
+// 只显示已配置的数据源的列（服务端在 /api/overview/sites 的 parts 里判好）：没接的 Plausible / GA4 / 业务库等
+// 不占列、不拉数、不报错。列序按重要性：访客（GFS 优先）→ 搜索 → 待办 → 业务 → 外链 → 客服。
 // 先拿站点名单画出空表，各数据源分开读（/api/overview/part?src=），哪路先回来先填哪几列，慢的不拖别的列；
 // 读不到的那几列写“读不到”，指上去看原因。人数随“隐藏人数”藏起来，涨跌照常显示。
 // 页面从上到下：页头一句话（只写数）→ 一排指标格（全部加起来，和表里“全部”那行同一套算法；点一格按那列排）→ 表格放在圆角面板里 → 数据说明。
-// 指标格一开始就画好七格（没回来的先放一条灰条），哪路回来填哪格，版面不跳。
+// 站多时（默认按访客/搜索排）表里分“有访客或搜索点击 / 暂无数据”两组，表头钉住，汇总行在最上面。
 
-const OV = { sites: null, parts: {}, seq: 0, fresh: false, showPaused: false };
+const OV = { sites: null, parts: {}, enabled: null, seq: 0, fresh: false, showPaused: false };
 const OV_PARTS = ['gsc', 'bing', 'links', 'mail', 'project', 'biz', 'traffic', 'gfs', 'ga4']; // 本机的先读，联网的后读
 
 const ovPair = (p) => (p ? [p.now, p.prev] : [null, null]);
@@ -20,7 +21,7 @@ const OV_COLS = [
   { key: 'gens', part: 'biz', group: 'biz', label: '成功生成', get: (r) => ovPair(r.generations), tip: (r) => [r.success?.now != null && `成功率 ${pjPct(r.success.now)}`, r.active?.now != null && `日均活跃用户 ${pjNum(r.active.now)}`].filter(Boolean).join('，') },
   { key: 'paid', part: 'biz', group: 'biz', label: '已付订单', get: (r) => ovPair(r.paid), tip: (r) => (r.today?.paid != null ? `今天到现在 ${pjNum(r.today.paid)} 单（UTC）` : '') },
   { key: 'visitors', part: 'traffic', group: 'visit', label: 'Plausible', hint: '日均访客', get: ovDaily, tip: (r) => [r.top && `最多来自 ${r.top.name}（${pjPct(r.top.share)}）`, r.bounce?.now != null && `跳出率 ${pjPct(r.bounce.now)}`, r.today != null && `今天到现在 ${pjNum(r.today)} 人`].filter(Boolean).join('，') },
-  { key: 'gfs', part: 'gfs', group: 'visit', label: 'GFS', hint: '7天访客', get: (r) => ovPair(r.uv), tip: (r) => [r.pv?.now != null && `浏览 PV ${pjNum(r.pv.now)}`, r.uv_clean != null && `过滤后访客 ${pjNum(r.uv_clean)}`, r.sessions != null && `会话 ${pjNum(r.sessions)}`].filter(Boolean).join('，') },
+  { key: 'gfs', part: 'gfs', group: 'visit', label: 'GFS', hint: '7天访客 UV', get: (r) => ovPair(r.uv), sub: (r) => (r.pv?.now != null ? `PV ${pjNum(r.pv.now)}` : ''), tip: (r) => [r.pv?.now != null && `浏览 PV ${pjNum(r.pv.now)}`, r.uv_clean != null && `过滤后访客 ${pjNum(r.uv_clean)}`, r.sessions != null && `会话 ${pjNum(r.sessions)}`].filter(Boolean).join('，') },
   { key: 'ga4', part: 'ga4', group: 'visit', label: 'GA4', hint: '活跃用户', get: (r) => ovPair(r.users), tip: (r) => [r.new_users && `新用户 ${pjNum(r.new_users.now)}`, r.sessions && `会话 ${pjNum(r.sessions.now)}`].filter(Boolean).join('，') },
   { key: 'gsc', part: 'gsc', group: 'search', label: 'Google', hint: '点击', get: (r) => ovPair(r.clicks), tip: (r) => [r.impressions && `展示 ${pjNum(r.impressions.now)}`, r.position?.now != null && `平均排名 ${r.position.now.toFixed(1)}`, r.top && `点得最多的词“${r.top}”`].filter(Boolean).join('，') },
   { key: 'bing', part: 'bing', group: 'search', label: 'Bing', hint: '点击', get: (r) => ovPair(r.clicks), tip: (r) => [r.impressions && `展示 ${pjNum(r.impressions.now)}`, r.top && `点得最多的词“${r.top}”`].filter(Boolean).join('，') },
@@ -41,7 +42,13 @@ const OV_COLS = [
     tip: (r) => [`项目 ${r.name}${r.sites > 1 ? `（${r.sites} 个站合用这些待办）` : ''}`, r.next && `下一件：${r.next.text}${r.next.due ? `（${gsMD(r.next.due)} 到期）` : ''}`, r.last && `最后一次动是 ${gsMD(r.last)}`].filter(Boolean).join('\n'),
   },
 ];
-const OV_GROUPS = [['biz', '业务'], ['visit', '访客'], ['search', '搜索'], ['links', '外链'], ['mail', '客服'], ['todo', '项目']];
+// 列序：访客 → 搜索 → 待办 → 业务 → 外链 → 客服（23 个站时先看流量和搜索，业务类的靠后）
+const OV_COL_ORDER = ['gfs', 'visitors', 'ga4', 'gsc', 'bing', 'todo', 'signups', 'gens', 'paid', 'links', 'mail'];
+OV_COLS.sort((a, b) => OV_COL_ORDER.indexOf(a.key) - OV_COL_ORDER.indexOf(b.key));
+const OV_GROUPS = [['visit', '访客'], ['search', '搜索'], ['todo', '项目'], ['biz', '业务'], ['links', '外链'], ['mail', '客服']];
+/** 已配置数据源的列；名单还没回来时先按最常见的几路占位（GFS/搜索/待办），不预设 Plausible/GA4 */
+const ovEnabled = () => OV.enabled || ['gfs', 'gsc', 'bing', 'project'];
+const ovCols = () => OV_COLS.filter((c) => ovEnabled().includes(c.part));
 const OV_PART_CN = { biz: '业务库', traffic: 'Plausible', gfs: 'GFS PVUV', ga4: 'GA4', gsc: 'GSC', bing: 'Bing', links: '外链库', mail: '客服邮件', project: '项目和待办' };
 
 /** 某个站在某一路里没有数时，指上去说为什么 */
@@ -58,11 +65,14 @@ function ovMissWhy(site, part, p) {
 }
 
 const ovSortNow = () => {
+  const cols = ovCols();
   try {
     const v = JSON.parse(localStorage.getItem('jot.ovSort') || 'null');
-    if (v && OV_COLS.some((c) => c.key === v.key)) return { key: v.key, asc: Boolean(v.asc) };
+    if (v && cols.some((c) => c.key === v.key)) return { key: v.key, asc: Boolean(v.asc) };
   } catch {}
-  return { key: 'visitors', asc: false };
+  // 默认按访客排：GFS 优先，其次 Plausible、搜索点击
+  const key = ['gfs', 'visitors', 'gsc', 'bing', 'ga4', 'todo'].find((k) => cols.some((c) => c.key === k)) || cols[0]?.key || 'gfs';
+  return { key, asc: false };
 };
 /** 上次排好的顺序：数据还没回来时先照这个排，回来以后不会整张表跳一下 */
 const ovLastOrder = () => {
@@ -110,6 +120,7 @@ async function renderOverviewBoard({ fresh = false } = {}) {
   if (seq !== OV.seq || state.route?.name !== 'overview' || state.route.workspacePanel) return;
   OV.sites = list.sites;
   OV.gfsStatus = list.gfsStatus;
+  OV.enabled = Array.isArray(list.parts) ? list.parts : OV_PARTS;
   OV.parts = {};
   if (!OV.sites.length) {
     const unavailable = ['partial', 'unavailable', 'loading'].includes(OV.gfsStatus);
@@ -121,8 +132,8 @@ async function renderOverviewBoard({ fresh = false } = {}) {
     return;
   }
   ovPaint();
-  // 各路分开读，回来一路填一路
-  for (const src of OV_PARTS) {
+  // 只拉已配置的各路（没接的 Plausible/GA4 等不拉、不报错），回来一路填一路
+  for (const src of OV_PARTS.filter((k) => OV.enabled.includes(k))) {
     api(`/api/overview/part?src=${src}${fresh ? '&fresh=1' : ''}`)
       .then((p) => p, (e) => ({ src, status: 'error', why: e.message }))
       .then((p) => {
@@ -184,6 +195,14 @@ function ovFilter() {
     tr.hidden = Boolean(q) && !tr.dataset.q.includes(q);
     if (!tr.hidden) shown++;
   });
+  // 分组行：下面没有可见的站就一起藏起来
+  view.querySelectorAll('.ov-table tr[data-ov-group]').forEach((gr) => {
+    let any = false;
+    for (let n = gr.nextElementSibling; n && !n.dataset.ovGroup && !n.classList.contains('ov-fold'); n = n.nextElementSibling) {
+      if (n.dataset.q && !n.hidden) { any = true; break; }
+    }
+    gr.hidden = !any;
+  });
   const none = $('.ov-page [data-tv-none]');
   if (none) none.hidden = !q || shown > 0;
 }
@@ -244,13 +263,15 @@ function ovTotal(col, sites) {
   if (t.na || !t.n) return '<td class="ov-c ov-na">–</td>';
   const val = col.key === 'links' ? `${tvN(pjNum(t.now))}<i class="ov-of">/ ${tvN(pjNum(ovAdd(t.rows, (r) => r.published)))}</i>` : tvN(gsBig(Math.round(t.now)));
   const delta = t.prev !== null && !col.text && col.part !== 'mail' && col.part !== 'project' ? gsDelta({ inv: col.inv }, t.now, t.prev) : '';
-  return `<td class="ov-c"><b>${val}</b>${delta ? `<span class="ov-s">${delta}</span>` : ''}</td>`;
+  const sub = !delta && col.key === 'gfs' ? `PV ${pjNum(ovAdd(t.rows, (r) => r.pv?.now))}` : '';
+  return `<td class="ov-c"><b>${val}</b>${delta || sub ? `<span class="ov-s">${delta || sub}</span>` : ''}</td>`;
 }
 
 /** Google、Bing 两路合成一格“搜索点击”：两路都回来才写，有一路读不到就只算读到的那路 */
 function ovSearchSum(sites) {
-  const g = ovSum(OV_COLS.find((c) => c.key === 'gsc'), sites);
-  const b = ovSum(OV_COLS.find((c) => c.key === 'bing'), sites);
+  const en = ovEnabled();
+  const g = en.includes('gsc') ? ovSum(OV_COLS.find((c) => c.key === 'gsc'), sites) : { na: true, disabled: true, why: '' };
+  const b = en.includes('bing') ? ovSum(OV_COLS.find((c) => c.key === 'bing'), sites) : { na: true, disabled: true, why: '' };
   if (g.wait || b.wait) return { wait: true };
   const ok = [g, b].filter((t) => !t.na);
   if (!ok.length) return { na: true, why: [g.why, b.why].filter(Boolean).join('；') };
@@ -272,19 +293,42 @@ function ovTiles(live) {
   const sort = ovSortNow();
   const N = (n) => tvN(kbN(Math.round(n)));
   const prevTxt = (t) => (t.prev !== null ? `前 7 天 <b>${N(Math.round(t.prev))}</b>` : '');
+  const en = ovEnabled();
+  // 访客格只放一路：GFS 优先，没 GFS 才 Plausible / GA4；其余格按已配置的来，没接的不占格、不报错
+  const visitorDef = en.includes('gfs')
+    ? [['gfs', '7天访客', (t) => ({
+        sub: [`PV <b>${N(ovAdd(t.rows, (r) => r.pv?.now))}</b>`, `<b>${t.rows.filter((r) => (r.uv?.now || 0) > 0).length}</b> 个站有访客`].join(' · '),
+        tip: 'GFS PVUV 近 7 天访客 UV 合计（各站相加，同一人去几个站算几次）',
+      })]]
+    : en.includes('traffic')
+      ? [['visitors', '日均访客', (t) => ({ sub: prevTxt(t) || '和前 7 天没法比', tip: `Plausible 日均访客；今天到现在 ${kbN(ovAdd(t.rows, (r) => r.today))} 人` })]]
+      : en.includes('ga4')
+        ? [['ga4', 'GA4 活跃用户', (t) => ({ sub: prevTxt(t) || '最近 7 天', tip: 'GA4 活跃用户合计' })]]
+        : [];
   const defs = [
-    ['signups', '注册', (t) => ({ sub: [prevTxt(t), `今天 <b>${N(ovAdd(t.rows, (r) => r.today?.signups))}</b>`].filter(Boolean).join(' · ') })],
-    ['paid', '已付订单', (t) => ({ sub: [prevTxt(t), `今天 <b>${N(ovAdd(t.rows, (r) => r.today?.paid))}</b>`].filter(Boolean).join(' · ') })],
-    ['visitors', '日均访客', (t) => ({ sub: prevTxt(t) || '和前 7 天没法比', tip: `Plausible 日均访客；今天到现在 ${kbN(ovAdd(t.rows, (r) => r.today))} 人` })],
-    ['gsc', '搜索点击', (t) => {
-      const one = (name, x) => (x.na ? `${name} 读不到` : `${name} <b>${N(x.now)}</b>`);
+    ...visitorDef,
+    ...(en.includes('gsc') || en.includes('bing') ? [['gsc', '搜索点击', (t) => {
+      const one = (name, x) => (x.disabled ? null : x.na ? `${name} 读不到` : `${name} <b>${N(x.now)}</b>`);
       const chg = (x) => (x.na || x.prev === null ? '' : `，比前 7 天 ${x.now >= x.prev ? '多' : '少'} ${kbPct(Math.abs(x.now - x.prev), x.prev)}%`);
+      const parts = [['Google', t.g], ['Bing', t.b]].filter(([, x]) => !x.disabled);
       return {
-        sub: `${one('Google', t.g)} · ${one('Bing', t.b)}`,
-        tip: `Google、Bing 加起来的点击。Google ${t.g.na ? '读不到' : `${kbN(t.g.now)}${chg(t.g)}`}；Bing ${t.b.na ? '读不到' : `${kbN(t.b.now)}${chg(t.b)}`}`,
+        sub: parts.map(([name, x]) => one(name, x)).join(' · '),
+        tip: `${parts.map(([name]) => name).join('、')} 加起来的点击。${parts.map(([name, x]) => `${name} ${x.na ? '读不到' : `${kbN(x.now)}${chg(x)}`}`).join('；')}`,
       };
-    }],
-    ['links', '外链收录', (t) => {
+    }]] : []),
+    ...(en.includes('project') ? [['todo', '待办', (t) => {
+      const over = ovAdd(t.rows, (r) => r.overdue);
+      return {
+        tone: over ? 'now' : t.now ? '' : 'dim',
+        sub: [over ? `<span class="over">过期 ${N(over)} 件</span>` : '没有过期的', `<b>${t.rows.filter((r) => (r.open || 0) > 0).length}</b> 个项目有待办`].join(' · '),
+        tip: '各项目没做完的待办（几个站合用一个项目的只算一次）',
+      };
+    }]] : []),
+    ...(en.includes('biz') ? [
+      ['signups', '注册', (t) => ({ sub: [prevTxt(t), `今天 <b>${N(ovAdd(t.rows, (r) => r.today?.signups))}</b>`].filter(Boolean).join(' · ') })],
+      ['paid', '已付订单', (t) => ({ sub: [prevTxt(t), `今天 <b>${N(ovAdd(t.rows, (r) => r.today?.paid))}</b>`].filter(Boolean).join(' · ') })],
+    ] : []),
+    ...(en.includes('links') ? [['links', '外链收录', (t) => {
       const pub = ovAdd(t.rows, (r) => r.published);
       const bad = ovAdd(t.rows, (r) => r.problems);
       const wait = ovAdd(t.rows, (r) => r.ordered);
@@ -294,19 +338,19 @@ function ovTiles(live) {
         sub: [`收录率 <b>${kbPct(t.now, pub)}%</b>`, bad && `<span class="over">${bad} 条有毛病</span>`, !bad && wait && `等发 ${wait}`].filter(Boolean).join(' · '),
         tip: `买过的外链里，Google 收录了几条 / 已经发出来几条${wait ? `；还有 ${wait} 条等发` : ''}`,
       };
-    }, { meter: 0 }],
-    ['mail', '待回客服', (t) => ({
+    }, { meter: 0 }]] : []),
+    ...(en.includes('mail') ? [['mail', '待回客服', (t) => ({
       tone: t.now ? 'now' : 'dim',
       sub: [`这周来信 <b>${N(ovAdd(t.rows, (r) => r.week_in))}</b>`, `没读 ${N(ovAdd(t.rows, (r) => r.unread))}`].join(' · '),
       tip: '各站客服邮箱里等着回的会话',
-    })],
-  ];
+    })]] : []),
+  ].slice(0, 6);
   return kbTiles(defs.map(([key, label, build, hold = {}]) => {
     const col = OV_COLS.find((c) => c.key === key);
     const base = { label, act: `data-ov-sort="${key}"`, on: sort.key === key };
     const how = `点一下，下面的表按这列排`;
     const t = !live.length ? { wait: true } : key === 'gsc' ? ovSearchSum(live) : ovSum(col, live);
-    const src = key === 'gsc' ? 'GSC、Bing' : OV_PART_CN[col.part];
+    const src = key === 'gsc' ? ['gsc', 'bing'].filter((k) => en.includes(k)).map((k) => OV_PART_CN[k]).join('、') : OV_PART_CN[col.part];
     if (t.wait) return { ...base, ...hold, value: '<i class="ov-tw"></i>', sub: '<i class="ov-tw s"></i>', tip: `还在读${src}` };
     if (t.na) return { ...base, ...hold, value: '–', tone: 'dim', sub: `<span class="over">读不到</span> ${esc(src)}`, tip: `${src}：${t.why}` };
     if (!t.n) return { ...base, ...hold, value: '–', tone: 'dim', sub: '没有站接了这一路', tip: how };
@@ -336,12 +380,20 @@ function ovSorted(sites, { remember = false } = {}) {
   };
   // 这一列的数还没回来：照上次的顺序；上次也没有，有业务库的站在前、再按域名
   if (!OV.parts[col.part]) return [...sites].sort((a, b) => at(a.domain) - at(b.domain) || Boolean(b.stats) - Boolean(a.stats) || a.domain.localeCompare(b.domain));
-  // 没有数的总排在最后；数一样的按次要的几列（业务库、Plausible）分先后
+  // 没有数的总排在最后；数一样的按次要的几列（GFS 访客、Google 点击、Plausible）分先后
+  const tie = (a, b) => {
+    for (const k of ['gfs', 'gsc', 'visitors', 'bing']) {
+      if (k === key || !ovCols().some((c) => c.key === k)) continue;
+      const d = (ovSortVal(b, k) ?? -1) - (ovSortVal(a, k) ?? -1);
+      if (d) return d;
+    }
+    return a.domain.localeCompare(b.domain);
+  };
   const out = [...sites].sort((a, b) => {
     const x = ovSortVal(a, key);
     const y = ovSortVal(b, key);
-    if (x === null || y === null) return (x === null) - (y === null) || (ovSortVal(b, 'visitors') ?? -1) - (ovSortVal(a, 'visitors') ?? -1) || a.domain.localeCompare(b.domain);
-    return (asc ? x - y : y - x) || (ovSortVal(b, 'visitors') ?? -1) - (ovSortVal(a, 'visitors') ?? -1) || a.domain.localeCompare(b.domain);
+    if (x === null || y === null) return (x === null) - (y === null) || tie(a, b);
+    return (asc ? x - y : y - x) || tie(a, b);
   });
   if (remember) {
     try {
@@ -356,11 +408,26 @@ function ovRow(s) {
   const q = esc(`${s.domain} ${s.project || ''} ${s.stats || ''} ${s.aliases.join(' ')}`.toLowerCase());
   const meta = [s.project && s.project !== s.domain && esc(s.project), s.status === 'paused' && '<span class="ov-paused-tag">暂停</span>',
     s.status === 'unpublished' && '<span class="ov-paused-tag">尚未确认上线</span>',
-    s.gfs && `<span class="gfs-project-private">GFS${s.gfs.liveVersion ? ` · v${esc(s.gfs.liveVersion)}` : ''}</span>`].filter(Boolean).join(' · ');
+    s.gfs && `<span class="gfs-project-private">GFS${s.gfs.engineLabel && s.gfs.engineLabel !== 'GFS 引擎' ? ` ${esc(s.gfs.engineLabel)}` : ''}${s.gfs.liveVersion ? ` · v${esc(s.gfs.liveVersion)}` : ''}</span>`].filter(Boolean).join(' · ');
   return `<tr data-href="${href}" data-q="${q}"${s.gfsOnly ? ' class="gfs-project-private"' : ''}>
     <th scope="row" class="ov-site"><a href="${href}" title="看 ${esc(s.domain)} 的总表">${tvIcon(s.domain)}<span><b>${esc(s.domain)}</b>${meta ? `<small>${meta}</small>` : ''}</span></a></th>
-    ${OV_COLS.map((c) => ovCell(s, c)).join('')}
+    ${ovCols().map((c) => ovCell(s, c)).join('')}
   </tr>`;
+}
+
+/** 这个站近 7 天有没有访客或搜索点击（只看已配置且读到了的路） */
+function ovHasTraffic(site) {
+  const checks = [['gfs', (r) => r.uv?.now], ['traffic', (r) => r.visitors_days?.now ?? r.visitors?.now], ['ga4', (r) => r.users?.now], ['gsc', (r) => r.clicks?.now], ['bing', (r) => r.clicks?.now]];
+  return checks.some(([part, pick]) => {
+    if (!ovEnabled().includes(part)) return false;
+    const r = OV.parts[part]?.status === 'ok' ? OV.parts[part].rows?.[site.domain] : null;
+    return r && !r.error && (pick(r) || 0) > 0;
+  });
+}
+/** 流量几路都读完了（或读不到已定性）才分组，免得边读边跳组 */
+function ovTrafficSettled() {
+  const parts = ['gfs', 'traffic', 'ga4', 'gsc', 'bing'].filter((k) => ovEnabled().includes(k));
+  return parts.length > 0 && parts.every((k) => OV.parts[k]) && parts.some((k) => OV.parts[k].status === 'ok');
 }
 
 function ovPaint() {
@@ -370,24 +437,39 @@ function ovPaint() {
   const paused = OV.sites.filter((s) => s.status === 'paused');
   const unpublished = OV.sites.filter((s) => s.status === 'unpublished');
   const sort = ovSortNow();
-  const groups = OV_GROUPS.map(([g, label]) => `<th colspan="${OV_COLS.filter((c) => c.group === g).length}" scope="colgroup">${label}</th>`).join('');
-  const heads = OV_COLS.map((c) => {
+  const cols = ovCols();
+  const groups = OV_GROUPS.filter(([g]) => cols.some((c) => c.group === g))
+    .map(([g, label]) => `<th colspan="${cols.filter((c) => c.group === g).length}" scope="colgroup">${label}</th>`).join('');
+  const heads = cols.map((c) => {
     const p = OV.parts[c.part];
     const win = p?.status === 'ok' && p.window ? p.window : '';
     const on = sort.key === c.key;
     const tip = `${c.label}${c.hint ? `（${c.hint}）` : ''}${win ? `：${win}` : ''}。点一下按这列排，再点一下倒过来`;
     return `<th scope="col" data-ov-sort="${c.key}" class="${on ? 'on' : ''}" title="${esc(tip)}"${on ? ` aria-sort="${sort.asc ? 'ascending' : 'descending'}"` : ''}><span>${esc(c.label)}${on ? `<i>${sort.asc ? '↑' : '↓'}</i>` : ''}</span>${c.hint ? `<small>${esc(c.hint)}</small>` : ''}</th>`;
   }).join('');
-  const total = `<tr class="ov-total"><th scope="row" class="ov-site"><span><b>全部</b><small>${live.length} 个在运营的站</small></span></th>${OV_COLS.map((c) => ovTotal(c, live)).join('')}</tr>`;
+  const total = `<tr class="ov-total"><th scope="row" class="ov-site"><span><b>全部</b><small>${live.length} 个在运营的站合计</small></span></th>${cols.map((c) => ovTotal(c, live)).join('')}</tr>`;
   const pausedRows = paused.length
-    ? `<tr class="ov-fold"><td colspan="${OV_COLS.length + 1}"><button type="button" class="text-btn" data-ov-paused aria-expanded="${OV.showPaused}">${OV.showPaused ? '收起' : '看看'}暂停的 ${paused.length} 个站</button></td></tr>${OV.showPaused ? ovSorted(paused).map(ovRow).join('') : ''}`
+    ? `<tr class="ov-fold"><td colspan="${cols.length + 1}"><button type="button" class="text-btn" data-ov-paused aria-expanded="${OV.showPaused}">${OV.showPaused ? '收起' : '看看'}暂停的 ${paused.length} 个站</button></td></tr>${OV.showPaused ? ovSorted(paused).map(ovRow).join('') : ''}`
     : '';
-  const keepX = $('.ov-wrap')?.scrollLeft || 0;
+  // 站多且按访客/搜索排时分两组：有数据的在前，暂无访客/搜索数据的收成一组（仍逐行显示，不折叠）
+  const sorted = ovSorted(live, { remember: true });
+  let liveRows = sorted.map(ovRow).join('');
+  if (live.length >= 8 && ['gfs', 'visitors', 'ga4', 'gsc', 'bing'].includes(sort.key) && ovTrafficSettled()) {
+    const active = sorted.filter(ovHasTraffic);
+    const quiet = sorted.filter((x) => !ovHasTraffic(x));
+    if (active.length && quiet.length) {
+      const groupRow = (label, n) => `<tr class="ov-group-row" data-ov-group><td colspan="${cols.length + 1}">${label}<small>${n} 个站</small></td></tr>`;
+      liveRows = `${groupRow('有访客或搜索点击', active.length)}${active.map(ovRow).join('')}${groupRow('暂无访客 / 搜索数据', quiet.length)}${quiet.map(ovRow).join('')}`;
+    }
+  }
+  const keepX = wrap.scrollLeft || 0;
+  const keepY = wrap.scrollTop || 0;
   wrap.innerHTML = `<table class="ov-table">
     <thead><tr class="ov-g"><th></th>${groups}</tr><tr class="ov-h"><th scope="col">站点<small>点一行看总表</small></th>${heads}</tr></thead>
-    <tbody>${total}${ovSorted(live, { remember: true }).map(ovRow).join('')}${unpublished.map(ovRow).join('')}${pausedRows}</tbody>
+    <tbody>${total}${liveRows}${unpublished.map(ovRow).join('')}${pausedRows}</tbody>
   </table>`;
   wrap.scrollLeft = keepX;
+  wrap.scrollTop = keepY;
   tvIconBind(wrap);
   ovFilter();
   const board = $('.ov-board');
@@ -400,8 +482,8 @@ function ovPaint() {
 /** 页头一句话（只写数：几个站、过期的待办、有毛病的外链）和最下面收起来的说明（各列是哪几天） */
 function ovLede(live, paused) {
   const P = OV.parts;
-  const waiting = OV_PARTS.filter((k) => !P[k]);
-  const failed = OV_PARTS.filter((k) => P[k] && P[k].status === 'error');
+  const waiting = OV_PARTS.filter((k) => ovEnabled().includes(k) && !P[k]);
+  const failed = OV_PARTS.filter((k) => ovEnabled().includes(k) && P[k] && P[k].status === 'error');
   const st = $('.ov-state');
   if (st) st.textContent = waiting.length ? `还在读：${waiting.map((k) => OV_PART_CN[k]).join('、')}` : failed.length ? `读不到：${failed.map((k) => OV_PART_CN[k]).join('、')}` : '';
   if (!waiting.length) {
@@ -428,9 +510,11 @@ function ovLede(live, paused) {
   const bad = sum('links', (r) => r.problems);
   const lede = $('.ov-lede');
   if (lede) {
+    const active = ovTrafficSettled() ? live.filter(ovHasTraffic).length : null;
     lede.innerHTML = [
       `<b>${live.length}</b> 个站在运营${paused.length ? `、${paused.length} 个暂停` : ''}`,
       '最近 7 天',
+      active !== null && `<b>${active}</b> 个站有访客或搜索点击`, 
       ['partial', 'unavailable', 'loading'].includes(OV.gfsStatus) && 'GFS 暂未读齐',
       over && `<b class="over">${pjNum(over)}</b> 件待办过期`,
       bad && `<b class="over">${pjNum(bad)}</b> 条外链有毛病`,
@@ -438,7 +522,8 @@ function ovLede(live, paused) {
   }
   const foot = $('.ov-foot-t');
   if (foot) {
-    const wins = OV_PARTS.filter((k) => P[k]?.status === 'ok' && P[k].window).map((k) => `${OV_PART_CN[k]} ${P[k].window}`);
-    foot.textContent = `各列用自己数据源的日子：${wins.length ? wins.join('；') : '读完了写在这里'}。业务库按 UTC 分天，Plausible、GA4 按站点时区；GSC 最后两三天还在补数，所以用补完数的 7 天。箭头和再往前 7 天比。上面的格子和“全部”那行一样，只加读到了的站，待办按项目去重（几个站合用一个项目的只算一次）。指上去看细节，“–”是没接，指上去看为什么。点一行看这个站的总表。`;
+    const wins = OV_PARTS.filter((k) => ovEnabled().includes(k) && P[k]?.status === 'ok' && P[k].window).map((k) => `${OV_PART_CN[k]} ${P[k].window}`);
+    const en = ovEnabled();
+    foot.textContent = `各列用自己数据源的日子：${wins.length ? wins.join('；') : '读完了写在这里'}。${en.includes('biz') ? '业务库按 UTC 分天。' : ''}${en.includes('traffic') || en.includes('ga4') ? 'Plausible、GA4 按站点时区。' : ''}${en.includes('gsc') ? 'GSC 最后两三天还在补数，所以用补完数的 7 天。' : ''}箭头和再往前 7 天比。上面的格子和“全部”那行一样，只加读到了的站，待办按项目去重（几个站合用一个项目的只算一次）。没配置的数据源不在这里出现；“–”是这个站没接这一路，指上去看为什么。点一行看这个站的总表。`;
   }
 }

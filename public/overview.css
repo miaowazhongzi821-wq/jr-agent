@@ -13,15 +13,20 @@
 
 /* 表格面板：和 .kb-list 一样的边、圆角、阴影 */
 .ov-panel { border: 1px solid var(--line); border-radius: 14px; background: var(--raise); box-shadow: var(--shadow); overflow: hidden; }
-.ov-wrap { overflow-x: auto; }
+.ov-wrap { overflow: auto; max-height: min(78dvh, calc(100dvh - 240px)); min-height: 320px; }
 .ov-empty { padding: 26px 18px; }
-.ov-table { width: 100%; min-width: 1080px; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.ov-table { width: 100%; min-width: 760px; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .ov-table th, .ov-table td { padding: 11px 9px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; font-weight: 400; }
 .ov-table tr > :first-child { padding-left: 18px; }
 .ov-table tr > :last-child { padding-right: 18px; }
 .ov-table tbody tr:last-child > * { border-bottom: 0; }
 .ov-table thead th { padding-top: 6px; padding-bottom: 8px; font-size: 12px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; }
-/* 分组那一行：业务、访客、搜索……每组底下一道线，把同组的几列框在一起 */
+/* 表头钉住：23 个站往下滚时列名和分组还在（两行表头分别钉在 0 和 34px） */
+.ov-table thead th { position: sticky; background: var(--raise); }
+.ov-g th { top: 0; z-index: 3; }
+.ov-h th { top: 34px; z-index: 3; }
+.ov-table thead th:first-child { z-index: 4; }
+/* 分组那一行：访客、搜索……每组底下一道线，把同组的几列框在一起 */
 .ov-g th { padding-top: 14px; padding-bottom: 4px; border-bottom: 0; text-align: center; font-size: 12px; letter-spacing: .08em; color: var(--ink-2); }
 .ov-g th:not(:first-child) { box-shadow: inset 0 -1px 0 var(--ink-4); }
 .ov-g th + th { border-left: 10px solid transparent; background-clip: padding-box; }
@@ -63,4 +68,12 @@
 .ov-fold td:first-child { position: static; }
 @media (max-width: 640px) {
   .ov-table .ov-site, .ov-table tr > :first-child { min-width: 160px; }
+}
+
+/* 站的分组行：有访客或搜索点击 / 暂无数据 */
+.ov-table tr.ov-group-row > td { position: sticky; left: 0; padding: 8px 18px; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--ink-2); background: var(--fill); }
+.ov-group-row small { margin-left: 8px; font-weight: 400; color: var(--ink-3); }
+.ov-table tr.ov-group-row[hidden] { display: none; }
+@media (max-width: 640px) {
+  .ov-wrap { max-height: calc(100dvh - 200px); }
 }

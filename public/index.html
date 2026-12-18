@@ -70,6 +70,10 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
       <span class="sn-l">首页</span>
     </a>
+    <a class="sn-item" data-tab="overview" href="#/overview" title="总览：所有站一张总表，注册、付费、访客、搜索、外链、客服、待办一眼看完，点一个站看它的总表">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.2h11M6.3 6.2v7.3M2.5 9.9h11"/></svg>
+      <span class="sn-l">总览</span>
+    </a>
     <a class="sn-item" data-tab="projects" href="#/projects" title="项目：每个项目最近在做什么、下一步、多久没动">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5V9M6.3 13.5V4.5M9.7 13.5V7M13 13.5V2.5"/></svg>
       <span class="sn-l">项目</span>
@@ -78,7 +82,7 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m5.5 8 1.8 1.8 3.2-3.6"/></svg>
       <span class="sn-l">待办</span><span class="count" id="todoCount"></span>
     </a>
-    <a class="sn-item" data-tab="traffic" href="#/traffic" title="流量：每个站点的访客（GFS、Plausible、GA4）和搜索（Google 的 GSC、Bing）">
+    <a class="sn-item" data-tab="traffic" href="#/traffic" title="流量：每个站点的访客和搜索（GFS PVUV、Google 的 GSC、Bing；Plausible / GA4 配置后才出现）">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5h2.8l2-4.5 3.4 8.5 2-4h2.8"/></svg>
       <span class="sn-l">流量</span>
     </a>
@@ -87,11 +91,11 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12.5h11m-9-2.5V7m3.5 3V4m3.5 6V2.5"/></svg>
         <span class="sn-l">GFS PVUV</span>
       </a>
-      <a class="sn-subitem" data-src="plausible" href="#/traffic?src=plausible" title="访客：每个站点的访客、来源和页面（来自 Plausible）">
+      <a class="sn-subitem" data-src="plausible" hidden href="#/traffic?src=plausible" title="访客：每个站点的访客、来源和页面（来自 Plausible）">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5c.6-2.4 2.3-3.7 4.5-3.7s3.9 1.3 4.5 3.7"/></svg>
         <span class="sn-l">Plausible 访客</span>
       </a>
-      <a class="sn-subitem" data-src="ga4" href="#/traffic?src=ga4" title="GA4：每个站点的活跃用户、会话、浏览、互动时长，单站照 GA4 首页排（来自 Google Analytics）">
+      <a class="sn-subitem" data-src="ga4" hidden href="#/traffic?src=ga4" title="GA4：每个站点的活跃用户、会话、浏览、互动时长，单站照 GA4 首页排（来自 Google Analytics）">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 13.5v-3M8 13.5v-6.5M12.5 13.5v-11"/></svg>
         <span class="sn-l">GA4 分析</span>
       </a>
@@ -117,10 +121,6 @@
       <input id="search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索手记和图片里的字">
       <kbd>⌘K</kbd>
     </label>
-    <a class="sn-item" data-tab="overview" href="#/overview" title="总览：所有站一张总表，注册、付费、访客、搜索、外链、客服、待办一眼看完，点一个站看它的总表">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.2h11M6.3 6.2v7.3M2.5 9.9h11"/></svg>
-      <span class="sn-l">总览</span>
-    </a>
     <a class="sn-item" data-tab="audit" href="#/audit" title="审查：每个站照一张清单逐项核对（能不能打开、法务页和邮箱、收录、统计、标题有没有乱改），没过的一键建任务">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11H4z"/><path d="m6 6.2 1 1 2-2.2M6 10.2h4"/></svg>
       <span class="sn-l">审查</span>

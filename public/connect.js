@@ -1,5 +1,6 @@
 // 接数据：#/connect（#/connect?to=gsc 直接滚到那一张）。接口是 /api/connect（src/connect.mjs）。
-// 一项一张卡片，从上往下接：站点 → Plausible 访客 → Google 搜索 → Bing 搜索 → GA4 → 业务库（后两张在 connect-db.js）。每张都写着接上能看到什么、
+// 一项一张卡片，从上往下接：GFS → Google 搜索 → Bing 搜索 → 站点 → 业务库 → 客服邮件。Plausible / GA4 是可选来源：
+// 没配置时收在页尾的可选区里（不占卡片、不报错），配置了才作为正常卡片出现并能断开。每张都写着接上能看到什么、
 // 一步一步怎么拿密钥（带官方页面的链接）、填哪里，填完点“试一下”当场告诉你读到了什么。
 // 密钥存进去就不再给出来，页面上只看得到“已填，末尾 xxxx”。
 
@@ -84,12 +85,12 @@ function cnSitesCard(c, demo) {
     ? `<div class="cn-sites">${c.sites.map((s) => cnSiteRow(s, c.writable)).join('')}</div>`
     : '<p class="st-hint">暂无可用站点。可手动添加，也可在<a href="#/settings?section=workspace">设置</a>中选入已连接的 GFS 站点。</p>';
   let body;
-  if (c.writable) body = `${list}${cnSiteForm(editing)}<p class="st-hint">存在 <code>${esc(c.file)}</code>。时区要和 Plausible 里这个站设的一样，它决定哪天算“今天”。</p>`;
+  if (c.writable) body = `${list}${cnSiteForm(editing)}<p class="st-hint">存在 <code>${esc(c.file)}</code>。时区决定哪天算“今天”（接了 Plausible 的话要和它里面这个站设的一样）。</p>`;
   else if (c.from === 'legacy') body = `${list}<p class="st-hint">站点档案用的是这台电脑原来就有的 <code>${esc(c.file)}</code>，这里只看不改。要加站，用编辑器打开它，照 docs/manual.md 的“站点档案”写一条。</p>`;
   else body = `${list}<p class="st-hint">${demo ? '示例里的站是编的，不能改。' : `站点档案是用环境变量 JOT_SITES 指定的（<code>${esc(c.file)}</code>），这里只看不改。`}</p>`;
   return `<section class="st-card cn-card" id="cn-sites">
     ${cnHead('sites', '站点', c.status)}
-    <p class="st-sub">这份名单供总览和下方各数据源匹配。已选中且可读取的 GFS 站点自动加入，不用重复添加；Google、Bing 和 Plausible 仍分别连接。</p>
+    <p class="st-sub">这份名单供总览和下方各数据源匹配。已选中且可读取的 GFS 站点自动加入，不用重复添加；Google、Bing 仍分别连接，Plausible / GA4 在页尾可选区按需接入。</p>
     ${c.gfsConflicts?.length ? '<p class="st-hint">部分 GFS 域名对应多个引擎记录，未自动合并。可到<a href="#/projects">项目</a>逐个打开，不混用同域名的数据。</p>' : ''}
     ${c.gfsStatus === 'loading' ? '<p class="st-hint">GFS 正在核对，请稍后刷新；本地站点可以继续使用。</p>' :
       ['unavailable', 'partial'].includes(c.gfsStatus) ? '<p class="st-hint">GFS 有部分或全部站点暂时读不到；不是没有站点。本地站点不受影响。</p>' :
@@ -101,6 +102,8 @@ function cnSitesCard(c, demo) {
 // 页面上刚试过的结果优先；重新打开页面时，显示上次没通的原因
 function cnResultOf(src, c) {
   if (CN.results[src]) return CN.results[src];
+  // 没配置的可选来源不显示以前试失败的报错
+  if (['plausible', 'ga4'].includes(src) && c && !c.configured && !c.readonly) return null;
   const t = c?.test;
   if (!t || t.ok !== false) return null;
   const when = cnAgo(t.at);
@@ -155,7 +158,7 @@ function cnButtons(src, c, demo, saveLabel) {
   const busy = CN.busy.has(src);
   const save = c.readonly || src === 'gsc' ? '' : `<button type="button" class="btn small primary" data-cn-save="${src}"${demo || busy ? ' disabled' : ''}>${esc(saveLabel)}</button>`;
   const test = `<button type="button" class="btn small" data-cn-test="${src}"${busy || (!c.readonly && !c.configured) ? ' disabled' : ''}>试一下</button>`;
-  const forget = !c.readonly && c.configured && !demo ? `<button type="button" class="btn small danger" data-cn-forget="${src}">删掉存着的密钥</button>` : '';
+  const forget = !c.readonly && c.configured && !demo ? `<button type="button" class="btn small danger" data-cn-forget="${src}">断开（删掉存着的密钥）</button>` : '';
   return `<div class="st-row cn-btns">${save}${test}${forget}<span class="st-test" id="cnMsg-${src}"></span></div>`;
 }
 
@@ -370,12 +373,30 @@ async function renderConnect(q) {
   cnPaint();
   const to = q?.get?.('to');
   const id = { gfs: 'gfs', registry: 'sites', sites: 'sites', plausible: 'plausible', gsc: 'gsc', bing: 'bing', mail: 'mail', ga4: 'ga4', db: 'db' }[to];
-  if (id) document.getElementById(`cn-${id}`)?.scrollIntoView({ block: 'start' });
+  if (id) {
+    const el = document.getElementById(`cn-${id}`);
+    const opt = el?.closest('.cn-optional');
+    if (opt) { CN.optionalOpen = true; opt.open = true; }
+    el?.scrollIntoView({ block: 'start' });
+  }
+}
+
+function cnOptionalCards(d) {
+  const cards = [];
+  if (!d.plausible?.configured && !d.plausible?.readonly) cards.push(cnPlausibleCard(d.plausible, d.demo));
+  if (!d.ga4?.configured && !d.ga4?.readonly) cards.push(cnGa4Card(d.ga4, d.demo));
+  if (!cards.length) return '';
+  const names = [(!d.plausible?.configured && !d.plausible?.readonly) && 'Plausible', (!d.ga4?.configured && !d.ga4?.readonly) && 'GA4'].filter(Boolean).join(' / ');
+  return `<details class="st-card cn-optional"${CN.optionalOpen ? ' open' : ''}>
+    <summary><b>可选数据源（未配置）</b><span>${names} 没接也不影响 GFS、GSC、Bing 和总览；需要时展开接入，接入后才会出现在导航、流量页和总览里。</span></summary>
+    ${cards.join('')}
+  </details>`;
 }
 
 function cnPaint() {
   const d = CN.data;
   if (!d) return;
+  CN.optionalOpen = CN.optionalOpen || Boolean(document.querySelector('.cn-optional')?.open);
   // 正在填的字不丢：重画前记下来，画完放回去
   const keep = Object.fromEntries(['cnDomain', 'cnProject', 'cnDir', 'cnTpl', 'cnTz', 'cnPlHost', 'cnPlKey', 'cnBingKey', 'cnDbTables', 'cnDbStats', 'cnDbSiteId', 'cnDbPw', 'cnDbUrl']
     .map((id) => [id, document.getElementById(id)]).filter(([, el]) => el && el.dataset.touched).map(([id, el]) => [id, el.value]));
@@ -387,10 +408,11 @@ function cnPaint() {
     ${cnGscCard(d.gsc, d.demo, d.node)}
     ${cnBingCard(d.bing, d.demo, d.node)}
     ${cnSitesCard(d.sites, d.demo)}
-    ${cnPlausibleCard(d.plausible, d.demo)}
-    ${cnGa4Card(d.ga4, d.demo)}
+    ${(d.plausible?.configured || d.plausible?.readonly) ? cnPlausibleCard(d.plausible, d.demo) : ''}
+    ${(d.ga4?.configured || d.ga4?.readonly) ? cnGa4Card(d.ga4, d.demo) : ''}
     ${cnDbCard(d.db, d.demo)}
     ${d.mail ? cmCard(d.mail, d) : ''}
+    ${cnOptionalCards(d)}
     ${cnLaterCard()}
   </div>`;
   for (const [id, v] of Object.entries(keep)) {
@@ -485,6 +507,11 @@ document.addEventListener('input', (ev) => {
   if (ev.target.closest?.('.cn') && ev.target.id) ev.target.dataset.touched = '1';
 });
 
+// 可选数据源展开/收起记下来，重画（轮询、试一下）时不跳
+document.addEventListener('toggle', (ev) => {
+  if (ev.target.classList?.contains('cn-optional')) CN.optionalOpen = ev.target.open;
+}, true);
+
 document.addEventListener('change', async (ev) => {
   const f = ev.target.closest?.('.cn [data-cn-file]');
   if (!f) return;
@@ -536,7 +563,7 @@ document.addEventListener('click', async (ev) => {
     return;
   }
   if (ds.cnForget) {
-    if (!confirm('删掉存着的密钥？已经存下来的归档不删。')) return;
+    if (!confirm('断开这个数据源？存着的密钥会删掉，已经存下来的归档不删。')) return;
     try {
       const r = await api(`/api/connect/${ds.cnForget}`, { method: 'DELETE' });
       CN.data = r.status;

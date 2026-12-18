@@ -306,7 +306,7 @@ export async function buildDemo(now = new Date()) {
     links: mk({ title: '修图站：核对两条外链收录了没有', project: '修图站', kind: 'check', executor: 'either', done_when: 'Google 里 site: 搜得到两篇文章', sources: src(9) }, 4, '10:41'),
   };
   const id = (k) => t[k].id;
-  // 各种状态都有一张：有人在做、在等、待验收、做完了、卡住了、等你批
+  // 各种状态都有一张：有人在做、在等、待验收、做完了、卡住了、等批
   try {
     tasks.claimTask(id('sitemap'), { by: 'codex', hours: 2, now: new Date(now.getTime() - 20 * 60_000) });
   } catch {}

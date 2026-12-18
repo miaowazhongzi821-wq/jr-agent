@@ -247,6 +247,15 @@ test('存密钥：0600，存了不再给出来；格式不对的不收', async (
   assert.equal(st.node.sqlite, true);
   assert.equal(st.gsc.sync.auto, false, '测试里不自动同步');
   assert.equal(files.plausibleSource().file, files.CONNECTORS.plausible, '填了密钥就用自带的取数程序');
+  assert.equal(files.plausibleConfigured(), true);
+  assert.equal(files.ga4Configured(), false, '光有 GSC 服务账号不算接了 GA4');
+  assert.equal(files.ga4Source().file, null, 'GA4 没显式启用就没有取数脚本，导航/总览不会出现 GA4');
+  const { modules } = await import('../src/modules.mjs');
+  const m = modules();
+  assert.equal(m.sources.plausible.on, true);
+  assert.equal(m.sources.ga4.on, false);
+  assert.equal(m.subs.plausible.show, true);
+  assert.equal(m.subs.ga4.show, false, 'GA4 没配置导航子项不显示');
 });
 
 test('密钥会被遮住：Plausible 的 api_key、Bing 的 key、GSC 的私钥收进已知密钥，地址和邮箱不收', () => {

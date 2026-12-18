@@ -43,15 +43,18 @@ function cnGa4Card(c, demo) {
   ], c.status !== 'on', '站点对得上，靠的是 GA4 数据流里填的网址：要和上面站点的域名一样（带不带 www 都行）。');
   let body;
   if (c.readonly) body = demo ? '<p class="st-hint">示例里没接 GA4，这一页只能看。</p>' : cnLegacy(c, 'GA4 取数');
-  else if (!c.configured) body = `<p class="st-hint"><b>先在上面 Google 搜索那一步上传服务账号的 JSON，GA4 用同一个。</b></p>${steps}`;
+  else if (!c.configured && !c.can_enable) body = `<p class="st-hint"><b>先在上面 Google 搜索那一步上传服务账号的 JSON，GA4 用同一个。</b>GSC 的 OAuth 授权不覆盖 GA4；只接 GSC 不会启用 GA4。</p>${steps}`;
+  else if (!c.configured) body = `<p class="st-hint">服务账号已就绪，但 GA4 还没启用。点“启用并试一下”后，GA4 才会出现在导航、流量页和总览里。</p>${steps}<div class="cn-who">服务账号 <code>${esc(c.client_email)}</code><button type="button" class="btn small" data-cn-ga4-copy="${esc(c.client_email)}">复制邮箱</button>${c.project_id ? `<small>项目 ${esc(c.project_id)}</small>` : ''}</div>`;
   else body = `${steps}<div class="cn-who">服务账号 <code>${esc(c.client_email)}</code><button type="button" class="btn small" data-cn-ga4-copy="${esc(c.client_email)}">复制邮箱</button>${c.project_id ? `<small>项目 ${esc(c.project_id)}</small>` : ''}</div>`;
   const busy = CN.busy.has('ga4');
-  const canTest = c.readonly ? c.status !== 'off' : c.configured;
+  const canTest = c.readonly ? c.status !== 'off' : c.configured || c.can_enable;
+  const testLabel = !c.readonly && !c.configured ? '启用并试一下' : '试一下';
+  const forget = !c.readonly && c.configured && !demo ? '<button type="button" class="btn small danger" data-cn-ga4-forget>断开 GA4</button>' : '';
   return `<section class="st-card cn-card" id="cn-ga4">
     ${cnHead('ga4', 'GA4（谷歌分析）', c.status, { readonly: c.readonly })}
-    <p class="st-sub">接上以后“GA4”页能看每个站的活跃用户、从哪来、看了哪些页、现在有几个人在线（站上要装了 GA4）。只读，用的是 Google 搜索那一步的同一个服务账号，不用再填密钥。</p>
+    <p class="st-sub">接上以后“流量”页能看每个站的活跃用户、从哪来、看了哪些页、现在有几个人在线（站上要装了 GA4）。只读，用的是 Google 搜索那一步的同一个服务账号，不用再填密钥；断开只删启用标记，不动 GSC。</p>
     ${body}
-    <div class="st-row cn-btns"><button type="button" class="btn small${c.readonly || c.status === 'on' ? '' : ' primary'}" data-cn-test="ga4"${busy || !canTest ? ' disabled' : ''}>试一下</button><span class="st-test" id="cnMsg-ga4"></span></div>
+    <div class="st-row cn-btns"><button type="button" class="btn small${c.readonly || c.status === 'on' ? '' : ' primary'}" data-cn-test="ga4"${busy || !canTest ? ' disabled' : ''}>${testLabel}</button>${forget}<span class="st-test" id="cnMsg-ga4"></span></div>
     <div id="cnResult-ga4">${cnGa4Result(cnResultOf('ga4', c))}</div>
   </section>`;
 }
@@ -302,9 +305,23 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('click', async (ev) => {
-  const t = ev.target.closest?.('.cn [data-cn-ga4-copy], .cn [data-cn-db-gen], .cn [data-cn-db-copy], .cn [data-cn-db-view], .cn [data-cn-db-save], .cn [data-cn-db-edit], .cn [data-cn-db-del], .cn [data-cn-db-cancel], .cn [data-cn-db-ca-del]');
+  const t = ev.target.closest?.('.cn [data-cn-ga4-copy], .cn [data-cn-ga4-forget], .cn [data-cn-db-gen], .cn [data-cn-db-copy], .cn [data-cn-db-view], .cn [data-cn-db-save], .cn [data-cn-db-edit], .cn [data-cn-db-del], .cn [data-cn-db-cancel], .cn [data-cn-db-ca-del]');
   if (!t || t.disabled) return;
   const ds = t.dataset;
+  if ('cnGa4Forget' in ds) {
+    if (!confirm('断开 GA4？导航、流量页和总览里的 GA4 入口会去掉，GSC 不受影响。')) return;
+    try {
+      const r = await api('/api/connect/ga4', { method: 'DELETE' });
+      CN.data = r.status;
+      delete CN.results.ga4;
+      cnPaint();
+      toast('GA4 已断开');
+      refreshSide().catch(() => {});
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
   if (ds.cnGa4Copy) {
     try {
       await navigator.clipboard.writeText(ds.cnGa4Copy);

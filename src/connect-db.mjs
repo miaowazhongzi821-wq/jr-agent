@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.mjs';
 import { clean, DEMO, fail, family, remember, tail, writeSecret, writeState } from './connect.mjs';
-import { dbSites, exists, ga4Source, KEYS, siteStatsSource, tilde } from './connect-files.mjs';
+import { dbSites, exists, ga4Configured, ga4ServiceAccount, ga4Source, KEYS, siteStatsSource, tilde } from './connect-files.mjs';
 import { clearGa4Cache, ga4Properties, runCalls } from './ga4.mjs';
 import { registrySites } from './registry.mjs';
 import { resetKnownSecrets } from './secrets.mjs';
@@ -375,21 +375,47 @@ function gscKey() {
   }
 }
 
-/** 卡片：GA4 和 Google 搜索共用服务账号，没传那个就接不了；接没接上看上次试的结果 */
+/**
+ * 卡片：GA4 和 Google 搜索共用服务账号，但要显式启用过才算配置（configured）。
+ * 光传了 GSC 服务账号、或只做了 GSC OAuth，都不算接了 GA4：configured 是 false，
+ * 页面把这张卡收进可选区，也不给导航/流量/总览放入口。can_enable 是“有服务账号、点一下就能启用”。
+ */
 export function ga4Card(state) {
   const s = ga4Source();
   const st = state.ga4 || {};
   const out = { from: s.from, file: s.file ? tilde(s.file) : null, test: st.test || null };
   if (s.from !== 'own') {
     out.readonly = true;
-    out.status = !s.file || !exists(s.file) ? 'off' : st.test?.ok === false ? 'error' : 'on';
+    out.configured = Boolean(s.file && exists(s.file));
+    out.status = !out.configured ? 'off' : st.test?.ok === false ? 'error' : 'on';
     return out;
   }
   const k = gscKey();
-  out.configured = Boolean(k);
   if (k) Object.assign(out, k);
-  out.status = !k ? 'off' : st.test?.ok ? 'on' : st.test?.ok === false ? 'error' : 'off';
+  out.configured = ga4Configured();
+  out.can_enable = Boolean(k) && !out.configured;
+  out.status = !out.configured ? 'off' : st.test?.ok ? 'on' : st.test?.ok === false ? 'error' : 'on';
   return out;
+}
+
+/** 显式启用 GA4：写标记文件。点“启用并试一下”时调用，试没试通都算用户选择了接 */
+export function enableGa4() {
+  if (DEMO()) throw fail('示例里的数据是编的，不能改连接', 409);
+  if (ga4Source().from !== 'own') return { ok: true };
+  if (!ga4ServiceAccount()) throw fail('先在上面 Google 搜索那一步上传服务账号的 JSON，GA4 用同一个（GSC 的 OAuth 授权不覆盖 GA4）');
+  writeSecret(KEYS.ga4, `${JSON.stringify({ enabled: true }, null, 2)}\n`);
+  clearGa4Cache();
+  return { ok: true };
+}
+
+/** 断开 GA4：删启用标记并清掉上次试的结果，GSC 的服务账号不动 */
+export function forgetGa4() {
+  if (DEMO()) throw fail('示例里的数据是编的，不能改连接', 409);
+  if (ga4Source().from !== 'own') throw fail('GA4 用的是本机原来的脚本或环境变量，这里断不开', 409);
+  fs.rmSync(KEYS.ga4, { force: true });
+  clearGa4Cache();
+  writeState((s) => { s.ga4 = { test: null }; });
+  return { ok: true };
 }
 
 const PROBE = 30;
@@ -397,8 +423,10 @@ const yesterdayUsers = { dateRanges: [{ startDate: 'yesterday', endDate: 'yester
 
 /** GA4 的试一下：服务账号能读哪些媒体资源、按数据流的网址对上了哪些站，每个取一下昨天的活跃用户 */
 export async function testGa4() {
+  // 点试一下就是显式启用：先写标记，之后导航/流量/总览才出现 GA4
+  if (ga4Source().from === 'own') enableGa4();
   const s = ga4Source();
-  if (!s.file) throw fail('先在上面 Google 搜索那一步上传服务账号的 JSON，GA4 用同一个');
+  if (!s.file) throw fail('先在上面 Google 搜索那一步上传服务账号的 JSON，GA4 用同一个（GSC 的 OAuth 授权不覆盖 GA4）');
   const key = s.from === 'own' ? gscKey() : null;
   const who = key?.client_email || '服务账号的邮箱';
   const live = registrySites().filter((r) => r.status !== 'paused').map((r) => r.domain);
