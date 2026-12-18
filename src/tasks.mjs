@@ -236,16 +236,16 @@ function whyNot(t, r) {
 
 /**
  * 待办页分类：每件没做完的只归一类，页面按类分组，并把“为什么还没做”写在卡上，
- * 不用点开、不用悬停猜。判定顺序：能做的先算可执行；明确要 devin 本人的算卡 devin；
- * 写明保护期/观察/复测的算保护期观察；等外部回复/审核的算卡对方；
- * 等搜索/流量数据到位的算卡数据；剩下的缺信息算卡 devin（要他补一句）。
+ * 不用点开、不用悬停猜。判定顺序：能做的先算可执行；明确要 devin 本人的算手动处理；
+ * 写明保护期/观察/复测的算观察；等外部回复/审核的算等回复；
+ * 等搜索/流量数据到位的算等数据；剩下的缺信息算手动处理（要他补一句）。
  */
 export const TODO_CATEGORIES = [
   ['ready', '可执行'],
-  ['devin', '卡 devin'],
-  ['data', '卡数据'],
-  ['external', '卡对方'],
-  ['observe', '保护期观察'],
+  ['devin', '手动处理'],
+  ['data', '等数据'],
+  ['external', '等回复'],
+  ['observe', '观察'],
 ];
 export function todoCategory(t, r = readiness(t)) {
   const why = String(t.blocked_reason || t.wait_for || '').trim();
@@ -260,7 +260,7 @@ export function todoCategory(t, r = readiness(t)) {
   }
   if (t.executor === 'human' || t.kind === 'decide') return cat('devin', why || (t.kind === 'decide' ? '要你拍板，agent 只能先准备材料' : '只有你本人能做，agent 只能帮忙准备'));
   if (/保护期|观察期|只观察|等数据复测|复测|刚改过|改完.*看数据|14\s*天.*不动|不动.*14\s*天/.test(text)) {
-    return cat('observe', why || (t.wait_until ? `保护期观察中，等到 ${t.wait_until} 看数据再定，现在动会污染判断` : '保护期观察中，等数据复测再定，现在动会污染判断'));
+    return cat('observe', why || (t.wait_until ? `观察中，等到 ${t.wait_until} 看数据再定，现在动会污染判断` : '观察中，等数据复测再定，现在动会污染判断'));
   }
   if (/对方|回复|回信|pitch|审核中|等审核|第三方|外联|投稿|申请.*(批|过)|AdSense.*(审核|过审)/i.test(text)) {
     return cat('external', why || '等对方回复/审核结果，到了再跟进');

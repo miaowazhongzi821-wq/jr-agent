@@ -147,7 +147,7 @@ try {
   await gfs.getByText('未读到发布版本').waitFor();
 
   const prior=await browser.newPage();
-  await prior.addInitScript(()=>localStorage.setItem('jot.tvSrc','plausible'));
+  await prior.addInitScript(()=>localStorage.setItem('jot.tvSrc2','plausible'));
   await prior.goto(origin+'/#/traffic');
   // 记住的 Plausible 没配置：不露面、退回 GFS，不打开只会报错的页
   await prior.getByRole('button',{name:'GFS PVUV',exact:true}).waitFor();

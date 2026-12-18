@@ -82,7 +82,7 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 .text-btn { font-weight: 550; }
 :focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
 
-/* 等批/卡 devin=琥珀（在等你），可执行=绿；红只留过期/出错 */
+/* 等批/手动处理=琥珀（在等你），可执行=绿；红只留过期/出错 */
 .tchip.ask, .tsec.ask h3, .tchip.cat-devin { color: var(--now); }
 .tchip.cat-ready { color: var(--ts-good); }
 .kb-sec h2.good { color: var(--ts-good); }

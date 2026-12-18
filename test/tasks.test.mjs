@@ -116,6 +116,11 @@ test('待办分类：五类各归其位，原因写具体', () => {
   assert.equal(cat({ title: 'agent 提的', status: 'proposed' }).key, 'ready');
   assert.equal(cat({ title: '能接的', project: 'solo', executor: 'agent', done_when: '测试通过' }).key, 'ready');
   assert.equal(cat({ title: '在做的', status: 'claimed', claimed_by: 'claude', claim_until: '2026-12-19T01:00:00+08:00' }).key, 'ready');
+  // 标签直白：手动处理 / 等数据 / 等回复 / 观察
+  assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).label, '手动处理');
+  assert.equal(cat({ title: 'saversmatch 曝光', status: 'blocked', blocked_reason: '等数据：GSC 曝光样本太少' }).label, '等数据');
+  assert.equal(ext.label, '等回复');
+  assert.equal(cat({ title: 'longshot CTR 复测', status: 'blocked', blocked_reason: '观察，刚改过标题' }).label, '观察');
   // 每类都有中文标签和非空原因
   for (const t of [{ title: 'a', status: 'proposed' }, { title: 'b', executor: 'human' }]) {
     const c = cat(t);

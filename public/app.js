@@ -1851,10 +1851,10 @@ const tdWho = (x) => {
 // 列表按“为什么还没做”分组（服务端 todoCategory 判定）：可执行的不用等，卡住的写清卡谁/卡什么
 const TD_CATS = [
   ['ready', '可执行', 'good', '不用等谁，agent 现在就能做（含等批的，你或 agent 都可批）', 'var(--cc3)'],
-  ['devin', '卡 devin', 'now', '要你本人核查、操作、拍板或补信息，agent 代替不了', 'var(--now)'], // 琥珀，和计数/chip 同色；红只留过期/出错
-  ['data', '卡数据', '', '等搜索/流量数据到位再判断，现在下结论证据不够', 'var(--cc7)'],
-  ['external', '卡对方', '', '等对方回复或审核结果，到了再跟进', 'var(--cc4)'],
-  ['observe', '保护期观察', '', '刚改过，等数据复测，现在动会污染判断', 'var(--ink-4)'],
+  ['devin', '手动处理', 'now', '要你本人核查、操作、拍板或补信息，agent 代替不了', 'var(--now)'], // 琥珀，和计数/chip 同色；红只留过期/出错
+  ['data', '等数据', '', '等搜索/流量数据到位再判断，现在下结论证据不够', 'var(--cc7)'],
+  ['external', '等回复', '', '等对方回复或审核结果，到了再跟进', 'var(--cc4)'],
+  ['observe', '观察', '', '刚改过，等数据复测，现在动会污染判断', 'var(--ink-4)'],
 ];
 const tdCat = (x) => TD_CATS.some(([k]) => k === x.category?.key) ? x.category : { key: 'ready', label: '可执行', reason: '现在就能做' };
 const tdCatChip = (x) => { const c = tdCat(x); return `<span class="tchip cat-${c.key}">${esc(c.label)}</span>`; };
@@ -3439,14 +3439,14 @@ function tvFilter() {
 }
 
 /** 流量页看哪个来源：Plausible 的访客、GA4，或 GSC / Bing 的搜索。记在本机，链接里带 ?src= 的以链接为准 */
-const TV_SRCS = [['gfs', 'GFS PVUV'], ['plausible', 'Plausible 访客'], ['ga4', 'GA4 分析'], ['gsc', 'GSC 搜索'], ['bing', 'Bing 搜索']];
+const TV_SRCS = [['gsc', 'GSC 搜索'], ['gfs', 'GFS PVUV'], ['bing', 'Bing 搜索'], ['plausible', 'Plausible 访客'], ['ga4', 'GA4 分析']];
 let tvGfsDefault;
 let tvConfigured = null; // 各来源配没配（服务端判定）；null 是还没读到，Plausible/GA4 先不露面
 const tvSrcOn = (k) => !['plausible', 'ga4'].includes(k) || tvConfigured?.[k] === true;
 const tvVisibleSrcs = () => TV_SRCS.filter(([k]) => tvSrcOn(k));
 const tvRememberedSrc = () => {
   try {
-    const v = localStorage.getItem('jot.tvSrc');
+    const v = localStorage.getItem('jot.tvSrc2');
     return TV_SRCS.some(([k]) => k === v) ? v : null;
   } catch { return null; }
 };
@@ -3454,12 +3454,12 @@ const tvRememberedSrc = () => {
 const tvSrc = () => {
   const remembered = tvRememberedSrc();
   if (remembered && tvSrcOn(remembered)) return remembered;
-  if (tvGfsDefault || tvConfigured?.gfs) return 'gfs';
-  if (tvConfigured?.plausible) return 'plausible';
   if (tvConfigured?.gsc) return 'gsc';
+  if (tvGfsDefault || tvConfigured?.gfs) return 'gfs';
   if (tvConfigured?.bing) return 'bing';
+  if (tvConfigured?.plausible) return 'plausible';
   if (tvConfigured?.ga4) return 'ga4';
-  return 'gfs';
+  return 'gsc';
 };
 async function tvLoadDefault() {
   if (tvConfigured) return;
@@ -3471,7 +3471,7 @@ async function tvLoadDefault() {
 }
 const tvSetSrc = (src) => {
   try {
-    localStorage.setItem('jot.tvSrc', src);
+    localStorage.setItem('jot.tvSrc2', src);
   } catch {}
 };
 /** 某个来源的单站页地址；没有站就是那个来源的总览。侧栏“流量”下面的子项用它，在单站页上换来源还看同一个站 */

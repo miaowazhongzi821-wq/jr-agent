@@ -228,7 +228,7 @@ function taskRow(t) {
   return {
     ...t,
     ready: r.ready,
-    // 待办页分类 + 为什么还没做（可执行/卡 devin/卡数据/卡对方/保护期观察），页面按类分组
+    // 待办页分类 + 为什么还没做（可执行/手动处理/等数据/等回复/观察），页面按类分组
     category: todoCategory(full, r),
     complexity: todoComplexity(full),
     missing: r.missing,
