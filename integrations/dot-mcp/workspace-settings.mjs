@@ -223,7 +223,11 @@ export function saveWorkspaceSettings(input, env = process.env) {
         db.prepare('INSERT INTO workspace_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(value);
         db.exec('COMMIT');
         if (input?.gfs || input?.ops?.sites !== undefined) invalidateGfsRegistry();
-        return ui(apply(env, next));
+        // 站点清单（选中站 / GFS 引擎与令牌）真的变了才报 registryChanged，
+        // 调用方据此马上拉一轮 GSC/Bing/PVUV，不然新站要等 6 小时那轮才进归档
+        const registryOf = s => JSON.stringify({ sites: s.ops?.sites ?? null, gfs: s.gfs ?? null });
+        const registryChanged = registryOf(current) !== registryOf(next);
+        return { ...ui(apply(env, next)), ...(registryChanged ? { registryChanged: true } : {}) };
       } catch (err) { db.exec('ROLLBACK'); throw err; }
     });
   } catch (err) { return error(err instanceof InvalidInput ? 'invalid_workspace_settings' : 'workspace_settings_unavailable'); }

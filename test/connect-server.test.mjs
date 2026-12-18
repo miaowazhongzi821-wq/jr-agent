@@ -202,6 +202,8 @@ test('接口：加站、存密钥、试一下、同步、删；响应里从不�
   const bing = await call('GET', '/api/bing/overview?range=7d');
   assert.deepEqual(bing.body.sites.map((s) => s.site), ['alpha.com']);
   assert.equal((await call('POST', '/api/connect/plausible/sync')).status, 404);
+  // PVUV 也能手动同步（新接引擎后不用等 6 小时那轮）；没配 GFS 时明确拒，不是 404
+  assert.equal((await call('POST', '/api/connect/gfs/sync')).status, 409);
 
   // 存的文件只有自己能读；状态文件里没有密钥
   for (const f of ['plausible.json', 'gsc-service-account.json', 'bing-api-key']) assert.equal(fs.statSync(path.join(data, 'connect', f)).mode & 0o777, 0o600, f);

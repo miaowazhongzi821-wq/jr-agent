@@ -417,6 +417,27 @@ test('同步开关：容器里 JR_WEB_SEARCH_SYNC=1 时 gfs 跟着 gsc/bing 一�
   }
 });
 
+test('站点清单变了马上拉一轮：kickRegistrySyncs 跟随自动同步开关', async () => {
+  const saved = { jr: process.env.JR_WEB_SEARCH_SYNC, cs: process.env.JOT_CONNECT_SYNC };
+  try {
+    process.env.JR_WEB_SEARCH_SYNC = '0';
+    process.env.JOT_CONNECT_SYNC = '0';
+    assert.deepEqual(await connect.kickRegistrySyncs(), [], '自动同步关着就不开跑');
+    process.env.JR_WEB_SEARCH_SYNC = '1';
+    assert.deepEqual(await connect.kickRegistrySyncs(), ['gsc', 'bing', 'gfs']);
+    for (let i = 0; i < 200 && (connect.syncRunning('gsc') || connect.syncRunning('bing')); i++) {
+      await new Promise((res) => setTimeout(res, 50));
+    }
+    const st = await connect.connectStatus();
+    assert.equal(st.bing.sync.ok, true, JSON.stringify(st.bing.sync));
+    assert.equal(st.gsc.sync.ok, true, JSON.stringify(st.gsc.sync));
+  } finally {
+    for (const [k, v] of [['JR_WEB_SEARCH_SYNC', saved.jr], ['JOT_CONNECT_SYNC', saved.cs]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});
+
 test('同步：单独一个进程跑取数程序，记下结果；没填密钥、示例里不同步', async () => {
   assert.equal(connect.syncEnabled(), false, '测试里默认不开后台同步');
   assert.equal(connect.startConnectSync(), false);

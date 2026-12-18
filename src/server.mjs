@@ -10,7 +10,7 @@ import { addQuestion, answer, chatMode, listChats, normalizeFiles, normalizeRefs
 import { addDays, config, dirs, ensureDirs, isDate, localDate, PORT, PROVIDERS, publicConfig, ROOT, updateUserConfig } from './config.mjs';
 import { testAi } from './ai.mjs';
 import { modules } from './modules.mjs';
-import { connectStatus, finishGscOAuth, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, saveConnect, saveRegistrySite, startConnectSync, startGscOAuth, startSync, syncEnabled, testConnect } from './connect.mjs';
+import { connectStatus, finishGscOAuth, forgetConnect, onConnectChange, removeRegistrySite, searchSyncAvailable, kickRegistrySyncs, saveConnect, saveRegistrySite, startConnectSync, startGscOAuth, startSync, syncEnabled, testConnect } from './connect.mjs';
 import { removeMailbox, saveMailbox, testMailboxConnect } from './connect-mail.mjs';
 import { forgetDb, forgetDbCa, saveDb, saveDbCa, sqlText, testDb, testGa4 } from './connect-db.mjs';
 import { autostartOff, autostartOn, autostartStatus } from './autostart.mjs';
@@ -989,7 +989,7 @@ const routes = [
     return { result, status: await connectStatus() };
   }],
   ['POST', /^\/api\/connect\/gsc\/oauth\/start$/, async () => startGscOAuth()],
-  ['POST', /^\/api\/connect\/(gsc|bing|mail)\/sync$/, async ({ m }) => {
+  ['POST', /^\/api\/connect\/(gsc|bing|mail|gfs)\/sync$/, async ({ m }) => {
     const r = await startSync(m[1], { full: true });
     return { ...r, status: await connectStatus() };
   }],
@@ -1280,6 +1280,8 @@ const server = http.createServer(async (req, res) => {
       const {readWorkspaceSettings,saveWorkspaceSettings} = await import('../integrations/dot-mcp/workspace-settings.mjs');
       const result = req.method === 'POST'
         ? saveWorkspaceSettings(await readJson(req, 64*1024)) : readWorkspaceSettings();
+      // 新接引擎/增删选中站：马上拉一轮搜索与 PVUV 归档，新站不用等 6 小时那轮
+      if (req.method === 'POST' && result.registryChanged) kickRegistrySyncs().catch(() => {});
       return send(res, result.status === 'error' ? (req.method === 'POST' ? 400 : 503) : 200,
         {...result, ...(result.ops ? {ops:{...result.ops,searchSyncAvailable:searchSyncAvailable()}} : {})});
     } catch (e) {

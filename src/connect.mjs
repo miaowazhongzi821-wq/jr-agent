@@ -632,6 +632,18 @@ export async function startSync(src, { full = false } = {}) {
   return { started: true };
 }
 
+/**
+ * 站点清单变了（新接 GFS 引擎、增删选中站）马上拉一次，不等 6 小时那轮：
+ * 不然新站的 Bing/PVUV 归档里没有，页面和 MCP 快照一直显示 not_configured
+ * （site_not_in_archive），看起来像没匹配上。没开自动同步的源不动；
+ * 没配置好的源 startSync 会拒，吞掉即可。返回实际开跑的源。
+ */
+export async function kickRegistrySyncs() {
+  const kicked = ['gsc', 'bing', 'gfs'].filter((src) => syncEnabled(src));
+  await Promise.all(kicked.map((src) => startSync(src).catch(() => {})));
+  return kicked;
+}
+
 let timers = [];
 
 /** inf-agent 开着时定时同步。onChange：同步开始、结束时通知页面 */

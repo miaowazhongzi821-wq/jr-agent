@@ -115,3 +115,16 @@ test('extra GFS instances persist, UI hides tokens, env carries them, main stays
   assert.equal(saveWorkspaceSettings({ gfs:{ instances:[{ id:'wiki', label:'Wiki', url:'https://other.example.com/mcp' }] } }, env).status, 'error');
   assert.equal(saveWorkspaceSettings({ gfs:{ instances:[{ id:'main', label:'x', url, token }] } }, env).status, 'error');
 });
+test('registryChanged only when selected sites or GFS engines actually change', t => {
+  const env = envFor(t);
+  // 首次保存选中站：清单变了，调用方要马上拉一轮归档
+  assert.equal(saveWorkspaceSettings({ ops:{sites:[site]} }, env).registryChanged, true);
+  // 原样再存、或只改无关开关：不变，不重复触发同步
+  assert.equal(saveWorkspaceSettings({ ops:{sites:[site]} }, env).registryChanged, undefined);
+  assert.equal(saveWorkspaceSettings({ ops:{enabled:true} }, env).registryChanged, undefined);
+  // 增删选中站、新接一个引擎实例：都算清单变了
+  const wiki = { engineId:'eng_wiki__1', siteId:'s_2', domain:'wiki.example.com', label:'Wiki' };
+  assert.equal(saveWorkspaceSettings({ ops:{sites:[site, wiki]} }, env).registryChanged, true);
+  assert.equal(saveWorkspaceSettings({ gfs:{instances:[{id:'wiki', label:'wiki', url:'https://wiki.example.com/mcp', token}]} }, env).registryChanged, true);
+  assert.equal(saveWorkspaceSettings({ gfs:{instances:[{id:'wiki', label:'wiki', url:'https://wiki.example.com/mcp'}]} }, env).registryChanged, undefined);
+});
