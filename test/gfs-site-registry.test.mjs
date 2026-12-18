@@ -18,7 +18,7 @@ test('authorized selection overlays exact live domain, without replacing manual 
     mk('eng_one', 's_unselected', 'excluded.test'), mk('eng_missing', 's_hidden', 'hidden.test')];
   const rows = mergeGfsRegistry(local, projectGfsRegistry(selected, { engines, sites }));
   assert.deepEqual(rows.map((item) => item.domain), ['same.test', 'new.test']);
-  assert.deepEqual(rows[0], { ...local[0], gfs: { engineId:'eng_one', siteId:'s_same', engineLabel:'主账号',
+  assert.deepEqual(rows[0], { ...local[0], gfs: { engineId:'eng_one', siteId:'s_same', instanceId:'main', instanceLabel:'主引擎', engineLabel:'主账号',
     name:'Readable title', liveVersion:12, domainReady:true, status:'published' } });
   assert.equal(rows[1].gfsOnly, true);
   assert.equal(rows[1].status, 'live');

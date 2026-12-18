@@ -162,7 +162,8 @@ function configured(src) {
   }
   if (src === 'gfs') {
     const env = effectiveWorkspaceEnv();
-    return Boolean(env.DOT_GFS_PORTFOLIO_MCP_URL && (env.DOT_GFS_PORTFOLIO_READ_TOKEN || env.DOT_GFS_PORTFOLIO_TOKEN_FILE));
+    return Boolean((env.DOT_GFS_PORTFOLIO_MCP_URL && (env.DOT_GFS_PORTFOLIO_READ_TOKEN || env.DOT_GFS_PORTFOLIO_TOKEN_FILE)) ||
+      env.DOT_GFS_INSTANCES_JSON);
   }
   return Boolean(bingKey());
 }

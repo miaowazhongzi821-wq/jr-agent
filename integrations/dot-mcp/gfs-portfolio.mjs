@@ -115,7 +115,7 @@ async function session(url, token, fetcher, operation, limit = LIMIT) {
     await client.close().catch(() => {});
   }
 }
-async function readInventory(call) {
+async function readInventory(call, inst = { id: 'main', label: '主引擎' }) {
   const known = new Set();
   const selectors = new Set();
   const catalog = rows(await call('list_engines', {}), 'engines', 100).map(row => {
@@ -129,7 +129,9 @@ async function readInventory(call) {
   });
   // The GFS gateway accepts an explicit engine selector, but scoped list_sites
   // can omit membership on its rows. Never infer membership from a domain.
-  const engines = catalog.map(({ id, name }) => ({ id, name, status: 'unavailable' }));
+  const ns = id => inst.id === 'main' ? id : `eng_${inst.id}__${id.slice(4)}`;
+  const engines = catalog.map(({ id, name }) => ({ id: ns(id), name: inst.id === 'main' ? name : `${inst.label} · ${name}`,
+    instanceId: inst.id, instanceLabel: inst.label, status: 'unavailable' }));
   const sitesByEngine = catalog.map(() => []);
   let cursor = 0;
   const workers = Array.from({ length: Math.min(2, catalog.length) }, async () => {
@@ -144,7 +146,7 @@ async function readInventory(call) {
               (row.engine_id != null && row.engine_id !== engineId)) throw Error();
           seen.add(id);
           const rawDomain = row.domain;
-          return { id, engineId, name: goodName(row.name ?? row.title) || id,
+          return { id, engineId: ns(engineId), instanceId: inst.id, instanceLabel: inst.label, name: goodName(row.name ?? row.title) || id,
             domain: typeof rawDomain === 'string' && rawDomain.length <= 253 && hostname.test(rawDomain) ? rawDomain.toLowerCase() : null,
             status: typeof row.status === 'string' && /^[a-z_]{1,24}$/.test(row.status) ? row.status : null,
             liveVersion: version(row.live_version), firstPublishedAt: timestamp(row.first_published_at),
@@ -159,10 +161,10 @@ async function readInventory(call) {
   const failed = engines.filter(e => e.status !== 'ready').length;
   return { status: !failed ? 'ready' : failed === engines.length ? 'error' : 'partial', engines, sites: sitesByEngine.flat() };
 }
-async function configured(env, deps, operation) {
-  const endpoint = env.DOT_GFS_PORTFOLIO_MCP_URL;
-  let token = env.DOT_GFS_PORTFOLIO_READ_TOKEN;
-  const tokenFile = env.DOT_GFS_PORTFOLIO_TOKEN_FILE;
+async function configuredOne(inst, deps, operation) {
+  const endpoint = inst.url;
+  let token = inst.token;
+  const tokenFile = inst.tokenFile;
   if (!endpoint || (!token && !tokenFile)) return { status: 'not_configured', reason: 'portfolio_read_access_required' };
   try {
     if (!token) {
@@ -186,9 +188,50 @@ async function configured(env, deps, operation) {
     return await session(url, token, deps.fetch ?? publicGfsFetch, operation, deps.timeoutMs);
   } catch (e) { return err(e instanceof GfsAuthorizationError ? 'gfs_authorization_failed' : 'gfs_portfolio_read_failed'); }
 }
+/** 全部 GFS 实例：旧单引擎配置 = main（向后兼容），DOT_GFS_INSTANCES_JSON 里是额外引擎（如游戏 wiki）。 */
+export function gfsInstances(env) {
+  const list = [];
+  if (env.DOT_GFS_PORTFOLIO_MCP_URL && (env.DOT_GFS_PORTFOLIO_READ_TOKEN || env.DOT_GFS_PORTFOLIO_TOKEN_FILE)) {
+    list.push({ id: 'main', label: '主引擎', url: env.DOT_GFS_PORTFOLIO_MCP_URL,
+      token: env.DOT_GFS_PORTFOLIO_READ_TOKEN, tokenFile: env.DOT_GFS_PORTFOLIO_TOKEN_FILE });
+  }
+  try {
+    for (const x of JSON.parse(env.DOT_GFS_INSTANCES_JSON || '[]')) {
+      if (x && /^[a-z][a-z0-9_-]{0,31}$/.test(x.id) && x.id !== 'main' && x.url && x.token &&
+          !list.some(y => y.id === x.id)) {
+        list.push({ id: x.id, label: typeof x.label === 'string' && x.label ? x.label.slice(0, 60) : x.id, url: x.url, token: x.token });
+      }
+    }
+  } catch { /* 配置坏了只用 main，不猜 */ }
+  return list;
+}
+const instanceOfEngine = (engineId, instances) => {
+  const m = /^eng_([a-z][a-z0-9_-]{0,31})__/.exec(engineId || '');
+  return instances.find(x => x.id === (m ? m[1] : 'main')) || null;
+};
+async function configured(env, deps, operation, onlyInstance = null) {
+  const instances = gfsInstances(env).filter(x => !onlyInstance || x.id === onlyInstance);
+  if (!instances.length) return { status: 'not_configured', reason: 'portfolio_read_access_required' };
+  if (instances.length === 1) return configuredOne(instances[0], deps, call => operation(call, instances[0]));
+  const parts = await Promise.all(instances.map(inst =>
+    configuredOne(inst, deps, call => operation(call, inst)).then(r => ({ inst, r }))));
+  return { status: 'multi', parts };
+}
 export async function readGfsPortfolio({ env = effectiveWorkspaceEnv() } = {}, deps = {}) {
-  const result = await configured(env, deps, readInventory);
-  return { engines: [], sites: [], ...result };
+  const result = await configured(env, deps, (call, inst) => readInventory(call, inst));
+  if (result.status !== 'multi') return { engines: [], sites: [], ...result };
+  const engines = [], sites = [];
+  let ready = 0, partial = 0;
+  for (const { inst, r } of result.parts) {
+    if (r.status === 'ready' || r.status === 'partial') {
+      engines.push(...(r.engines || [])); sites.push(...(r.sites || []));
+      if (r.status === 'ready') ready++; else partial++;
+    } else {
+      engines.push({ id: `eng_${inst.id}__unavailable`, name: inst.label, instanceId: inst.id, instanceLabel: inst.label, status: 'unavailable' });
+    }
+  }
+  const status = ready === result.parts.length ? 'ready' : (ready || partial) ? 'partial' : 'error';
+  return { status, engines, sites, ...(status === 'error' ? { reason: 'gfs_portfolio_read_failed' } : {}) };
 }
 const allowedPeriod = p => typeof p === 'string' && ['24h','today','yesterday','7d','30d'].includes(p);
 function releases(data, site) {
@@ -213,8 +256,8 @@ export async function readGfsPortfolioSite({ id, engineId, env = effectiveWorksp
     return err('invalid_site_identity');
   }
   if (!allowedPeriod(period)) return err('invalid_pvuv_period');
-  return configured(env, deps, async call => {
-    const { status, sites } = await readInventory(call);
+  return configured(env, deps, async (call, inst) => {
+    const { status, sites } = await readInventory(call, inst);
     const site = sites.find(x => x.id === id && x.engineId === engineId);
     if (!site) return err('site_not_in_gfs_inventory');
     // The current site-detail methods accept a site ID, not an engine selector.
@@ -228,7 +271,7 @@ export async function readGfsPortfolioSite({ id, engineId, env = effectiveWorksp
         .then(data => overview(data, period)).catch(() => err('pvuv_read_failed')),
     ]);
     return { status: 'ready', site, release, pvuv };
-  });
+  }, instanceOfEngine(engineId, gfsInstances(env))?.id ?? '__none__');
 }
 
 const audioSteps = [
@@ -252,28 +295,43 @@ export async function readGfsPvuvBulk({ sites = [], period = '7d', env = effecti
     .filter(x => siteKey.test(x?.id || '') && engineKey.test(x?.engineId || ''))
     .map(x => [`${x.engineId}/${x.id}`, x])).values()].slice(0, 200);
   if (!wanted.length) return { status: 'ready', period, rows: {} };
-  return configured(env, deps, async call => {
-    const { status, sites: inventory } = await readInventory(call);
-    const out = {};
-    const queue = [];
-    for (const w of wanted) {
-      const site = inventory.find(x => x.id === w.id && x.engineId === w.engineId);
-      if (!site) { out[w.id] = err('site_not_in_gfs_inventory'); continue; }
-      if (status !== 'ready' || inventory.filter(x => x.id === w.id).length !== 1) {
-        out[w.id] = err('gfs_site_scope_unconfirmed'); continue;
+  const instances = gfsInstances(env);
+  if (!instances.length) return { status: 'not_configured', reason: 'portfolio_read_access_required' };
+  const rows = {};
+  const groups = new Map();
+  for (const w of wanted) {
+    const inst = instanceOfEngine(w.engineId, instances);
+    if (!inst) { rows[`${w.engineId}/${w.id}`] = err('site_not_in_gfs_inventory'); continue; }
+    if (!groups.has(inst.id)) groups.set(inst.id, []);
+    groups.get(inst.id).push(w);
+  }
+  await Promise.all([...groups].map(async ([instId, group]) => {
+    const out = await configured(env, deps, async (call, inst) => {
+      const { status, sites: inventory } = await readInventory(call, inst);
+      const local = {}, queue = [];
+      for (const w of group) {
+        const site = inventory.find(x => x.id === w.id && x.engineId === w.engineId);
+        if (!site) { local[`${w.engineId}/${w.id}`] = err('site_not_in_gfs_inventory'); continue; }
+        if (status !== 'ready' || inventory.filter(x => x.id === w.id).length !== 1) {
+          local[`${w.engineId}/${w.id}`] = err('gfs_site_scope_unconfirmed'); continue;
+        }
+        queue.push(w);
       }
-      queue.push(w);
-    }
-    let cursor = 0;
-    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
-      while (cursor < queue.length) {
-        const w = queue[cursor++];
-        out[w.id] = await call('pvuv_report', { site: w.id, report: 'overview', params: { period } })
-          .then(data => overview(data, period)).catch(() => err('pvuv_read_failed'));
-      }
-    }));
-    return { status: 'ready', period, rows: out };
-  });
+      let cursor = 0;
+      await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (cursor < queue.length) {
+          const w = queue[cursor++];
+          local[`${w.engineId}/${w.id}`] = await call('pvuv_report', { site: w.id, report: 'overview', params: { period } })
+            .then(data => overview(data, period)).catch(() => err('pvuv_read_failed'));
+        }
+      }));
+      return local;
+    }, instId);
+    if (out.status === 'error' || out.status === 'not_configured') {
+      for (const w of group) rows[`${w.engineId}/${w.id}`] = err(out.reason || 'pvuv_read_failed');
+    } else Object.assign(rows, out);
+  }));
+  return { status: 'ready', period, rows };
 }
 
 export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=effectiveWorkspaceEnv()}={},deps={}) {
@@ -281,8 +339,8 @@ export async function readAudioOpsFunnel({engineId,siteId,now=new Date(),env=eff
       typeof engineId !== 'string' || !engineKey.test(engineId) ||
       !(now instanceof Date) || !Number.isFinite(now.getTime())) return err('invalid_site_identity');
   const window = audioOpsWindow(now);
-  return configured(env,deps,async call => {
-    const inventory = await readInventory(call);
+  return configured(env,deps,async (call, inst) => {
+    const inventory = await readInventory(call, inst);
     const matching = inventory.sites.filter(s=>s.id===siteId);
     if (inventory.status !== 'ready' || matching.length !== 1 ||
         matching[0].engineId !== engineId || matching[0].domain !== 'audiotomidionline.com') return err('gfs_site_scope_unconfirmed');
@@ -313,10 +371,22 @@ export async function readGfsPvuvDaily({ sites = [], dates = [], env = effective
   const days = [...new Set((Array.isArray(dates) ? dates : [])
     .filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(0, 400);
   if (!wanted.length || !days.length) return { status: 'ready', rows: [] };
-  return configured(env, deps, async call => {
-    const { status, sites: inventory } = await readInventory(call);
+  const instances = gfsInstances(env);
+  if (!instances.length) return { status: 'not_configured', reason: 'portfolio_read_access_required' };
+  const groups = new Map();
+  const orphanRows = [];
+  for (const w of wanted) {
+    const inst = instanceOfEngine(w.engineId, instances);
+    if (!inst) { for (const date of days) orphanRows.push({ id: w.id, engineId: w.engineId, date, ...err('site_not_in_gfs_inventory') }); continue; }
+    if (!groups.has(inst.id)) groups.set(inst.id, []);
+    groups.get(inst.id).push(w);
+  }
+  const allRows = [...orphanRows];
+  await Promise.all([...groups].map(async ([instId, group]) => {
+    const out = await configured(env, deps, async (call, inst) => {
+    const { status, sites: inventory } = await readInventory(call, inst);
     const jobs = [], rows = [];
-    for (const w of wanted) {
+    for (const w of group) {
       const site = inventory.find(x => x.id === w.id && x.engineId === w.engineId);
       const scopeOk = site && status === 'ready' && inventory.filter(x => x.id === w.id).length === 1;
       for (const date of days) {
@@ -333,7 +403,11 @@ export async function readGfsPvuvDaily({ sites = [], dates = [], env = effective
         rows.push({ id: j.id, engineId: j.engineId, date: j.date, ...r });
       }
     }));
-    rows.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-    return { status: 'ready', rows };
-  });
+    return rows;
+    }, instId);
+    if (Array.isArray(out)) allRows.push(...out);
+    else for (const w of group) for (const date of days) allRows.push({ id: w.id, engineId: w.engineId, date, ...err(out.reason || 'pvuv_read_failed') });
+  }));
+  allRows.sort((a, b) => a.date.localeCompare(b.date) || a.engineId.localeCompare(b.engineId) || a.id.localeCompare(b.id));
+  return { status: 'ready', rows: allRows };
 }

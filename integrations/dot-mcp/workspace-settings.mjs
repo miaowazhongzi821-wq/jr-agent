@@ -14,7 +14,7 @@ const maps = {
 const fileToken = 'DOT_GFS_PORTFOLIO_TOKEN_FILE';
 const fields = {
   mcp: ['token', 'clearToken'],
-  gfs: ['url', 'token', 'clearToken'],
+  gfs: ['url', 'token', 'clearToken', 'instances'],
   ops: ['enabled', 'allowWrites', 'keyword', 'sites','searchSync','time','competitorDay','backlinkDay','keywordDay'],
   pilot: ['gscProperty', 'gfsUrl', 'gfsToken', 'clearGfsToken'],
 };
@@ -55,6 +55,29 @@ function boolean(value) {
 const clockTime = v => { if (typeof v !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)) invalid(); return v; };
 const weekDay = v => { if (!['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].includes(v)) invalid(); return v; };
 const monthDay = v => { if (!Number.isInteger(v) || v < 1 || v > 28) invalid(); return v; };
+const instanceId = /^[a-z][a-z0-9_-]{0,31}$/;
+function instances(value, current = [], persisted = false) {
+  if (!Array.isArray(value) || value.length > 8) invalid();
+  const prior = new Map((Array.isArray(current) ? current : []).map(x => [x.id, x]));
+  const seen = new Set();
+  return value.map(row => {
+    if (!object(row) || Object.keys(row).some(k => !['id','label','url','token','clearToken'].includes(k)) ||
+        (persisted && row.clearToken !== undefined)) invalid();
+    const { id } = row;
+    if (typeof id !== 'string' || !instanceId.test(id) || id === 'main' || seen.has(id)) invalid();
+    seen.add(id);
+    const label = row.label === undefined ? prior.get(id)?.label || id : row.label;
+    if (typeof label !== 'string' || !label.trim() || label.length > 60 || /[\x00-\x1f\x7f]/.test(label)) invalid();
+    const url = row.url ? endpoint(row.url) : prior.get(id)?.url;
+    if (!url) invalid();
+    let tok = row.token ? token(row.token) : prior.get(id)?.token ?? null;
+    if (row.clearToken === true) { if (row.token) invalid(); tok = null; }
+    else if (row.clearToken !== undefined && row.clearToken !== false) invalid();
+    // 地址变了不沿用旧令牌
+    if (prior.get(id) && prior.get(id).url !== url && !row.token && row.clearToken !== true) invalid();
+    return { id, label: label.trim(), url, token: tok };
+  });
+}
 function sites(value) {
   if (!Array.isArray(value) || value.length > 100 ||
       value.some(row => !object(row) || Object.keys(row).length !== 4 ||
@@ -75,6 +98,7 @@ function patch(input, current = {}, persisted = false) {
         (persisted && k.startsWith('clear')))) invalid();
     const data = { ...current[section] };
     for (const [key, value] of Object.entries(delta)) {
+      if (key === 'instances') { data.instances = instances(value, current[section]?.instances, persisted); continue; }
       if (key.startsWith('clear')) { boolean(value); continue; }
       if (persisted && value === null && ['token','gfsToken'].includes(key)) { data[key] = null; continue; }
       if (!persisted && typeof value === 'string' && !value.trim() && key !== 'sites' &&
@@ -116,11 +140,15 @@ function load(db) {
   if (!db) return {};
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workspace_settings'").get()) throw Error();
   const rows = db.prepare('SELECT id,value FROM workspace_settings LIMIT 2').all();
-  if (rows.length !== 1 || rows[0].id !== 1 || typeof rows[0].value !== 'string' || rows[0].value.length > 64000) throw Error();
+  if (rows.length !== 1 || rows[0].id !== 1 || typeof rows[0].value !== 'string' || rows[0].value.length > 262144) throw Error();
   try { return patch(JSON.parse(rows[0].value), {}, true); } catch { throw Error(); }
 }
 function apply(env, settings) {
   const output = { ...env };
+  if (has(settings.gfs ?? {}, 'instances')) {
+    if (settings.gfs.instances?.length) output.DOT_GFS_INSTANCES_JSON = JSON.stringify(settings.gfs.instances);
+    else delete output.DOT_GFS_INSTANCES_JSON;
+  }
   for (const [section, pairs] of Object.entries(maps)) {
     for (const [key, name] of Object.entries(pairs)) {
       if (!has(settings[section] ?? {}, key)) continue;
@@ -140,7 +168,10 @@ function ui(env, status = 'ready') {
   return { status, mcp: { tokenConfigured: typeof env[maps.mcp.token] === 'string' && env[maps.mcp.token].length >= 32 },
     gfs: { url: '', host: portfolioUrl ? new URL(portfolioUrl).host : '',
       endpointConfigured: !!portfolioUrl,
-      tokenConfigured: !!safe(token, env[maps.gfs.token]) || !!env[fileToken] },
+      tokenConfigured: !!safe(token, env[maps.gfs.token]) || !!env[fileToken],
+      instances: (() => { try { return (JSON.parse(env.DOT_GFS_INSTANCES_JSON || '[]')).map(x => ({
+        id: x.id, label: x.label, host: safe(endpoint, x.url) ? new URL(x.url).host : '',
+        endpointConfigured: !!safe(endpoint, x.url), tokenConfigured: !!safe(token, x.token) })); } catch { return []; } })() },
     ops: { enabled: env[maps.ops.enabled] === '1', allowWrites: env[maps.ops.allowWrites] === '1',
       keyword: env[maps.ops.keyword] === '1', sites: opsSites(env), searchSync:env[maps.ops.searchSync]==='1',
       time:safe(clockTime,env[maps.ops.time])||'18:00',
@@ -169,7 +200,7 @@ export function effectiveWorkspaceEnv(env = process.env) {
   catch {
     const result = { ...env };
     for (const section of Object.values(maps)) for (const name of Object.values(section)) delete result[name];
-    delete result[fileToken];
+    delete result[fileToken]; delete result.DOT_GFS_INSTANCES_JSON;
     return result;
   }
 }
@@ -188,7 +219,7 @@ export function saveWorkspaceSettings(input, env = process.env) {
         guardEndpointChange(input, apply(env, current), apply(env, next));
         db.exec('CREATE TABLE IF NOT EXISTS workspace_settings(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL) STRICT');
         const value = JSON.stringify(next);
-        if (value.length > 64000) invalid();
+        if (value.length > 262144) invalid();
         db.prepare('INSERT INTO workspace_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(value);
         db.exec('COMMIT');
         if (input?.gfs || input?.ops?.sites !== undefined) invalidateGfsRegistry();

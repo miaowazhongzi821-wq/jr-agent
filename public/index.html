@@ -234,6 +234,16 @@
 <label id="ws-gfs-secret-row" hidden>新令牌<input id="ws-gfs-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
 <p class="hint">地址留空保留原连接；填写新地址时，请设置新令牌或显式清除旧令牌。令牌保存后不再显示。只使用只读凭据。</p>
 <div class="save"><button type="submit">保存本分类</button><p role="status" id="ws-status-gfs"></p></div>
+</form>
+<h3>额外 GFS 引擎（如游戏 wiki）</h3>
+<div id="ws-gfs-instances"></div>
+<form id="ws-form-gfs-instance">
+<label>引擎名称<input id="ws-gfs-inst-label" maxlength="60" placeholder="游戏 wiki"></label>
+<label>引擎标识（英文小写）<input id="ws-gfs-inst-id" pattern="[a-z][a-z0-9_-]{0,31}" placeholder="wiki"></label>
+<label>HTTPS MCP 地址<input id="ws-gfs-inst-url" type="url" placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false"></label>
+<label>只读令牌<input id="ws-gfs-inst-token" type="password" autocomplete="new-password" spellcheck="false"></label>
+<p class="hint">第二个引擎独立令牌、独立站点清单，数据按引擎区分不串。保存后到「站点范围」勾选它的站点。</p>
+<div class="save"><button type="submit">添加 / 更新引擎</button><p role="status" id="ws-status-gfs-instance"></p></div>
 </form></section>
 <section id="ws-scope" role="tabpanel" aria-labelledby="ws-tab-scope" hidden><h2>站点范围</h2><form id="ws-form-scope">
 <p class="hint">先保存 GFS 连接，再读取授权站点并勾选；也可手动添加确切的站点标识。</p>

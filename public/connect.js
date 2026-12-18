@@ -353,7 +353,7 @@ function cnGfsCard(g = {}) {
     <div class="cn-head"><span class="cn-num">1</span><h2>GFS 与 PVUV</h2><span class="cn-chip${ready ? ' on' : ''}">${esc(labels[status] || '状态待核对')}</span></div>
     <p class="st-sub">${esc(body)}</p>
     <div class="st-row cn-gfs-actions">${ready ? '<a class="btn small primary" href="#/traffic?src=gfs">打开 GFS PVUV</a>' : ''}
-    ${status !== 'demo' ? `<a class="btn small${ready ? '' : ' primary'}" href="#/settings?section=workspace">${ready ? '管理 GFS 站点' : '前往 GFS 工作区'}</a>` : ''}</div>
+    ${status !== 'demo' ? `<a class="btn small${ready ? '' : ' primary'}" href="#/settings?section=workspace">${ready ? '管理 GFS 站点 / 添加第二个引擎' : '前往 GFS 工作区'}</a>` : ''}</div>
     <p class="st-hint">站点匹配不是流量验证。PVUV 统计网站访客，与 Google、Bing 搜索数据分开。</p>
   </section>`;
 }

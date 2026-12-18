@@ -98,3 +98,20 @@ test('only returns endpoint host, and changing even same-origin path never retai
   assert.equal(effectiveWorkspaceEnv(env).DOT_GFS_PORTFOLIO_MCP_URL,updated);
   assert.equal(effectiveWorkspaceEnv(env).DOT_GFS_PORTFOLIO_READ_TOKEN,undefined);
 });
+test('extra GFS instances persist, UI hides tokens, env carries them, main stays legacy', t => {
+  const env = envFor(t);
+  const saved = saveWorkspaceSettings({ gfs: { instances: [
+    { id:'wiki', label:'游戏 wiki', url:'https://wiki.example.com/mcp', token:'wiki-test-credential' }] } }, env);
+  assert.equal(saved.status, 'ready');
+  assert.deepEqual(saved.gfs.instances, [{ id:'wiki', label:'游戏 wiki', host:'wiki.example.com', endpointConfigured:true, tokenConfigured:true }]);
+  assert.ok(!JSON.stringify(saved).includes('wiki-test-credential'));
+  const e = effectiveWorkspaceEnv(env);
+  assert.equal(e.DOT_GFS_PORTFOLIO_MCP_URL, url);
+  assert.deepEqual(JSON.parse(e.DOT_GFS_INSTANCES_JSON),
+    [{ id:'wiki', label:'游戏 wiki', url:'https://wiki.example.com/mcp', token:'wiki-test-credential' }]);
+  // 只带 id/label 更新名称：保留地址与令牌；换地址不带新令牌拒绝
+  assert.equal(saveWorkspaceSettings({ gfs:{ instances:[{ id:'wiki', label:'Wiki 站群' }] } }, env).status, 'ready');
+  assert.equal(JSON.parse(effectiveWorkspaceEnv(env).DOT_GFS_INSTANCES_JSON)[0].token, 'wiki-test-credential');
+  assert.equal(saveWorkspaceSettings({ gfs:{ instances:[{ id:'wiki', label:'Wiki', url:'https://other.example.com/mcp' }] } }, env).status, 'error');
+  assert.equal(saveWorkspaceSettings({ gfs:{ instances:[{ id:'main', label:'x', url, token }] } }, env).status, 'error');
+});

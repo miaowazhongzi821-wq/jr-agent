@@ -111,6 +111,15 @@ function hydrate(r, module = 'all') {
   if (use('gfs')) {
   $('gfs-url').value = '';
   say('gfs-endpoint-status',gfs.endpointConfigured ? '已配置站群地址：'+(str(gfs.host)||'地址已隐藏') : '尚未配置站群地址。');
+  const instBox = $('gfs-instances');
+  if (instBox) {
+    instBox.replaceChildren();
+    for (const x of rows(gfs.instances)) {
+      const row = el('p', `${str(x.label)||str(x.id)}（${str(x.id)}）· ${str(x.host)||'地址已隐藏'} · ${x.tokenConfigured ? '令牌已配置' : '未配置令牌'}`);
+      row.className = 'hint'; instBox.append(row);
+    }
+    if (!rows(gfs.instances).length) { const row = el('p','尚未添加额外引擎。'); row.className='hint'; instBox.append(row); }
+  }
   }
   if (use('mcp')) $('ops-writes').checked = ops.allowWrites === true;
   if (use('schedule')) {
@@ -204,6 +213,26 @@ function modulePayload(module) {
   if (action === 'replace' && !secret) throw Error('请输入新令牌，或将令牌操作改回「不更改」。');
   return { gfs: { url, ...(secret ? { token:secret } : {}), ...(action === 'clear' ? { clearToken:true } : {}) } };
 }
+$('form-gfs-instance').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = trim('gfs-inst-id'), label = trim('gfs-inst-label'), url = trim('gfs-inst-url'), secret = trim('gfs-inst-token');
+  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(id) || id === 'main' || !label || !validEndpoint(url) || !url) {
+    say('status-gfs-instance','请填引擎名称、英文标识和 HTTPS MCP 地址。'); return;
+  }
+  say('status-gfs-instance','正在保存…');
+  try {
+    const cur = await call(settings);
+    const existing = rows(cur.gfs?.instances).map(x => ({ id:str(x.id), label:str(x.label) }));
+    const merged = existing.filter(x => x.id !== id).concat([{ id, label, url, ...(secret ? { token:secret } : {}) }]);
+    // 已有引擎只带 id/label 时服务端保留其地址与令牌
+    const r = await call(settings,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ gfs:{ instances:merged } })});
+    if (!['ready','ok','saved'].includes(r.status)) throw Error();
+    $('gfs-inst-token').value='';
+    hydrate(r.gfs ? r : await call(settings),'gfs');
+    say('status-gfs-instance','引擎已保存。到「站点范围」读取并勾选它的站点。');
+  } catch { say('status-gfs-instance','未能保存，请核对地址和令牌后重试。'); }
+});
 let saving = false;
 for (const module of modules) $('form-'+module).addEventListener('submit', async e => {
   e.preventDefault();

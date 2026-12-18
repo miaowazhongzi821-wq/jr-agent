@@ -47,19 +47,41 @@ export function targetDates(now = Date.now(), days = BACKFILL_DAYS) {
 const SCHEMA = `
   pragma journal_mode = wal;
   create table if not exists site_daily (
-    site text not null, date text not null,
+    site text not null, engine_id text not null default '', date text not null,
     pv integer, uv integer, uv_clean integer, uv_all integer, sessions integer,
-    primary key (site, date)
+    primary key (site, engine_id, date)
   );
   create table if not exists site_meta (
-    site text primary key, gfs_site_id text, engine_id text, fetched_at text, error text
+    site text not null, gfs_site_id text, engine_id text not null default '', fetched_at text, error text,
+    primary key (site, engine_id)
   );
   create table if not exists runs (
     id integer primary key, started_at text, finished_at text, sites integer, rows integer, error text
   );
 `;
 
-export const openDb = (file = dbFile()) => openArchive(file, SCHEMA, GfsSyncError);
+export async function openDb(file = dbFile()) {
+  const db = await openArchive(file, SCHEMA, GfsSyncError);
+  // 旧库迁移：site_daily/site_meta 原来只按域名，多引擎同域名会串；补 engine_id 并入主键
+  const cols = db.prepare("select name from pragma_table_info('site_daily')").all().map(r => r.name);
+  if (!cols.includes('engine_id')) {
+    db.exec(`begin;
+      alter table site_daily rename to site_daily_old;
+      create table site_daily (site text not null, engine_id text not null default '', date text not null,
+        pv integer, uv integer, uv_clean integer, uv_all integer, sessions integer,
+        primary key (site, engine_id, date));
+      insert or ignore into site_daily (site, engine_id, date, pv, uv, uv_clean, uv_all, sessions)
+        select site, coalesce((select engine_id from site_meta m where m.site = site_daily_old.site), ''), date, pv, uv, uv_clean, uv_all, sessions from site_daily_old;
+      drop table site_daily_old;
+      alter table site_meta rename to site_meta_old;
+      create table site_meta (site text not null, gfs_site_id text, engine_id text not null default '', fetched_at text, error text,
+        primary key (site, engine_id));
+      insert or ignore into site_meta select site, gfs_site_id, coalesce(engine_id, ''), fetched_at, error from site_meta_old;
+      drop table site_meta_old;
+      commit;`);
+  }
+  return db;
+}
 
 /**
  * 跑一次归档。deps.readDaily / deps.readInventory 测试时换假的。
@@ -89,12 +111,12 @@ export async function run({ db: file = dbFile(), site: onlySite, log = () => {},
       if (!sites.length) fail(`${only} 不在 GFS 清单里`);
     }
     const dates = targetDates(now, days);
-    const have = new Set(db.prepare('select site, date from site_daily where date >= ?')
-      .all(dates[dates.length - 1]).map((r) => `${r.site}|${r.date}`));
+    const have = new Set(db.prepare('select site, engine_id, date from site_daily where date >= ?')
+      .all(dates[dates.length - 1]).map((r) => `${r.site}|${r.engine_id}|${r.date}`));
     // 新的日子先补：最近几天先齐，漏斗马上能对齐，老历史慢慢回补
     const jobs = [];
     for (const date of dates) for (const s of sites) {
-      if (!have.has(`${s.domain}|${date}`)) jobs.push({ site: s, date });
+      if (!have.has(`${s.domain}|${s.engineId}|${date}`)) jobs.push({ site: s, date });
     }
     const batch = jobs.slice(0, maxCalls);
     const pending = jobs.length - batch.length;
@@ -107,12 +129,12 @@ export async function run({ db: file = dbFile(), site: onlySite, log = () => {},
     const readDaily = deps.readDaily || (({ sites: ss, dates: dd }) =>
       portfolio.readGfsPvuvDaily({ sites: ss, dates: dd }, { timeoutMs: 15 * 60_000 }));
     const domainOf = new Map(sites.map((s) => [`${s.engineId}/${s.id}`, s.domain]));
-    const ins = db.prepare('insert or replace into site_daily values (?, ?, ?, ?, ?, ?, ?)');
+    const ins = db.prepare('insert or replace into site_daily values (?, ?, ?, ?, ?, ?, ?, ?)');
     const metaOk = db.prepare(`insert into site_meta (site, gfs_site_id, engine_id, fetched_at, error)
-      values (?, ?, ?, ?, null) on conflict(site) do update set gfs_site_id = excluded.gfs_site_id,
+      values (?, ?, ?, ?, null) on conflict(site, engine_id) do update set gfs_site_id = excluded.gfs_site_id,
       engine_id = excluded.engine_id, fetched_at = excluded.fetched_at, error = null`);
     const metaErr = db.prepare(`insert into site_meta (site, gfs_site_id, engine_id, error)
-      values (?, ?, ?, ?) on conflict(site) do update set gfs_site_id = excluded.gfs_site_id,
+      values (?, ?, ?, ?) on conflict(site, engine_id) do update set gfs_site_id = excluded.gfs_site_id,
       engine_id = excluded.engine_id, error = excluded.error`);
     const failedBySite = new Map();
     let rows = 0;
@@ -127,7 +149,7 @@ export async function run({ db: file = dbFile(), site: onlySite, log = () => {},
           const domain = domainOf.get(`${r.engineId}/${r.id}`);
           if (!domain) continue;
           if (r.status !== 'ready') { failedBySite.set(domain, r.reason || 'pvuv_read_failed'); continue; }
-          ins.run(domain, r.date, r.pv, r.uv, r.uvClean, r.uvAll, r.sessions);
+          ins.run(domain, r.engineId, r.date, r.pv, r.uv, r.uvClean, r.uvAll, r.sessions);
           rows++;
         }
         db.exec('commit');
@@ -154,9 +176,9 @@ export async function summary(file = dbFile()) {
   const db = await openDb(file);
   try {
     return db.prepare(`
-      select site, min(date) as first, max(date) as last, count(*) as days,
+      select site, engine_id, min(date) as first, max(date) as last, count(*) as days,
         sum(pv) as pv, sum(uv) as uv
-      from site_daily group by site order by uv desc`).all();
+      from site_daily group by site, engine_id order by uv desc`).all();
   } finally { db.close(); }
 }
 

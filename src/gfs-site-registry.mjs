@@ -27,6 +27,7 @@ export function projectGfsRegistry(selection, inventory) {
     const list = byDomain.get(domain) || [];
     list.push({
       engineId: remote.engineId, siteId: remote.id,
+      instanceId: remote.instanceId || 'main', instanceLabel: remote.instanceLabel || '主引擎',
       engineLabel: engines.get(remote.engineId) || 'GFS 引擎',
       name: stored.label || remote.name || remote.domain,
       liveVersion: Number.isSafeInteger(remote.liveVersion) && remote.liveVersion > 0 ? remote.liveVersion : null,
@@ -94,13 +95,14 @@ export function refreshGfsRegistry({ maxWait = Infinity } = {}) {
       const settings = readWorkspaceSettings();
       const chosen = settings?.ops?.sites || [];
       // Inventory does not run for demo/unconnected/unselected settings.
-      if (settings?.status !== 'ready' || !settings?.gfs?.endpointConfigured || !settings?.gfs?.tokenConfigured || !chosen.length) {
+      const anyGfs = (settings?.gfs?.endpointConfigured && settings?.gfs?.tokenConfigured) || (settings?.gfs?.instances || []).some(x => x.endpointConfigured && x.tokenConfigured);
+      if (settings?.status !== 'ready' || !anyGfs || !chosen.length) {
         last = null;
         status = settings?.status !== 'ready' ? 'unavailable' :
-          settings.gfs?.endpointConfigured && settings.gfs?.tokenConfigured ? 'unselected' : 'not_configured';
+          anyGfs ? 'unselected' : 'not_configured';
         return;
       }
-      const key = JSON.stringify([settings.gfs.host, chosen]);
+      const key = JSON.stringify([settings.gfs.host, (settings.gfs.instances || []).map(x => [x.id, x.host]), chosen]);
       if (last?.key === key && last.until > Date.now()) return;
       last = null;
       status = 'loading';

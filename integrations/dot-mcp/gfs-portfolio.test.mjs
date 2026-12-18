@@ -39,7 +39,7 @@ test('distinct site IDs keep the same domain on multiple engines, and only expos
   const m = mock();
   const r = await readGfsPortfolio({ env }, m);
   assert.equal(r.status, 'ready');
-  assert.deepEqual(r.engines, [{ id: 'eng_a', name: 'A', status: 'ready' }, { id: 'eng_b', name: 'B', status: 'ready' }]);
+  assert.deepEqual(r.engines, [{ id: 'eng_a', name: 'A', instanceId:'main', instanceLabel:'主引擎', status: 'ready' }, { id: 'eng_b', name: 'B', instanceId:'main', instanceLabel:'主引擎', status: 'ready' }]);
   assert.deepEqual(r.sites.map(x => [x.id, x.engineId]), [['s_a','eng_a'], ['s_b','eng_b']]);
   assert.ok(!JSON.stringify(r).includes('hidden'));
   assert.equal(m.calls.length, 3);
@@ -150,4 +150,35 @@ test('readGfsPvuvDaily 逐日单日区间查，返回按日行', async () => {
     [['2026-12-16', 3, 2, 4], ['2026-12-17', 3, 2, 4]]);
   assert.deepEqual(m.calls.filter(([n]) => n === 'pvuv_report').map(([, a]) => a.params.period).sort(),
     ['2026-12-16..2026-12-16', '2026-12-17..2026-12-17']);
+});
+test('extra instance merges inventory with namespaced engine IDs and instance labels', async () => {
+  const env2 = { ...env, DOT_GFS_INSTANCES_JSON: JSON.stringify([
+    { id:'wiki', label:'游戏 wiki', url:'https://wiki.example.com/mcp', token:'wiki_token_123456' }]) };
+  const fetch = async (target, init) => {
+    const msg = JSON.parse(init.body);
+    if (msg.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    let result;
+    if (msg.method === 'initialize') result = { serverInfo:{name:'t',version:'1'}, capabilities:{tools:{}}, protocolVersion:msg.params.protocolVersion };
+    else {
+      const { name, arguments: args } = msg.params;
+      const wiki = target.href.startsWith('https://wiki.example.com');
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + (wiki ? 'wiki_token_123456' : token));
+      const data = name === 'list_engines'
+        ? { engines: wiki ? [{ id:'eng_a', name:'WikiEngine' }] : [engine, { id:'eng_b', name:'B' }] }
+        : name === 'list_sites'
+          ? (wiki ? [{ id:'s_w', engine_id:'eng_a', name:'Wiki One', domain:'wiki.example.com' }]
+                  : sites.filter(s => s.engine_id === (args.engine === 'main' ? 'eng_a' : args.engine)))
+          : { totals:{ pv:5, uv:3, sessions:3 } };
+      result = { content:[{ type:'text', text:JSON.stringify(data) }] };
+    }
+    return Response.json({ jsonrpc:'2.0', id:msg.id, result });
+  };
+  const r = await readGfsPortfolio({ env: env2 }, { fetch });
+  assert.equal(r.status, 'ready');
+  const wikiSite = r.sites.find(s => s.id === 's_w');
+  assert.equal(wikiSite.engineId, 'eng_wiki__a');
+  assert.equal(wikiSite.instanceId, 'wiki');
+  assert.equal(wikiSite.instanceLabel, '游戏 wiki');
+  assert.ok(r.engines.some(e => e.id === 'eng_wiki__a' && e.instanceId === 'wiki'));
+  assert.ok(r.sites.some(s => s.engineId === 'eng_a' && s.instanceId === 'main'));
 });

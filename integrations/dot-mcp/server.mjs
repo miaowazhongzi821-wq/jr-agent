@@ -82,7 +82,7 @@ const gfsRead = fn => async input => {
 function buildServer() {
   const mcp = new McpServer({ name: 'jr-agent-irmaa-pilot', version: '0.1.0' });
   mcp.registerTool('list_gfs_portfolio', spec('List authorized GFS engines and sites',
-    'Read the configured GFS inventory, grouped by stable engine and site IDs. Reports partial access separately. No GFS writes.',
+    'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
     z.object({}).strict(), true), wrap(gfsRead(readGfsPortfolio)));
   mcp.registerTool('read_gfs_portfolio_site', spec('Read GFS release and PVUV summary',
     'Read one authorized site by exact engine and site ID from list_gfs_portfolio. Metrics are not GSC/Bing or paid orders. No GFS writes.',

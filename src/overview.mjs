@@ -265,7 +265,7 @@ async function gfsPart(fresh) {
   if (bulk.status !== 'ready') throw new Error('GFS PVUV 暂时读不到');
   const rows = {};
   for (const s of reg) {
-    const r = bulk.rows?.[s.gfs.siteId];
+    const r = bulk.rows?.[`${s.gfs.engineId}/${s.gfs.siteId}`];
     if (!r || r.status !== 'ready') { rows[s.domain] = { error: 'GFS PVUV 这几天没读到' }; continue; }
     rows[s.domain] = { uv: pair(r.uv, null), pv: pair(r.pv, null), uv_clean: r.uvClean, sessions: r.sessions };
   }
