@@ -231,6 +231,48 @@ function whyNot(t, r) {
   return '';
 }
 
+/**
+ * 待办页分类：每件没做完的只归一类，页面按类分组，并把“为什么还没做”写在卡上，
+ * 不用点开、不用悬停猜。判定顺序：能做的先算可执行；明确要 devin 本人的算卡 devin；
+ * 写明保护期/观察/复测的算保护期观察；等外部回复/审核的算卡对方；
+ * 等搜索/流量数据到位的算卡数据；剩下的缺信息算卡 devin（要他补一句）。
+ */
+export const TODO_CATEGORIES = [
+  ['ready', '可执行'],
+  ['devin', '卡 devin'],
+  ['data', '卡数据'],
+  ['external', '卡对方'],
+  ['observe', '保护期观察'],
+];
+export function todoCategory(t, r = readiness(t)) {
+  const why = String(t.blocked_reason || t.wait_for || '').trim();
+  const text = `${t.title || ''} ${why}`;
+  const cat = (key, reason) => ({ key, label: TODO_CATEGORIES.find(([k]) => k === key)[1], reason });
+  if (r.state === 'proposed') return cat('ready', '等批：你或 agent 都可批，批了就能领，不用等你');
+  if (r.state === 'claimed') return cat('ready', `${t.claimed_by || 'agent'} 正在做${t.claim_until ? `，领到 ${hm(t.claim_until)}` : ''}`);
+  if (r.ready) return cat('ready', '字段齐了，agent 现在就能领着做');
+  if (t.maybe_done) return cat('devin', `可能已经做完了（“${t.maybe_done.evidence}”），等你确认才关`);
+  if (/卡\s*devin|需\s*devin|devin\s*(本人|后台|操作|核查|验证|确认|拍板)|你(本人|在后台|去后台|来)(核查|验证|操作|确认|拍板)|后台核查|只能你|只有你/.test(text)) {
+    return cat('devin', why || '要你本人在后台核查/操作，agent 代替不了');
+  }
+  if (t.executor === 'human' || t.kind === 'decide') return cat('devin', why || (t.kind === 'decide' ? '要你拍板，agent 只能先准备材料' : '只有你本人能做，agent 只能帮忙准备'));
+  if (/保护期|观察期|只观察|等数据复测|复测|刚改过|改完.*看数据|14\s*天.*不动|不动.*14\s*天/.test(text)) {
+    return cat('observe', why || (t.wait_until ? `保护期观察中，等到 ${t.wait_until} 看数据再定，现在动会污染判断` : '保护期观察中，等数据复测再定，现在动会污染判断'));
+  }
+  if (/对方|回复|回信|pitch|审核中|等审核|第三方|外联|投稿|申请.*(批|过)|AdSense.*(审核|过审)/i.test(text)) {
+    return cat('external', why || '等对方回复/审核结果，到了再跟进');
+  }
+  if (/数据|GSC|Bing|曝光|点击|索引|收录|流量|样本|归档|采集|排名|CTR/i.test(text)) {
+    return cat('data', why || '等搜索/流量数据到位再判断，现在下结论证据不够');
+  }
+  if (r.state === 'waiting') {
+    return cat('observe', why || (t.wait_until ? `等到 ${t.wait_until} 再看` : '在等条件满足'));
+  }
+  if (r.state === 'blocked') return cat('devin', why || '卡住了，没写原因，需要你看一眼定方向');
+  if (r.missing.length) return cat('devin', `缺信息：${r.missing.join('、')}，补上 agent 就能接`);
+  return cat('ready', '现在就能做');
+}
+
 // ---------- agent 领活、回写 ----------
 
 const hm = (iso) => String(iso || '').slice(11, 16);

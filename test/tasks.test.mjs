@@ -95,6 +95,34 @@ test('能不能交给 agent：缺什么列出来，仓库按项目文件夹补�
   assert.equal(T.readiness({ ...ok, maybe_done: { evidence: 'x' } }, { now }).ready, false, '可能已完成的先等确认');
 });
 
+test('待办分类：五类各归其位，原因写具体', () => {
+  const now = new Date('2026-12-18T23:00:00+08:00');
+  const cat = (t) => T.todoCategory({ status: 'open', sources: [], ...t }, T.readiness({ status: 'open', sources: [], ...t }, { now }));
+  // 保护期观察：刚改过等复测
+  assert.equal(cat({ title: 'longshot CTR 复测', status: 'blocked', blocked_reason: '保护期观察，刚改过标题，等数据复测' }).key, 'observe');
+  assert.match(cat({ title: 'fermi /about 复测', wait_for: '保护期观察到 12-25' }).reason, /保护期/);
+  // 卡 devin：后台核查 / 本人验证 / 拍板 / 可能已完成等确认
+  assert.equal(cat({ title: 'roblox Bing 归零核查', status: 'blocked', blocked_reason: '卡 devin 在 Bing Webmaster 后台核查索引' }).key, 'devin');
+  assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).key, 'devin');
+  assert.equal(cat({ title: 'x', maybe_done: { evidence: '记录说做完了' } }).key, 'devin');
+  assert.match(cat({ title: '缺字段的卡' }).reason, /缺信息/);
+  // 卡数据
+  assert.equal(cat({ title: 'saversmatch 曝光', status: 'blocked', blocked_reason: '卡数据：GSC 曝光样本太少，等采集到位' }).key, 'data');
+  // 卡对方
+  const ext = cat({ title: 'irmaa pitch 跟进', status: 'blocked', blocked_reason: '等对方回复，12-25 跟进' });
+  assert.equal(ext.key, 'external');
+  assert.match(ext.reason, /12-25/);
+  // 可执行：等批 / 字段齐 / 在做
+  assert.equal(cat({ title: 'agent 提的', status: 'proposed' }).key, 'ready');
+  assert.equal(cat({ title: '能接的', project: 'solo', executor: 'agent', done_when: '测试通过' }).key, 'ready');
+  assert.equal(cat({ title: '在做的', status: 'claimed', claimed_by: 'claude', claim_until: '2026-12-19T01:00:00+08:00' }).key, 'ready');
+  // 每类都有中文标签和非空原因
+  for (const t of [{ title: 'a', status: 'proposed' }, { title: 'b', executor: 'human' }]) {
+    const c = cat(t);
+    assert.ok(c.label && c.reason);
+  }
+});
+
 test('整理结果落到任务卡：新建、同一件并进去、标题一样的不重复建', () => {
   const e = addEntry({ text: '下一步：给 solo 加导出按钮，完成标准是能下载 CSV', source: 'codex' });
   updateEntry(e.id, { project: 'solo' });

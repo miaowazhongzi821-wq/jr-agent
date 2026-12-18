@@ -52,7 +52,7 @@ import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, save
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
 import { authConfig, checkLogin, clearCookie, cookieValue, makeSession, sessionCookie, verifySession } from './auth.mjs';
-import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, setTask } from './tasks.mjs';
+import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, setTask, todoCategory } from './tasks.mjs';
 
 ensureDirs();
 const PUBLIC = path.join(ROOT, 'public');
@@ -228,6 +228,8 @@ function taskRow(t) {
   return {
     ...t,
     ready: r.ready,
+    // 待办页分类 + 为什么还没做（可执行/卡 devin/卡数据/卡对方/保护期观察），页面按类分组
+    category: todoCategory(full, r),
     missing: r.missing,
     wait_for: full.wait_for || null,
     wait_until: full.wait_until || null,

@@ -1822,7 +1822,17 @@ const tdWho = (x) => {
   if (k === 'ready' || k === 'run') return 'agent';
   return k === 'you' || k === 'block' || (x.due && x.due <= today()) ? 'you' : '';
 };
-const TD_SECS = [['ask', '等批，你或 agent 都可批', 'now'], ['maybe', '可能做完了，等你确认', 'over'], ['over', '已过期', 'over'], ['today', '今天', 'now'], ['upcoming', '接下来', ''], ['undated', '没定日期', '']];
+// 列表按“为什么还没做”分组（服务端 todoCategory 判定）：可执行的不用等，卡住的写清卡谁/卡什么
+const TD_CATS = [
+  ['ready', '可执行', 'now', '不用等谁，agent 现在就能做（含等批的，你或 agent 都可批）'],
+  ['devin', '卡 devin', 'over', '要你本人核查、操作、拍板或补信息，agent 代替不了'],
+  ['data', '卡数据', '', '等搜索/流量数据到位再判断，现在下结论证据不够'],
+  ['external', '卡对方', '', '等对方回复或审核结果，到了再跟进'],
+  ['observe', '保护期观察', '', '刚改过，等数据复测，现在动会污染判断'],
+];
+const tdCat = (x) => TD_CATS.some(([k]) => k === x.category?.key) ? x.category : { key: 'ready', label: '可执行', reason: '现在就能做' };
+const tdCatChip = (x) => { const c = tdCat(x); return `<span class="tchip cat-${c.key}">${esc(c.label)}</span>`; };
+const tdWhy = (x) => { const c = tdCat(x); return c.reason ? `<div class="td-why"><b>${c.key === 'ready' ? '现在能做' : '为什么没做'}：</b>${esc(c.reason)}</div>` : ''; };
 
 async function renderTodos() {
   state.route = { name: 'todos' };
@@ -1851,24 +1861,20 @@ function paintTodoPage(o = state.overview) {
   const T = state.td;
   const all = [...t.overdue, ...t.today, ...t.upcoming, ...t.undated];
   const asks = t.proposed || [];
-  const maybe = all.filter((x) => x.maybe_done);
-  const rest = (list) => list.filter((x) => !x.maybe_done);
-  const groups = { ask: asks, maybe, over: rest(t.overdue), today: rest(t.today), upcoming: rest(t.upcoming), undated: rest(t.undated) };
+  // 按分类分组（含等批）：每件只进一类，类名就是为什么还没做
+  const groups = Object.fromEntries(TD_CATS.map(([k]) => [k, []]));
+  [...asks, ...all].forEach((x) => groups[tdCat(x).key].push(x));
   const pjOf = (x) => x.project || '没归项目';
   const inPj = (list) => list.filter((x) => (!T.pj || pjOf(x) === T.pj) && (!T.who || tdWho(x) === T.who));
 
-  // 指标格：没做完的按状态分色；点一格只看那一组
-  const kinds = Object.fromEntries(TD_KINDS.map(([k]) => [k, 0]));
-  all.forEach((x) => { kinds[tdKind(x)] += 1; });
-  const firstOver = t.overdue.map((x) => x.due).filter(Boolean).sort()[0];
-  const soon = t.today.length + t.upcoming.length;
+  // 指标格：一类一格，点一格只看那一类；第一格是全部
   const tile = (sec, x) => ({ ...x, act: `data-td-sec="${sec}"`, on: T.sec === sec });
   const tiles = kbTiles([
-    tile('all', { label: '没做完', value: kbN(all.length), unit: '件', sub: `agent 能接 <b>${kinds.ready}</b> · 在等 <b>${kinds.wait}</b> · 你来做 <b>${kinds.you}</b>`, mix: TD_KINDS.map(([k, name, c]) => ({ v: kinds[k], c, name })) }),
-    tile('ask', { label: '等批', value: kbN(asks.length), unit: '件', tone: asks.length ? 'now' : 'dim', sub: 'agent 提的，你或 agent 都可批，批了才能领' }),
-    tile('over', { label: '已过期', value: kbN(t.overdue.length), unit: '件', tone: t.overdue.length ? 'over' : 'dim', sub: firstOver ? `最早 ${esc(shortDay(firstOver))} 到期` : '没有过期的' }),
-    tile('upcoming', { label: '有日期的', value: kbN(soon), unit: '件', sub: `今天 <b>${t.today.length}</b> · 接下来 <b>${t.upcoming.length}</b>` }),
-    tile('maybe', { label: '可能做完了', value: kbN(maybe.length), unit: '件', tone: maybe.length ? '' : 'dim', sub: maybe.length ? '记录里说做完了，等你点一下' : '没有' }),
+    tile('all', { label: '没做完', value: kbN(all.length + asks.length), unit: '件', sub: TD_CATS.map(([k, name]) => `${name} <b>${groups[k].length}</b>`).join(' · ') }),
+    ...TD_CATS.map(([k, name, cls, desc]) => tile(k, {
+      label: name, value: kbN(groups[k].length), unit: '件',
+      tone: groups[k].length ? (cls || '') : 'dim', sub: desc,
+    })),
   ], { hero: true });
 
   // 图：还没做完的是哪几周记下的，一周一根，按状态叠
@@ -1905,43 +1911,46 @@ function paintTodoPage(o = state.overview) {
   // 列表：一组一个面板
   const card = (x) => `<div class="tcard" id="td-${esc(x.id)}">
       <input class="check" type="checkbox" data-task="${esc(x.id)}" aria-label="完成">
-      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${taskChips(x)}</div>
+      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdCatChip(x)}${taskChips(x)}</div>
+      ${tdWhy(x)}
       <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)} · ${x.project ? `${esc(x.project)}：` : ''}${esc(x.entry_title || '')}</a>
       ${x.site_ref ? `<a class="meta gfs-project-private" href="#/site/${encodeURIComponent(x.site_ref.domain)}${x.site_ref.engineId ? '?' + new URLSearchParams({gfsEngine:x.site_ref.engineId,gfsSite:x.site_ref.siteId}).toString() : ''}">${esc(x.site_ref.domain)}${x.site_ref.engineLabel ? ' · ' + esc(x.site_ref.engineLabel) : ''}</a>` : ''}
       ${x.missing?.length && x.executor !== 'human' ? `<button class="text-btn tfill" data-task-fill="${esc(x.id)}" data-missing="${esc(x.missing.join('、'))}">补一句</button>` : ''}</div></div>
     </div>`;
   const maybeCard = (x) => `<div class="tcard">
-      <div><div class="txt">${esc(x.text)}</div>
+      <div><div class="txt">${esc(x.text)}${tdCatChip(x)}</div>
+      ${tdWhy(x)}
       <div class="tquote">“${esc(x.maybe_done.evidence)}”</div>
       <a class="meta" href="#/entry/${esc(x.maybe_done.entry_id || x.entry_id)}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}</a></div>
       <div class="tacts"><button class="btn small" data-task-confirm="${esc(x.id)}">确认做完了</button><button class="text-btn" data-task-dismiss="${esc(x.id)}">还没做完</button></div>
     </div>`;
   // agent 提的：标题和完成标准露在外面，做什么、花多少、为什么收起来
   const askCard = (x) => `<div class="tcard">
-      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}</div>
+      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdCatChip(x)}</div>
+      ${tdWhy(x)}
       ${x.done_when ? `<div class="td-dw">完成标准：${esc(x.done_when)}</div>` : ''}
       ${x.context ? `<details class="kb-fold"><summary>做什么、花多少、为什么</summary><div class="tctx">${esc(x.context)}</div></details>` : ''}
       <a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.by ? ` · ${esc(SOURCE[x.by] || x.by)} 提的` : ''}</a></div>
       <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
     </div>`;
-  const draw = { ask: askCard, maybe: maybeCard };
-  const want = T.sec === 'all' ? TD_SECS : TD_SECS.filter(([k]) => k === T.sec || (T.sec === 'upcoming' && k === 'today'));
-  const list = want.map(([k, name, cls]) => {
+  const draw = (x) => (x.state === 'proposed' ? askCard(x) : x.maybe_done ? maybeCard(x) : card(x));
+  const want = T.sec === 'all' ? TD_CATS : TD_CATS.filter(([k]) => k === T.sec);
+  const list = want.map(([k, name, cls, desc]) => {
     const items = inPj(groups[k]);
     if (!items.length) return '';
     const shown = Math.max(T.more[k] || TD_PAGE, T.task ? items.findIndex(item => item.id === T.task) + 1 : 0);
     const left = items.length - shown;
-    return `${kbSec({ title: name, n: items.length, cls })}
-      <div class="kb-list td-list">${items.slice(0, shown).map(draw[k] || card).join('')}
+    return `${kbSec({ title: name, n: items.length, cls, sub: desc })}
+      <div class="kb-list td-list">${items.slice(0, shown).map(draw).join('')}
       ${left > 0 ? `<button type="button" class="kb-more" data-td-more="${k}">再看 ${Math.min(left, TD_PAGE)} 件 · 还有 ${left} 件</button>` : ''}</div>`;
   }).join('');
-  const seg = `<div class="seg" role="group" aria-label="看哪一组">${[['all', '全部'], ...TD_SECS.filter(([k]) => groups[k].length).map(([k, n]) => [k, n.replace(/，.*/, '')])]
+  const seg = `<div class="seg" role="group" aria-label="看哪一类">${[['all', '全部'], ...TD_CATS.filter(([k]) => groups[k].length).map(([k, n]) => [k, `${n} ${groups[k].length}`])]
     .map(([k, n]) => `<button data-td-sec="${k}"${T.sec === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)}</button>`).join('')}</div>`;
   const pjChip = T.pj ? `<button type="button" class="od-fc" data-td-pj="${esc(T.pj)}">只看 ${esc(T.pj)}<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
   const whoChip = T.who ? `<button type="button" class="od-fc" data-td-who>只看${esc(PJ_WHO[T.who])}的<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
 
   const lede = !all.length && !asks.length ? '都做完了。'
-    : `<b>${kbN(all.length)}</b> 件没做完${t.overdue.length ? `，<b class="over">${t.overdue.length}</b> 件过期` : ''}${asks.length ? `，<b>${asks.length}</b> 件等批` : ''}。`;
+    : `<b>${kbN(all.length + asks.length)}</b> 件没做完，按为什么还没做分五类：${TD_CATS.map(([k, name]) => `${name} <b>${groups[k].length}</b>`).join(' · ')}${t.overdue.length ? `，其中 <b class="over">${t.overdue.length}</b> 件已过期` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>待办</h1></div><p class="lede">${lede}</p></div>
     ${workspacePanelNav('todos')}
     <div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div>

@@ -878,6 +878,14 @@ a.yc:hover { outline: 1.5px solid var(--ink-2); outline-offset: 1.5px; z-index: 
 .td-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .td-meta .tfill { margin: 0; }
 .td-dw { margin: 3px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+/* 待办分类标签 + 为什么没做：一眼分清卡谁/卡什么，不用悬停看提示 */
+.tchip.cat-ready { color: var(--now); border-color: currentColor; font-weight: 600; }
+.tchip.cat-devin { color: var(--over); border-color: currentColor; font-weight: 600; }
+.tchip.cat-data { color: var(--cc7, var(--ink-2)); border-color: currentColor; }
+.tchip.cat-external { color: var(--cc4, var(--ink-2)); border-color: currentColor; }
+.tchip.cat-observe { color: var(--ink-3); border-style: dashed; }
+.td-why { margin: 3px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; }
+.td-why b { font-weight: 600; color: var(--ink); }
 .kb-rk small .over { color: var(--over); }
 
 /* 经验：一条一张，单栏读得清楚 */
