@@ -61,6 +61,7 @@ services:
       DOT_MCP_PORT: "18876"
       JOT_AI: none
       JOT_CONNECT_SYNC: "0"
+      DOT_MCP_ACTOR_MAP: ${DOT_MCP_ACTOR_MAP:-}
     secrets: ["dot_mcp_token"]
     healthcheck:
       test:

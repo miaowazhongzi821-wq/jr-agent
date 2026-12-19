@@ -138,7 +138,7 @@ const TAB_TITLES = { home: '首页', overview: '总览', todos: '待办', traffi
   audit: '审查', data: '数据', works: '作品', users: '用户', orders: '订单', mail: '客服邮件',
   links: '外链', chat: '对话', day: '今天', month: '日历', lessons: '经验', sop: 'SOP',
   styles: '样式', archive: '归档', review: '复盘', connect: '接数据', site: '站点总表', projects: '项目',
-  team: 'AI 团队', growth: '增长中心' };
+  team: 'AI 团队', growth: '增长中心', keywords: '新词情报池' };
 function setTab(tab) {
   document.documentElement.dataset.page = tab;
   document.title = TAB_TITLES[tab] ? `${TAB_TITLES[tab]} · inf-agent` : 'inf-agent';
@@ -628,6 +628,12 @@ async function renderGrowthPage() {
   setTab('growth');
   view.innerHTML = '<div id="infGrowthRoot"></div>';
   if (window.InfGrowth) await window.InfGrowth.mount($('#infGrowthRoot'));
+}
+async function renderKeywordsPage() {
+  state.route = { name: 'keywords' };
+  setTab('keywords');
+  view.innerHTML = '<div id="infKeywordsRoot"></div>';
+  if (window.InfKeywords) await window.InfKeywords.mount($('#infKeywordsRoot'));
 }
 
 // ---------- 今天/某天 ----------
@@ -5692,6 +5698,7 @@ async function navigate() {
     else if (r.name === 'home') await renderHome();
     else if (r.name === 'team') await renderTeamPage();
     else if (r.name === 'growth') await renderGrowthPage();
+    else if (r.name === 'keywords') await renderKeywordsPage();
     else if (r.name === 'month') await renderMonth(r.arg || ymOf(today()));
     else if (r.name === 'todos') await renderTodos();
     else if (r.name === 'lessons') await renderLessons();

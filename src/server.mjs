@@ -1444,6 +1444,43 @@ const server = http.createServer(async (req, res) => {
         if (index.refresh()) broadcast('change');
         return send(res, 200, out);
       }
+      if (pathname === '/api/inf/keywords') {
+        const kp = await import('./keyword-pool.mjs');
+        try {
+          if (req.method === 'GET') {
+            const status = url.searchParams.get('status') || undefined;
+            const next_owner = url.searchParams.get('next_owner') || undefined;
+            const q = url.searchParams.get('q') || undefined;
+            const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
+            const offset = url.searchParams.has('offset') ? Number(url.searchParams.get('offset')) : undefined;
+            return send(res, 200, kp.listKeywordPool({ status, next_owner, q, limit, offset }, { ownerView: true }));
+          }
+          if (req.method === 'POST') {
+            const body = await readJson(req, 16384);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) {
+              return send(res, 400, { status: 'error', reason: 'invalid_body' });
+            }
+            for (const k of Object.keys(body)) {
+              if (k !== 'action' && k !== 'input') {
+                return send(res, 400, { status: 'error', reason: 'unknown_field' });
+              }
+            }
+            const action = body.action;
+            const input = body.input;
+            const ownerActor = { id: 'owner', role: 'owner' };
+            if (action === 'discover') return send(res, 200, kp.discoverKeyword(input, ownerActor));
+            if (action === 'decide') return send(res, 200, kp.decideKeyword(input, ownerActor));
+            return send(res, 400, { status: 'error', reason: 'invalid_action' });
+          }
+          return send(res, 405, { status: 'error' }, { Allow: 'GET, POST' });
+        } catch (kwErr) {
+          if (kwErr instanceof kp.KeywordPoolError && (kwErr.status === 400 || kwErr.status === 403 || kwErr.status === 409)) {
+            const msg = typeof kwErr.message === 'string' && kwErr.message.length < 180 ? kwErr.message : 'inf_request_failed';
+            return send(res, kwErr.status, { status: 'error', reason: kwErr.code || 'inf_request_failed', error: msg, message: msg });
+          }
+          throw kwErr;
+        }
+      }
       return send(res, 404, { status: 'error', reason: 'not_found' });
     } catch (e) {
       if (e?.status === 400 || e?.status === 409) {

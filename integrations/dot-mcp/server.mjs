@@ -8,6 +8,7 @@ import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { authenticateMcpToken } from './mcp-tokens.mjs';
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import { proposeInfTask, resolveOpsSite } from './inf-proposal.mjs';
+import { registerKeywordPoolTools } from './keyword-pool-tools.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -24,6 +25,7 @@ const { proposeTask, approveTask, rejectTask, updateTask, readTask, withFileLock
 const { redact } = await import('../../src/redact.mjs');
 const { projectNames, addProject } = await import('../../src/projects.mjs');
 const { listLessons, proposeExternalLesson } = await import('../../src/lessons.mjs');
+import { listKeywordPool, discoverKeyword, claimKeyword, appendKeywordEvidence, reviewKeyword } from '../../src/keyword-pool.mjs';
 ensureDirs();
 
 const site = 'irmaacalc.xyz', project = 'IRMAA Calc', actor = 'dot';
@@ -176,8 +178,20 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         }));
       return { site: resolved?.domain || null, items };
     }));
+  registerKeywordPoolTools(mcp, {
+    principal: typeof principal === 'object' ? principal : null,
+    perm,
+    env: effectiveWorkspaceEnv(),
+    handlers: {
+      listKeywordPool,
+      discoverKeyword,
+      claimKeyword,
+      appendKeywordEvidence,
+      reviewKeyword,
+    },
+  });
   if (canContribute) {
-    mcp.registerTool('propose_lesson', spec('Propose a candidate lesson from a public source',
+  mcp.registerTool('propose_lesson', spec('Propose a candidate lesson from a public source',
       'Submit an externally sourced lesson candidate for human review. Always stored as candidate (external=true) and never auto-confirmed. Requires a public http(s) source_url without credentials or secret query parameters.',
       z.object({
         site: siteArg.optional(),
