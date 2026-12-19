@@ -53,7 +53,8 @@ try {
   }
   assert.ok(ready,'app server did not become ready within 4s');
   browser=await withTimeout(chromium.launch({
-    ...(process.env.CHROMIUM_BIN ? {executablePath:process.env.CHROMIUM_BIN} : {channel:'chrome'}),
+    channel: process.env.CHROMIUM_BIN ? 'chrome' : 'chromium',
+    executablePath:process.env.CHROMIUM_BIN||undefined,
     args:['--no-sandbox'],
     timeout:30_000,
   }),'chromium launch',35_000);
@@ -127,7 +128,16 @@ try {
     await table.locator('[data-ov-paused]').click();
     await table.locator('tr[data-q*="paused.example"]').waitFor({timeout:6000});
 
-    // 设置页 MCP 独立授权回归：创建 Dun URL、遮罩/切换清除、编辑权限并刷新持久化（不输出完整密钥）
+    // 设置页 MCP 独立授权回归：创建 Dun URL、遮罩/复制/切换清除、编辑权限并刷新持久化（不输出完整密钥）
+    await page.addInitScript(()=>{
+      window.__wsCopiedMatch=null;
+      try {
+        Object.defineProperty(navigator,'clipboard',{
+          configurable:true,
+          value:{ writeText: async (txt)=>{ window.__wsCopiedMatch=/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\.[A-Za-z0-9_-]{43}$/.test(String(txt)); } },
+        });
+      } catch {}
+    });
     await page.goto(origin+'/#/settings?section=workspace');
     await page.locator('#ws-tab-mcp').waitFor({timeout:6000});
     await page.locator('#ws-tab-mcp').click();
@@ -140,12 +150,17 @@ try {
     await page.locator('#ws-tok-name').fill(tokLabel);
     await page.locator('#ws-form-mcp-token button[type="submit"]').click();
     await page.locator('#ws-tok-created').waitFor({state:'visible',timeout:6000});
-    assert.match(await page.locator('#ws-tok-plain').innerText(),/••••••••/);
+    assert.ok(await page.evaluate(()=>/••••••••/.test(document.querySelector('#ws-tok-plain')?.textContent||'')),'URL should be masked by default');
     assert.equal(await page.locator('#ws-tok-copy-dot-url').isVisible(),true);
     assert.equal(await page.locator('#ws-tok-copy-config').isVisible(),false);
+    await page.locator('#ws-tok-copy-dot-url').click();
+    await page.waitForFunction(()=>window.__wsCopiedMatch!==null,{timeout:4000});
+    assert.equal(await page.evaluate(()=>window.__wsCopiedMatch),true,'copied Dot URL shape');
     await page.locator('#ws-tok-toggle-dot-url').click();
-    assert.match(await page.locator('#ws-tok-plain').innerText(),/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\./);
-    await page.locator('#ws-tok-clear').click();
+    assert.ok(await page.evaluate(()=>/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\.[A-Za-z0-9_-]{43}$/.test((document.querySelector('#ws-tok-plain')?.textContent||'').trim())),'revealed Dot URL shape');
+    await page.locator('#ws-tab-gfs').click();
+    assert.equal(await page.evaluate(()=>document.querySelector('#ws-tok-plain')?.textContent===''),true,'switching tab clears plaintext');
+    await page.locator('#ws-tab-mcp').click();
     assert.equal(await page.locator('#ws-tok-created').isVisible(),false);
 
     const tokItem=page.locator('#ws-mcp-tokens .ws-tok-item',{hasText:tokLabel});

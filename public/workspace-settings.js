@@ -87,6 +87,17 @@ for (const [i, tab] of tabs.entries()) {
 }
 activate(modules[0]);
 const settings = '/api/workspace/settings';
+const selected = new Map(), catalog = new Map();
+const key = s => JSON.stringify([s.engineId,s.siteId]);
+const normalize = s => ({engineId:str(s.engineId),siteId:str(s.siteId ?? s.id),domain:str(s.domain),label:str(s.label ?? s.name)});
+const validId = x => /^[\w.:-]{1,120}$/.test(x);
+const validDomain = x => /^(?=.{1,253}$)(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(x);
+const validSite = s => validId(s.engineId) && validId(s.siteId) && validDomain(s.domain);
+const validEndpoint = s => {
+  if (!s) return true;
+  try { const u = new URL(s); return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password && !u.search && !u.hash; }
+  catch { return false; }
+};
 function credentials(prefix) {
   const action = $(prefix+'-action').value;
   const row = $(prefix+'-secret-row'), field = $(prefix+'-secret');

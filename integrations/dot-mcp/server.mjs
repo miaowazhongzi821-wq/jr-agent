@@ -9,6 +9,7 @@ import {
   authenticateMcpToken,
   authenticateDotUrlToken,
   getActiveManagedPolicy,
+  listMcpAgents,
   recordMcpToolAudit,
 } from './mcp-tokens.mjs';
 import {
@@ -286,10 +287,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       env: effectiveWorkspaceEnv(),
       handlers: { listKeywordPool, discoverKeyword },
     });
-    if (registeredTools.size === 0) {
-    mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
-  }
-  return { mcp, registeredTools, calledInHandler };
+    return { mcp, registeredTools, calledInHandler };
   }
   registerToolGuarded('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
@@ -560,21 +558,22 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       const resolved = resolveSite(v.site);
       const msg=safe(v.note);
       if (v.release_entry_id) {
+        if (isManaged && !hasCap('sites.read')) {
+          throw new Error('Linking a release entry requires sites.read capability.');
+        }
         const entry=readEntry(v.release_entry_id);
         if (!projectMatches(entry.project,resolved) || entry.source!==actor) throw new Error('Release entry is outside this integration.');
       }
       const mark=candidate('note:'+v.task_id+':'+v.key,[msg,v.release_entry_id || null]);
       let duplicate=false;
-      const raw=readTask(v.task_id);
-      if (!projectMatches(raw.project,resolved)) throw new Error('The requested task is outside this integration.');
-      if (isManaged) {
-        const assignee = taskDispatch(raw).assignee;
-        if (raw.proposed_by !== trustedActorRole && assignee !== trustedActorRole) {
-          throw new Error('Managed agent can only note progress on tasks it proposed or is assigned to.');
-        }
-      }
       const t=updateTask(v.task_id, t=>{
         if (!projectMatches(t.project,resolved)) throw new Error('The requested task is outside this integration.');
+        if (isManaged) {
+          const assignee = taskDispatch(t).assignee;
+          if (t.proposed_by !== trustedActorRole && assignee !== trustedActorRole) {
+            throw new Error('Managed agent can only note progress on tasks it proposed or is assigned to.');
+          }
+        }
         if (matchesKey(t.context,mark)) {
           if (!t.context.includes(mark)) throw new Error('Operation key already used with a different note.');
           duplicate=true;return false;
@@ -669,8 +668,11 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         const assignee = taskDispatch(t).assignee;
         if (assignee === trustedActorRole) throw new Error('Assigned actor cannot approve or reject their own task.');
         if (t.proposed_by && t.proposed_by === trustedActorRole) throw new Error('Proposer cannot approve or reject their own task.');
-        if (isManaged && !t.proposed_by) {
-          throw new Error('Tasks without an explicit non-self proposer require owner review.');
+        if (isManaged) {
+          const knownProposer = Boolean(t.proposed_by && listMcpAgents(effectiveWorkspaceEnv()).some(a => a.key === t.proposed_by));
+          if (!knownProposer) {
+            throw new Error('Tasks without an explicit non-self proposer require owner review.');
+          }
         }
         if (!t.proposed_by && (!assignee || assignee === 'owner' || assignee === trustedActorRole)) {
           throw new Error('Tasks without an explicit non-self proposer/assignee require owner review.');
@@ -702,9 +704,6 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   registerToolGuarded('reject_followup', spec('Reject a proposed follow-up',
     'Reject a proposed (awaiting-review) task on an ops-allowlisted site, closing it as not-to-do. Requires a reason; records who rejected it (by, default "agent"). Idempotent per operation key: retries return duplicate instead of rejecting twice.',
     reviewSchema, false), wrap(reviewFollowup('reject')));
-  }
-  if (registeredTools.size === 0) {
-    mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
   }
   return { mcp, registeredTools, calledInHandler };
 }
@@ -776,6 +775,9 @@ const httpServer=http.createServer({requestTimeout:10000,headersTimeout:5000},as
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Referrer-Policy', 'no-referrer');
   const { mcp, registeredTools, calledInHandler } = buildServer(principal);
+  if (registeredTools.size === 0) {
+    mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
+  }
   const callMessages = (Array.isArray(msg) ? msg : [msg]).filter(m => m && typeof m === 'object' && m.method === 'tools/call');
   for (const m of callMessages) {
     const requestedTool = typeof m.params?.name === 'string' ? m.params.name : 'unknown';

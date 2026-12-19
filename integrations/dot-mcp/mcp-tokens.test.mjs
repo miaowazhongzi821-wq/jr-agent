@@ -270,17 +270,23 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
   const env = { JOT_DATA: dir };
 
   const assertToolRejected = async (fn) => {
+    let res;
     try {
-      const res = await fn();
-      assert.equal(res?.isError, true, `expected tool error/rejection, got: ${JSON.stringify(res)}`);
+      res = await fn();
     } catch (err) {
-      assert.ok(err);
+      assert.ok([-32601, -32602].includes(err?.code), 'expected MCP method/argument rejection');
+      return;
     }
+    assert.equal(res?.isError, true, `expected tool error/rejection, got: ${JSON.stringify(res)}`);
   };
 
-  // 1) 自定义 Agent 创建与防重复/保留名
+  // 1) 自定义 Agent 创建与防重复/保留名/敏感串
   assert.throws(() => createMcpAgent({ label: '黄豆儿' }, env));
   assert.throws(() => createMcpAgent({ label: '站长' }, env));
+  assert.throws(() => createMcpAgent({ label: '我' }, env));
+  assert.throws(() => createMcpAgent({ label: 'root' }, env));
+  assert.throws(() => createMcpAgent({ label: 'https://evil.com' }, env));
+  assert.throws(() => createMcpAgent({ label: 'inf_abc123' }, env));
   const custom = createMcpAgent({ label: '研究助手', roleSummary: '竞品与外链' }, env);
   assert.match(custom.key, /^agent_[0-9a-f]{12}$/);
   assert.throws(() => createMcpAgent({ label: '研究助手' }, env));
@@ -385,12 +391,26 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
   t.after(async () => { await emptyClient.close().catch(() => {}); });
   assert.deepEqual((await emptyClient.listTools()).tools, []);
 
-  // 5b) URL 模式 Dun 工具列表含 tasks.read / tasks.claim / keywords，且 list_ops_work 不泄露 alerts/entries
+  // 5b) URL 模式 Dun 工具列表与同权限 Bearer 完全一致，且 list_ops_work 不泄露 alerts/entries
+  const dunSameCapBearer = createMcpToken({
+    name: 'Dun 同权 Bearer',
+    agentKey: 'dun',
+    transport: 'bearer',
+    capabilities: ['tasks.read', 'tasks.claim', 'keywords.read', 'keywords.discover'],
+  }, env);
+  const bearerClient = new Client({ name: 'dun-managed-bearer', version: '1.0.0' });
+  await bearerClient.connect(new StreamableHTTPClientTransport(new URL(baseUrl), {
+    requestInit: { headers: { authorization: `Bearer ${dunSameCapBearer.token}` } },
+  }));
+  t.after(async () => { await bearerClient.close().catch(() => {}); });
+  const bearerToolNames = (await bearerClient.listTools()).tools.map(x => x.name).sort();
+
   const urlClient = new Client({ name: 'dun-managed-url', version: '1.0.0' });
   await urlClient.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}?token=${dunFullUrl.token}`)));
   t.after(async () => { await urlClient.close().catch(() => {}); });
   const dunTools = (await urlClient.listTools()).tools;
   assert.deepEqual(dunTools.map(x => x.name).sort(), ['dispatch_followup', 'list_keyword_pool', 'list_ops_work', 'list_site_work', 'discover_keyword'].sort());
+  assert.deepEqual(dunTools.map(x => x.name).sort(), bearerToolNames);
   const dispatchTool = dunTools.find(x => x.name === 'dispatch_followup');
   assert.deepEqual(dispatchTool.inputSchema.properties.action.enum, ['claim', 'release']);
 
@@ -421,10 +441,13 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
   }));
 
   const auditRows = listMcpToolAudit({ tokenId: dunFullUrl.record.id, limit: 20 }, env);
+  assert.equal(auditRows.length, 3);
   assert.ok(auditRows.some(r => r.toolName === 'list_ops_work' && r.outcome === 'ok'));
   assert.ok(auditRows.some(r => r.toolName === 'dispatch_followup' && r.outcome === 'denied'));
   assert.ok(auditRows.some(r => r.toolName === 'discover_keyword' && r.outcome === 'denied'));
   for (const r of auditRows) {
     assert.ok(!JSON.stringify(r).includes(dunFullUrl.token));
+    assert.ok(!JSON.stringify(r).includes('badact1'));
+    assert.ok(!JSON.stringify(r).includes('should fail'));
   }
 });

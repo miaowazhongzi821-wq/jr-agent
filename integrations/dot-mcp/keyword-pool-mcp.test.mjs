@@ -400,7 +400,7 @@ test('managed policy Dun URL + custom Agent: cross-stage anti-self-review withou
   assert.equal(dunSeoClaim.isError, undefined, JSON.stringify(dunSeoClaim));
   const dunSeoArgs = {
     id: kwId2,
-    claim_id: dunSeoClaim.structuredContent.claim_id,
+    claim_id: dunSeoClaim.structuredContent.claim.claim_id,
     key: 'mng-dun-seo-1',
     verdict: 'pass_to_qa',
     seo_class: 'a_fresh',
@@ -414,7 +414,7 @@ test('managed policy Dun URL + custom Agent: cross-stage anti-self-review withou
   const dunSeoReplay = await dunClient.callTool({ name: 'review_keyword', arguments: dunSeoArgs });
   assert.equal(dunSeoReplay.isError, undefined);
   assert.equal(dunSeoReplay.structuredContent.duplicate, true);
-  const dunCrossQa = await dunBackupClient.callTool({ name: 'claim_keyword', arguments: { id: kwId2 } });
+  const dunCrossQa = await dunBackup.callTool({ name: 'claim_keyword', arguments: { id: kwId2 } });
   assert.equal(dunCrossQa.isError, true);
   assert.match(dunCrossQa.content[0].text, /cross_stage_self_review_forbidden/);
 });

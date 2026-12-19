@@ -23,7 +23,7 @@ const FORBIDDEN_KEYS = new Set([
 const RESERVED_LABELS_LOWER = new Set([
   ...BUILTIN_AGENTS.map(a => a.label.toLowerCase()),
   ...BUILTIN_AGENTS.map(a => a.key.toLowerCase()),
-  '站长', 'owner', 'admin', '管理员', '全部', '全部负责人', '主令牌', '未绑定',
+  '站长', '我', 'owner', 'admin', '管理员', '全部', '全部负责人', '主令牌', '未绑定',
 ]);
 
 export const CAPABILITY_GROUPS = Object.freeze([
@@ -192,8 +192,11 @@ export function validateCustomAgentLabel(raw, existingAgents = []) {
     throw new Error('Agent 名称需为 1-24 个合法字符');
   }
   const lower = label.toLowerCase();
-  if (RESERVED_LABELS_LOWER.has(lower)) {
+  if (FORBIDDEN_KEYS.has(lower) || RESERVED_LABELS_LOWER.has(lower)) {
     throw new Error('不能使用内置 Agent 名称或保留名称');
+  }
+  if (/https?:\/\/|\binf_(?:dot\.)?|\bsk-[a-z0-9]|\bghp_[a-z0-9]|\bBearer\s+/i.test(label)) {
+    throw new Error('Agent 名称不能包含链接或凭据格式');
   }
   for (const a of existingAgents) {
     if (String(a?.label || '').trim().toLowerCase() === lower) {
@@ -211,7 +214,7 @@ export function validateCapabilities(rawCaps) {
   const out = [];
   for (const item of rawCaps) {
     if (typeof item !== 'string' || !CAPABILITY_SET.has(item)) {
-      throw new Error(`未知或非法的权限能力：${String(item)}`);
+      throw new Error('包含未知或非法的权限能力');
     }
     if (!seen.has(item)) {
       seen.add(item);

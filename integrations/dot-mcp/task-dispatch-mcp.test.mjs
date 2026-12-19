@@ -344,4 +344,19 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   });
   assert.equal(customRev.isError, undefined, JSON.stringify(customRev));
   assert.equal(customRev.structuredContent.task.dispatch_state, 'maybe_done');
+
+  // 托管审批拒绝无明确来源（缺少 proposed_by）的待审任务
+  const noProposerTask = createTask({
+    title: '无来源待审任务',
+    project: 'Example Tool',
+    site_ref: { domain: 'example.com' },
+    assignee: 'dun',
+    status: 'proposed',
+    done_when: '完成核查',
+  });
+  const unknownProposerApprove = await cCustom.callTool({
+    name: 'approve_followup',
+    arguments: { site: 'example.com', task_id: noProposerTask.id, key: 'cust-no-proposer-1', reason: '来源不明应拒绝' },
+  });
+  assert.equal(unknownProposerApprove.isError, true);
 });
