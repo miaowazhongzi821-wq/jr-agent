@@ -280,13 +280,13 @@
 <h3>其他 agent 怎么接入 inf</h3>
 <ol>
 <li>在「MCP 访问」页设置一个访问令牌（32–128 字符），保存前复制留存；页面只显示「已配置」，不回显原值。换令牌也在那页轮换，旧令牌立即失效。</li>
-<li>端点（Streamable HTTP，只监听本机，不对外网开放；外地 agent 走 SSH 隧道转发到这个地址）：<code>http://127.0.0.1:18876/mcp</code></li>
+<li>端点（Streamable HTTP，公网域名直连）：<code>https://sea.heimaomi.com/mcp</code>。无令牌或令牌不对返回 401；有请求限流，正常调用不受影响。</li>
 <li>鉴权：请求头 <code>Authorization: Bearer &lt;你的令牌&gt;</code>。把下面配置贴进 agent 的 MCP 配置，把令牌占位换成你保存的那个：</li>
 </ol>
 <pre id="ws-mcp-config">{
   "mcpServers": {
     "inf-agent": {
-      "url": "http://127.0.0.1:18876/mcp",
+      "url": "https://sea.heimaomi.com/mcp",
       "headers": { "Authorization": "Bearer &lt;你的令牌&gt;" }
     }
   }
