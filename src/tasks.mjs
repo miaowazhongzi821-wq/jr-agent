@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'proposed_by', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -122,6 +122,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
     assignee: ASSIGNEES.includes(fields.assignee) ? fields.assignee : null,
     blocked_by: fields.blocked_by === 'owner' ? 'owner' : null,
+    ...(new Set(['huangdou', 'landun', 'antigravity', 'dun']).has(fields.proposed_by) ? { proposed_by: fields.proposed_by } : {}),
     complexity: COMPLEXITIES.includes(fields.complexity) ? fields.complexity : null,
     status: fields.status || 'open',
     where: fields.where || null,
@@ -563,9 +564,12 @@ export function recordReplyEvent(id, { evidence, by = '我', now = new Date() } 
   }, { by, what: `收到回复：${ev.slice(0, 160)}`, now });
 }
 
-function recordDispatchOp(t, opKey, payloadHash, response) {
+const claimDigest = (claimId) => (claimId ? crypto.createHash('sha256').update(String(claimId)).digest('hex').slice(0, 24) : null);
+
+function recordDispatchOp(t, opKey, payloadHash, { at = null, claimDigest: cidDigest = null } = {}) {
   const prev = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
-  t.dispatch_ops = [...prev.filter((x) => x && x.key !== opKey), { key: opKey, hash: payloadHash, at: response.at || null }].slice(-40);
+  const entry = { key: opKey, hash: payloadHash, at: at || null, ...(cidDigest ? { claim_digest: cidDigest } : {}) };
+  t.dispatch_ops = [...prev.filter((x) => x && x.key !== opKey), entry].slice(-40);
 }
 
 /**
@@ -584,6 +588,7 @@ export function dispatchTask(id, action, {
   waitEvent = null,
   nextAction = null,
   isAdmin = false,
+  scopeGuard = null,
   now = new Date(),
 } = {}) {
   const act = String(action || '').trim();
@@ -598,18 +603,28 @@ export function dispatchTask(id, action, {
   const payloadHash = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
   let duplicate = false;
   let reviewEntryId = null;
+  let lockedClaimId = null;
 
   const task = updateTask(id, (t) => {
+    if (typeof scopeGuard === 'function') scopeGuard(t);
+    const cx = todoComplexity(t);
+    const rd = readiness(t, { now });
+    const d = buildDispatch(t, { now, complexity: cx, readiness: rd });
+
     const ops = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
     const hit = ops.find((x) => x && x.key === key);
     if (hit) {
       if (hit.hash !== payloadHash) throw bad('同一个 op_key 已被不同参数使用', 409);
+      if (act === 'claim') {
+        if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权领取`, 403);
+        if (d.state !== 'claimed' || t.claimed_by !== who || !t.claim_id || !hit.claim_digest || claimDigest(t.claim_id) !== hit.claim_digest) {
+          throw bad('原领取租约已失效或已被后续领取替换，请使用新的 op_key 重新领取', 409);
+        }
+        lockedClaimId = t.claim_id;
+      }
       duplicate = true;
       return false;
     }
-    const cx = todoComplexity(t);
-    const rd = readiness(t, { now });
-    const d = buildDispatch(t, { now, complexity: cx, readiness: rd });
 
     if (act === 'claim') {
       if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权领取`, 403);
@@ -624,18 +639,20 @@ export function dispatchTask(id, action, {
       t.claimed_by = who;
       t.claim_until = localIso(new Date(now.getTime() + h * 3600_000));
       t.claim_id = `clm_${crypto.randomBytes(6).toString('hex')}`;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      lockedClaimId = t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now), claimDigest: claimDigest(t.claim_id) });
       return;
     }
 
     if (act === 'signal_reply') {
       if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权记录回复`, 403);
-      if (['done', 'dropped', 'proposed', 'maybe_done', 'blocked', 'manual'].includes(d.state)) {
-        throw bad(`当前状态（${d.state}）不允许通过 signal_reply 提前放行`, 409);
-      }
       if (d.wait_kind !== 'reply') {
         throw bad(`只有等待回复（wait_kind=reply）的任务才可执行 signal_reply，当前为 ${d.wait_kind}`, 409);
       }
+      if (['done', 'dropped', 'proposed', 'maybe_done', 'blocked', 'manual', 'claimed'].includes(d.state)) {
+        throw bad(`当前状态（${d.state}）不允许通过 signal_reply 提前放行`, 409);
+      }
+      if (t.reply_at) throw bad('已记录过回复，请勿重复 signal_reply', 409);
       const ev = line(evidence, 600);
       if (!ev || ev.length < 2) throw bad('signal_reply 需要提供脱敏证据 evidence');
       t.reply_at = localIso(now);
@@ -645,8 +662,9 @@ export function dispatchTask(id, action, {
       return;
     }
 
-    // 其余动作必须验证当前有效租约（非管理员或已过期一律拒绝）
+    // 其余动作必须验证当前有效租约与受让人（非管理员或已过期一律拒绝）
     if (d.state !== 'claimed') throw bad('任务当前未被有效领取（或租约已过期），请先 claim', 409);
+    if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权执行 ${act}`, 403);
     if (!isAdmin && t.claimed_by !== who) throw bad(`只有当前领取者 ${t.claimed_by} 可执行 ${act}`, 403);
     if (!claimId || t.claim_id !== claimId) throw bad('claim_id 不匹配或租约已刷新，拒绝过期结果', 409);
 
@@ -721,8 +739,9 @@ export function dispatchTask(id, action, {
 
   const latest = readTask(id);
   const latestDispatch = taskDispatch(latest, { now });
-  const safeClaimId = act === 'claim' && latest.status === 'claimed' && (isAdmin || latest.claimed_by === who)
-    ? (latest.claim_id || null)
+  const safeClaimId = act === 'claim' && lockedClaimId && latest.status === 'claimed'
+    && latest.claim_id === lockedClaimId && (isAdmin || latest.claimed_by === who)
+    ? lockedClaimId
     : null;
   return { task: latest, dispatch: { ...latestDispatch, claim_id: safeClaimId }, duplicate };
 }
@@ -733,10 +752,15 @@ export function dispatchTask(id, action, {
  * agent 直接提一张卡（不经记录整理），状态是“等批”：页面待办最上面一栏，用户或 agent 批准才变成没开始、能领，
  * 打回（点“不做”）就关掉。字段规矩和 jot task set 一样，复用 setTask 的校验
  */
-export function proposeTask(fields, { by = 'cli', now = new Date() } = {}) {
+export function proposeTask(fields, { by = 'cli', proposedBy = null, now = new Date() } = {}) {
   const title = line(fields.title, 60);
   if (!title) throw bad('要写标题：--title "……"');
-  const card = createTask({ title, status: 'proposed', context: String(fields.context || '').trim().slice(0, 4000) }, { by, what: '提出来，等批', now });
+  const card = createTask({
+    title,
+    status: 'proposed',
+    context: String(fields.context || '').trim().slice(0, 4000),
+    ...(proposedBy ? { proposed_by: proposedBy } : {}),
+  }, { by, what: '提出来，等批', now });
   const rest = {};
   for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
@@ -760,8 +784,9 @@ function markReview(t, decision, { by, reason, op, now }) {
 }
 
 /** 批准等批的卡：用户（页面上的“我”）和 agent 都可批，批准人记 by，理由记 reason */
-export function approveTask(id, { by = '我', reason, op, now = new Date() } = {}) {
+export function approveTask(id, { by = '我', reason, op, guard = null, now = new Date() } = {}) {
   return updateTask(id, (t) => {
+    if (typeof guard === 'function') guard(t);
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
     t.status = 'open';
     markReview(t, 'approve', { by, reason, op, now });
@@ -769,8 +794,9 @@ export function approveTask(id, { by = '我', reason, op, now = new Date() } = {
 }
 
 /** 打回等批的卡：关掉不做，打回人记 by，理由记 reason */
-export function rejectTask(id, { by = '我', reason, op, now = new Date() } = {}) {
+export function rejectTask(id, { by = '我', reason, op, guard = null, now = new Date() } = {}) {
   return updateTask(id, (t) => {
+    if (typeof guard === 'function') guard(t);
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
     t.status = 'dropped';
     markReview(t, 'reject', { by, reason, op, now });

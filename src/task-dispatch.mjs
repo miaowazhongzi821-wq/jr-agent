@@ -128,8 +128,12 @@ export function resolveAssignee(t, complexity) {
 export function resolveWait(t, assigneeKey) {
   const explicitKind = WAIT_KINDS.includes(t?.wait_kind) ? t.wait_kind : null;
   const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''}`;
-  const rawCheckAt = t?.next_check_at || t?.wait_until || null;
-  const nextCheckAt = rawCheckAt ? normalizeCheckAt(rawCheckAt, { assignee: assigneeKey }) : null;
+  const hasExplicitNext = t?.next_check_at != null && String(t.next_check_at).trim() !== '';
+  const hasLegacyWaitUntil = t?.wait_until != null && String(t.wait_until).trim() !== '';
+  const parsedExplicitNext = hasExplicitNext ? normalizeCheckAt(t.next_check_at, { assignee: assigneeKey }) : null;
+  const parsedLegacyWaitUntil = !hasExplicitNext && hasLegacyWaitUntil ? normalizeCheckAt(t.wait_until, { assignee: assigneeKey }) : null;
+  const nextCheckAt = hasExplicitNext ? parsedExplicitNext : parsedLegacyWaitUntil;
+  const invalidCheckAt = hasExplicitNext ? !parsedExplicitNext : (hasLegacyWaitUntil && !parsedLegacyWaitUntil);
   const waitEvent = cleanText(t?.wait_event || t?.wait_for, 300);
 
   if (explicitKind) {
@@ -137,25 +141,26 @@ export function resolveWait(t, assigneeKey) {
       kind: explicitKind,
       event: waitEvent,
       nextCheckAt,
+      invalidCheckAt,
       explicit: true,
     };
   }
   if (OBSERVE_RE.test(text)) {
-    return { kind: 'observe', event: waitEvent || '观察期结束后复测数据', nextCheckAt, explicit: false };
+    return { kind: 'observe', event: waitEvent || '观察期结束后复测数据', nextCheckAt, invalidCheckAt, explicit: false };
   }
   if (REPLY_RE.test(text)) {
-    return { kind: 'reply', event: waitEvent || '等待外部回复/审核结果', nextCheckAt, explicit: false };
+    return { kind: 'reply', event: waitEvent || '等待外部回复/审核结果', nextCheckAt, invalidCheckAt, explicit: false };
   }
-  if (DATA_RE.test(text) && (t?.wait_until || t?.next_check_at || t?.wait_for || t?.status === 'blocked' || /等|零曝光|归零|未验证|复查/.test(text))) {
-    return { kind: 'data', event: waitEvent || '等待搜索/流量数据到位后核查', nextCheckAt, explicit: false };
+  if (DATA_RE.test(text) && (hasLegacyWaitUntil || hasExplicitNext || t?.wait_for || t?.status === 'blocked' || /等|零曝光|归零|未验证|复查/.test(text))) {
+    return { kind: 'data', event: waitEvent || '等待搜索/流量数据到位后核查', nextCheckAt, invalidCheckAt, explicit: false };
   }
-  if (t?.wait_until || t?.next_check_at || t?.wait_for) {
-    return { kind: assigneeKey === 'owner' ? 'manual' : 'observe', event: waitEvent, nextCheckAt, explicit: false };
+  if (hasLegacyWaitUntil || hasExplicitNext || t?.wait_for) {
+    return { kind: assigneeKey === 'owner' ? 'manual' : 'observe', event: waitEvent, nextCheckAt, invalidCheckAt, explicit: false };
   }
   if (t?.status === 'blocked' || assigneeKey === 'owner') {
-    return { kind: 'manual', event: cleanText(t?.blocked_reason, 300), nextCheckAt, explicit: false };
+    return { kind: 'manual', event: cleanText(t?.blocked_reason, 300), nextCheckAt, invalidCheckAt, explicit: false };
   }
-  return { kind: 'none', event: null, nextCheckAt: null, explicit: false };
+  return { kind: 'none', event: null, nextCheckAt: null, invalidCheckAt: false, explicit: false };
 }
 
 function defaultNextAction(t, { state, assigneeKey, waitKind, waitEvent, checkDue }) {
@@ -195,10 +200,9 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const hardOwner = isHardOwnerTask(t);
   const simple = isSimpleTask(t, complexity);
 
-  // 判断等待时间是否已到（无精确时间时 compat 老 wait_until）
+  // 统一基于 normalizeCheckAt 校验后的时刻判定到期，禁止对非法日期字符串做字典序比较
   const checkMs = wait.nextCheckAt ? Date.parse(wait.nextCheckAt) : null;
-  const waitUntilFuture = !wait.nextCheckAt && t?.wait_until && t.wait_until > localDate(new Date(nowMs));
-  const checkDue = checkMs != null ? nowMs >= checkMs : !waitUntilFuture && Boolean(t?.wait_until);
+  const checkDue = checkMs != null && nowMs >= checkMs;
   const replyReceived = Boolean(t?.reply_at);
 
   let state = 'open';
@@ -227,7 +231,10 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     state = 'manual';
     reason = cleanText(t?.blocked_reason || wait.event, 260) || (t?.kind === 'decide' ? '需站长拍板' : '需站长本人操作/登录/授权');
   } else if (wait.kind === 'reply' && !replyReceived) {
-    if (checkDue && wait.nextCheckAt) {
+    if (wait.invalidCheckAt) {
+      state = 'waiting_reply';
+      reason = '等回复：复查时间格式非法，请修正 next_check_at';
+    } else if (checkDue && wait.nextCheckAt) {
       state = 'ready';
       actionable = true;
       reason = `已过复查时间 ${formatBjTime(wait.nextCheckAt)}，可查是否收到回复`;
@@ -235,15 +242,20 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
       state = 'waiting_reply';
       reason = `等回复：${wait.event || '外部回复'}${wait.nextCheckAt ? `（${formatBjTime(wait.nextCheckAt)} 复查）` : ''}`;
     }
-  } else if ((wait.kind === 'data' || wait.kind === 'observe') && !wait.nextCheckAt && !t?.wait_until) {
+  } else if ((wait.kind === 'data' || wait.kind === 'observe') && (wait.invalidCheckAt || !wait.nextCheckAt)) {
     state = wait.kind === 'data' ? 'waiting_data' : 'observing';
     reason = `${WAIT_KIND_CN[wait.kind]}：缺少合法的下次检查时间，请补充 next_check_at`;
-  } else if ((wait.kind === 'data' || wait.kind === 'observe') && !checkDue && (wait.nextCheckAt || waitUntilFuture)) {
+  } else if ((wait.kind === 'data' || wait.kind === 'observe') && !checkDue && wait.nextCheckAt) {
     state = wait.kind === 'data' ? 'waiting_data' : 'observing';
-    reason = `${WAIT_KIND_CN[wait.kind]}：${wait.nextCheckAt ? `${formatBjTime(wait.nextCheckAt)} 后由 ${ASSIGNEE_CN[assignee]} 检查` : `等到 ${t.wait_until} 后检查`}`;
+    reason = `${WAIT_KIND_CN[wait.kind]}：${formatBjTime(wait.nextCheckAt)} 后由 ${ASSIGNEE_CN[assignee]} 检查`;
   } else if (wait.kind === 'manual') {
     state = 'manual';
     reason = wait.event || cleanText(t?.blocked_reason, 260) || '需手动解除阻塞';
+  } else if (wait.kind === 'none' && (wait.invalidCheckAt || (wait.nextCheckAt && !checkDue))) {
+    state = 'observing';
+    reason = wait.invalidCheckAt
+      ? '复查时间格式非法，请修正 next_check_at 后再领取'
+      : `未到复查时间（${formatBjTime(wait.nextCheckAt)} 后由 ${ASSIGNEE_CN[assignee]} 处理）`;
   } else {
     // 缺信息检查：仅对非站点通用任务保留缺字段提醒；若标了 simple 且已指定 agent 则允许领取补资料/诊断
     const missing = readiness?.missing || [];

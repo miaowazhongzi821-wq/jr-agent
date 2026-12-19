@@ -93,13 +93,21 @@ function listQueueTasks({ assignee, actionableOnly = false, limit = 50, scopeDom
     || String(a.id).localeCompare(String(b.id)));
   return { total: out.length, items: out.slice(0, limit) };
 }
-const DISPATCH_ROLES = new Set(['huangdou', 'landun', 'antigravity']);
+const MUSE_DISPATCH_ROLES = new Set(['huangdou', 'landun']);
+const TECH_DISPATCH_ROLES = new Set(['antigravity']);
 function resolveDispatchActor(principal) {
   if (!principal || typeof principal !== 'object' || !principal.id) return null;
   const rawMap = process.env.DOT_MCP_ACTOR_MAP || effectiveWorkspaceEnv().DOT_MCP_ACTOR_MAP || '';
   const hit = resolveKeywordPoolActor(principal, { DOT_MCP_ACTOR_MAP: rawMap });
-  if (!hit || !DISPATCH_ROLES.has(hit.role)) return null;
-  return hit;
+  if (!hit) return null;
+  const perm = principal.permission || 'read';
+  if (MUSE_DISPATCH_ROLES.has(hit.role)) {
+    return (perm === 'contribute' || perm === 'write') ? hit : null;
+  }
+  if (TECH_DISPATCH_ROLES.has(hit.role)) {
+    return perm === 'write' ? hit : null;
+  }
+  return null;
 }
 const lock = fn => withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', fn);
 function index() { const i = new Index(); i.refresh(); return i; }
@@ -145,10 +153,11 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   const canWrite = perm === 'write';
   const canContribute = perm === 'contribute' || perm === 'write';
   const principalObj = typeof principal === 'object' ? principal : null;
-  const dispatchActor = canContribute ? resolveDispatchActor(principalObj) : null;
+  const dispatchActor = resolveDispatchActor(principalObj);
   const poolActor = resolveKeywordPoolActor(principalObj, {
     DOT_MCP_ACTOR_MAP: process.env.DOT_MCP_ACTOR_MAP || effectiveWorkspaceEnv().DOT_MCP_ACTOR_MAP || '',
   });
+  const trustedActorRole = dispatchActor?.role || poolActor?.role || null;
   const mcp = new McpServer({ name: 'jr-agent-irmaa-pilot', version: '0.1.0' });
   mcp.registerTool('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
@@ -345,7 +354,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       next_check_at: z.string().trim().max(40).optional(),
       wait_event: z.string().trim().max(300).optional(),
       next_action: z.string().trim().max(300).optional(),
-    }).strict(), false), wrap(v => proposeInfTask(v, principalName)));
+    }).strict(), false), wrap(v => proposeInfTask(v, principalName, { proposedBy: trustedActorRole })));
   mcp.registerTool('note_followup', spec('Note progress on an existing IRMAA follow-up',
     'Append a note with an optional same-site release record link. Does not change task status or create reminders.',
     z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,
@@ -393,8 +402,6 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       actor: z.enum(['huangdou', 'landun', 'antigravity']).optional(),
     }).strict(), false), wrap(v => {
       const resolved = resolveSite(v.site);
-      const raw = readTask(v.task_id);
-      if (!taskMatchesSite(raw, resolved)) throw new Error('The requested task is outside this site scope.');
       if (v.actor && v.actor !== dispatchActor.role) throw new Error('Cannot act as another agent identity.');
       const out = dispatchTask(v.task_id, v.action, {
         actor: dispatchActor.role,
@@ -408,6 +415,9 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         waitEvent: v.wait_event ? safe(v.wait_event) : null,
         nextAction: v.next_action ? safe(v.next_action) : null,
         isAdmin: false,
+        scopeGuard: (t) => {
+          if (!taskMatchesSite(t, resolved)) throw new Error('The requested task is outside this site scope.');
+        },
       });
       return {
         site: resolved.domain,
@@ -440,12 +450,19 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     const by = (v.by || 'agent').trim();
     if (by === '我') throw new Error('Agent review must record the agent as approver, not the user.');
     const mark = candidate(decision + ':' + v.task_id + ':' + v.key, [reason, by]);
+    const checkReviewAuthority = (t) => {
+      if (!projectMatches(t.project, resolved)) throw new Error('The requested task is outside this integration.');
+      if (trustedActorRole) {
+        const assignee = taskDispatch(t).assignee;
+        if (assignee === trustedActorRole) throw new Error('Assigned actor cannot approve or reject their own task.');
+        if (t.proposed_by && t.proposed_by === trustedActorRole) throw new Error('Proposer cannot approve or reject their own task.');
+        if (!t.proposed_by && (!assignee || assignee === 'owner' || assignee === trustedActorRole)) {
+          throw new Error('Tasks without an explicit non-self proposer/assignee require owner review.');
+        }
+      }
+    };
     const raw = readTask(v.task_id);
-    if (!projectMatches(raw.project, resolved)) throw new Error('The requested task is outside this integration.');
-    if (poolActor) {
-      if (taskDispatch(raw).assignee === poolActor.role) throw new Error('Assigned actor cannot approve or reject their own task.');
-      if (raw.proposed_by && raw.proposed_by === principalName) throw new Error('Proposer cannot approve or reject their own task.');
-    }
+    checkReviewAuthority(raw);
     if (matchesKey(raw.review_op, mark)) {
       if (raw.review_op !== mark) throw new Error('Operation key already used with a different review.');
       return { site: resolved.domain, task: summary(raw), duplicate: true };
@@ -458,7 +475,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       throw new Error('Task is not awaiting review (status: ' + raw.status + ').');
     }
     const fn = decision === 'approve' ? approveTask : rejectTask;
-    const t = fn(v.task_id, { by, reason, op: mark });
+    const t = fn(v.task_id, { by, reason, op: mark, guard: checkReviewAuthority });
     return { site: resolved.domain, task: summary(t), duplicate: false };
   });
   const reviewSchema = z.object({ site: siteArg, task_id: taskIdArg, key: opKey, reason: small,

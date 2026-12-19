@@ -20,11 +20,11 @@
 
 - **只读队列**：`list_ops_work` 新增 `task_queue`、`tasks_total`，支持可选参数 `assignee`、`actionable_only`、`task_limit`；`list_site_work` 返回共享结构化任务摘要（绝不泄露私有 `context` / `[dot-op:...]` / `repo`）。
 - **提议字段**：`propose_followup` 新增可选 `assignee`、`blocked_by`、`wait_kind`、`next_check_at`、`wait_event`、`next_action`（不传时兼容旧幂等摘要）。
-- **原子生命周期**：新增 `dispatch_followup`（仅 `write` 权限可见）：
+- **原子生命周期**：新增 `dispatch_followup`（仅对完成 `DOT_MCP_ACTOR_MAP` 独立 `principal.id` 映射的 Muse 角色 `huangdou` / `landun`（`contribute` 或 `write`）与技术角色 `antigravity`（仅 `write`）注册）：
   - `action`: `claim` | `review` | `block` | `defer` | `release` | `signal_reply`
-  - **身份绑定**：服务端必须通过环境变量 `DOT_MCP_ACTOR_MAP`（JSON，如 `{"<token-uuid>":"huangdou"}`）将 `mcp-tokens.sqlite` 的独立 `principal.id` 精确绑定到 `huangdou` / `landun` / `antigravity`（支持已映射的 `contribute` 与 `write` 令牌）。旧主令牌、未映射令牌、`read`、`dun` 或 `owner` 均不注册 `dispatch_followup`，且禁止通过显示名猜测或传 `actor` 替身越权。
-  - **租约保护**：`claim` 返回 `claim_id`，后续 `review` / `block` / `defer` / `release` 必须带匹配且未过期的 `claim_id`；过期结果会被拒绝。
-  - **不可自批/关单**：`review` 仅将任务置为待验收（`maybe_done`），仍需人工确认关闭。
+  - **身份绑定**：服务端必须通过环境变量 `DOT_MCP_ACTOR_MAP`（JSON，如 `{"<token-uuid>":"huangdou"}`）将 `mcp-tokens.sqlite` 的独立 `principal.id` 精确绑定到 `huangdou` / `landun` / `antigravity`。旧主令牌、未映射令牌、`read`、`dun`、`owner` 以及仅有 `contribute` 权限的 `antigravity` 均不注册 `dispatch_followup`，且禁止通过显示名猜测或传 `actor` 替身越权。
+  - **租约保护**：`claim` 返回 `claim_id`（历史仅保存不可逆指纹，同 `op_key` 同参数仅在当前本人同一代尚未过期的有效租约内返回原 `claim_id`，过期/释放/重领后拒绝）；后续 `review` / `block` / `defer` / `release` 必须带匹配且未过期的 `claim_id`，过期结果会被拒绝。
+  - **不可自批/关单**：`review` 仅将任务置为待验收（`maybe_done`），仍需人工确认关闭；提议者与受让人不可互相或自行批复/打回。
 
 ## 3. 旧卡受控迁移（默认 dry-run）
 
@@ -38,7 +38,7 @@ JOT_DATA=/path/to/data node scripts/migrate-task-dispatch.mjs --plan /path/to/di
 JOT_DATA=/path/to/data node scripts/migrate-task-dispatch.mjs --plan /path/to/dispatch-plan.json --apply
 ```
 
-脚本在文件锁内逐条核验 `id` + `expect_project_or_domain` + `expect_title_includes`，并拒绝已关闭/已取消/已领取/待审批（`proposed`）/待验收（`maybe_done`）及已有派单字段（`only_if_unassigned: true`）的任务，保证可重复幂等执行且绝不擅自审批。
+脚本在文件锁内逐条核验必需的 `id` + `expect_project_or_domain` + `expect_title_includes`，仅允许经枚举/日期/长度校验的派单字段（忽略非白名单字段、非法值整条跳过），并拒绝已关闭/已取消/已领取/待审批（`proposed`）/待验收（`maybe_done`）及已有任何派单或等待字段的任务，保证可重复幂等执行且绝不擅自审批。
 
 ## 4. 三方轮询职责示例（北京时间）
 

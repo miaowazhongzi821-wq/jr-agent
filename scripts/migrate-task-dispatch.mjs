@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readTask, updateTask } from '../src/tasks.mjs';
+import { ASSIGNEES, WAIT_KINDS, normalizeCheckAt } from '../src/task-dispatch.mjs';
 
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
@@ -33,25 +34,64 @@ const ALLOWED_DISPATCH_FIELDS = new Set([
   'next_action',
 ]);
 
+function validateSafeFields(fields, existingAssignee = 'huangdou') {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+    return { error: 'fields 必须是对象' };
+  }
+  const safeFields = {};
+  if ('assignee' in fields) {
+    if (!ASSIGNEES.includes(fields.assignee)) return { error: `非法 assignee=${fields.assignee}` };
+    safeFields.assignee = fields.assignee;
+  }
+  if ('blocked_by' in fields) {
+    if (fields.blocked_by !== 'owner') return { error: `非法 blocked_by=${fields.blocked_by}` };
+    safeFields.blocked_by = 'owner';
+  }
+  if ('wait_kind' in fields) {
+    if (!WAIT_KINDS.includes(fields.wait_kind)) return { error: `非法 wait_kind=${fields.wait_kind}` };
+    safeFields.wait_kind = fields.wait_kind;
+  }
+  if ('next_check_at' in fields) {
+    const norm = normalizeCheckAt(fields.next_check_at, { assignee: safeFields.assignee || existingAssignee || 'huangdou' });
+    if (!norm) return { error: `非法 next_check_at=${fields.next_check_at}` };
+    safeFields.next_check_at = norm;
+  }
+  for (const textKey of ['wait_event', 'next_action']) {
+    if (textKey in fields) {
+      if (typeof fields[textKey] !== 'string') return { error: `${textKey} 必须是字符串` };
+      const cleaned = fields[textKey].replace(/\s+/g, ' ').trim();
+      if (!cleaned || cleaned.length > 300) return { error: `${textKey} 不能为空且长度<=300` };
+      safeFields[textKey] = cleaned;
+    }
+  }
+  if (Object.keys(safeFields).length === 0) {
+    return { error: '无允许的派单字段' };
+  }
+  return { safeFields };
+}
+
 function validateTarget(t, item) {
-  const { id, expect_title_includes: titleHint, expect_project_or_domain: scopeHint } = item;
-  if (['done', 'dropped', 'claimed', 'proposed'].includes(t.status)) {
+  const id = typeof item?.id === 'string' ? item.id.trim() : '';
+  const titleHint = typeof item?.expect_title_includes === 'string' ? item.expect_title_includes.trim() : '';
+  const scopeHint = typeof item?.expect_project_or_domain === 'string' ? item.expect_project_or_domain.trim() : '';
+  if (!id || !titleHint || !scopeHint) {
+    return '缺少必需的 id / expect_title_includes / expect_project_or_domain 核验提示';
+  }
+  if (!['open', 'blocked'].includes(t.status)) {
     return `当前状态=${t.status}，保留不覆盖`;
   }
   if (t.maybe_done) {
     return '当前处于待验收（maybe_done），保留不覆盖';
   }
-  if (titleHint && !String(t.title || '').includes(titleHint)) {
+  if (!String(t.title || '').includes(titleHint)) {
     return `标题不匹配（期望含 "${titleHint}"，实际 "${t.title}"）`;
   }
-  if (scopeHint) {
-    const scope = `${t.project || ''} ${t.site_ref?.domain || ''}`.toLowerCase();
-    if (!scope.includes(String(scopeHint).toLowerCase())) {
-      return `站点/项目不匹配（期望含 "${scopeHint}"，实际 "${scope.trim()}"）`;
-    }
+  const scope = `${t.project || ''} ${t.site_ref?.domain || ''}`.toLowerCase();
+  if (!scope.includes(scopeHint.toLowerCase())) {
+    return `站点/项目不匹配（期望含 "${scopeHint}"，实际 "${scope.trim()}"）`;
   }
-  if (item.only_if_unassigned && (t.assignee || t.wait_kind || t.next_check_at)) {
-    return `已有派单字段（assignee=${t.assignee || ''} wait_kind=${t.wait_kind || ''} next_check_at=${t.next_check_at || ''}）`;
+  if (t.assignee || t.wait_kind || t.next_check_at || t.wait_until || t.wait_event || t.next_action || t.reply_at || t.blocked_by || t.blocked_reason) {
+    return `已有派单或等待字段（assignee=${t.assignee || ''} wait_kind=${t.wait_kind || ''} next_check_at=${t.next_check_at || ''}）`;
   }
   return null;
 }
@@ -65,12 +105,9 @@ for (const item of manifest) {
     skipped += 1;
     continue;
   }
-  const safeFields = {};
-  for (const [k, v] of Object.entries(fields)) {
-    if (ALLOWED_DISPATCH_FIELDS.has(k)) safeFields[k] = v;
-  }
-  if (Object.keys(safeFields).length === 0) {
-    console.log(`[SKIP] ${id} 无允许的派单字段`);
+  const precheck = validateSafeFields(fields);
+  if (precheck.error) {
+    console.log(`[SKIP] ${id} ${precheck.error}`);
     skipped += 1;
     continue;
   }
@@ -79,7 +116,9 @@ for (const item of manifest) {
     try { t = readTask(id); } catch (e) { console.log(`[SKIP] ${id} 读取失败：${e.message}`); skipped += 1; continue; }
     const err = validateTarget(t, item);
     if (err) { console.log(`[SKIP] ${id} ${err}`); skipped += 1; continue; }
-    console.log(`[DRY-RUN] ${id} "${t.title}" -> ${JSON.stringify(safeFields)} (${reason || ''})`);
+    const checked = validateSafeFields(fields, t.assignee || 'huangdou');
+    if (checked.error) { console.log(`[SKIP] ${id} ${checked.error}`); skipped += 1; continue; }
+    console.log(`[DRY-RUN] ${id} "${t.title}" -> ${JSON.stringify(checked.safeFields)} (${reason || ''})`);
     updated += 1;
     continue;
   }
@@ -89,7 +128,11 @@ for (const item of manifest) {
     updateTask(id, (t) => {
       const err = validateTarget(t, item);
       if (err) { skipReason = err; return false; }
-      Object.assign(t, safeFields);
+      const checked = validateSafeFields(fields, t.assignee || 'huangdou');
+      if (checked.error) { skipReason = checked.error; return false; }
+      for (const k of ALLOWED_DISPATCH_FIELDS) {
+        if (k in checked.safeFields) t[k] = checked.safeFields[k];
+      }
       appliedTitle = t.title || '';
     }, { by: 'dispatch-migrate', what: reason || '批量补齐任务派单与检查时间' });
   } catch (e) {

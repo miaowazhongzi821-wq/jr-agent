@@ -98,6 +98,7 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
 
   const hdTok = createMcpToken({ name: '黄豆儿', permission: 'contribute' }, { JOT_DATA: dir });
   const ldTok = createMcpToken({ name: '蓝墩儿', permission: 'write' }, { JOT_DATA: dir });
+  const agContribTok = createMcpToken({ name: 'antigravity', permission: 'contribute' }, { JOT_DATA: dir });
   const dunTok = createMcpToken({ name: 'dun', permission: 'write' }, { JOT_DATA: dir });
   const readTok = createMcpToken({ name: 'reader', permission: 'read' }, { JOT_DATA: dir });
   const unmappedTok = createMcpToken({ name: 'huangdou', permission: 'write' }, { JOT_DATA: dir }); // 同名但未映射 UUID
@@ -105,6 +106,7 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   const actorMap = JSON.stringify({
     [hdTok.record.id]: 'huangdou',
     [ldTok.record.id]: 'landun',
+    [agContribTok.record.id]: 'antigravity',
     [dunTok.record.id]: 'dun',
     [readTok.record.id]: 'huangdou',
   });
@@ -125,11 +127,12 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   const cMaster = await connectClient(port, masterToken);
   const cHd = await connectClient(port, hdTok.token);
   const cLd = await connectClient(port, ldTok.token);
+  const cAgContrib = await connectClient(port, agContribTok.token);
   const cDun = await connectClient(port, dunTok.token);
   const cRead = await connectClient(port, readTok.token);
   const cUnmapped = await connectClient(port, unmappedTok.token);
   t.after(async () => {
-    await Promise.allSettled([cMaster.close(), cHd.close(), cLd.close(), cDun.close(), cRead.close(), cUnmapped.close()]);
+    await Promise.allSettled([cMaster.close(), cHd.close(), cLd.close(), cAgContrib.close(), cDun.close(), cRead.close(), cUnmapped.close()]);
   });
 
   const toolNames = async (c) => (await c.listTools()).tools.map((x) => x.name);
@@ -140,8 +143,8 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   assert.ok(ldNames.includes('dispatch_followup'));
   assert.ok(ldNames.includes('claim_keyword'));
 
-  // 主令牌、未映射同名令牌、dun、read 均不暴露 dispatch_followup
-  for (const c of [cMaster, cUnmapped, cDun, cRead]) {
+  // 主令牌、未映射同名令牌、dun、read 以及仅 contribute 的 antigravity 均不暴露 dispatch_followup
+  for (const c of [cMaster, cUnmapped, cDun, cRead, cAgContrib]) {
     const names = await toolNames(c);
     assert.equal(names.includes('dispatch_followup'), false);
   }
@@ -187,4 +190,24 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   assert.equal(revRes.isError, undefined, JSON.stringify(revRes));
   assert.equal(revRes.structuredContent.task.dispatch_state, 'maybe_done');
   assert.equal(revRes.structuredContent.claim_id, null);
+
+  // 蓝墩儿自提指定给黄豆儿的卡，蓝墩儿不可自批，黄豆儿亦不可审批指派给自己的卡
+  const ldPropForHd = await cLd.callTool({
+    name: 'propose_followup',
+    arguments: {
+      site: 'example.com',
+      key: 'ld-propose-hd-1',
+      title: '建议核查 example.com 收录',
+      detail: '核查新页收录状态',
+      acceptance: '完成核查',
+      assignee: 'huangdou',
+    },
+  });
+  assert.equal(ldPropForHd.isError, undefined, JSON.stringify(ldPropForHd));
+  const propTaskId = ldPropForHd.structuredContent.task.id;
+  const selfPropApprove = await cLd.callTool({
+    name: 'approve_followup',
+    arguments: { site: 'example.com', task_id: propTaskId, key: 'ld-self-prop-1', reason: '想批自己提的卡' },
+  });
+  assert.equal(selfPropApprove.isError, true);
 });

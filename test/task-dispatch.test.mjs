@@ -189,6 +189,90 @@ test('等数据或观察无合法日期时保持不可执行并提示补时间',
   assert.equal(oNoDate.state, 'observing');
   assert.equal(oNoDate.actionable, false);
   assert.match(oNoDate.reason, /缺少合法的下次检查时间/);
+
+  // 非法日期或 wait_kind=none 带未来复查时间均不可提前领取，且显式非法 next_check_at 不回退到旧 wait_until
+  const badNext = buildDispatch({
+    id: 'T-bad-next',
+    title: '复核数据',
+    status: 'open',
+    assignee: 'huangdou',
+    wait_kind: 'data',
+    wait_until: '2026-12-01',
+    next_check_at: '2026-02-30',
+  }, { now });
+  assert.equal(badNext.actionable, false);
+  assert.equal(badNext.next_check_at, null);
+
+  const futureNone = buildDispatch({
+    id: 'T-future-none',
+    title: '常规检查',
+    status: 'open',
+    assignee: 'huangdou',
+    wait_kind: 'none',
+    next_check_at: '2026-12-22T10:00:00+08:00',
+  }, { now });
+  assert.equal(futureNone.actionable, false);
+});
+
+test('边界回归：租约不泄漏、scopeGuard 锁内拒绝、signal_reply 防并发与迁移防误改', () => {
+  const now = new Date('2026-12-20T09:00:00+08:00');
+  const t = createTask({
+    title: '核查 example.com 索引',
+    project: 'Alpha Calc',
+    assignee: 'huangdou',
+    wait_kind: 'none',
+    done_when: '核查完成',
+  }, { now });
+
+  // 1) 同 opKey 过期后及同人新租约后重试旧 opKey 不泄漏新 claim_id
+  const c1 = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'op-c1', hours: 1, now });
+  assert.ok(c1.dispatch.claim_id);
+  const expiredAt = new Date(now.getTime() + 2 * 3600_000);
+  assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'op-c1', hours: 1, now: expiredAt }), /已失效|替换/);
+
+  const c2 = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'op-c2', hours: 1, now: expiredAt });
+  assert.notEqual(c2.dispatch.claim_id, c1.dispatch.claim_id);
+  assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'op-c1', hours: 1, now: expiredAt }), /已失效|替换/);
+
+  // 2) scopeGuard 拒绝时（含幂等重试）不得写入或返回 claim_id
+  assert.throws(() => dispatchTask(t.id, 'claim', {
+    actor: 'huangdou',
+    opKey: 'op-c2',
+    hours: 1,
+    now: expiredAt,
+    scopeGuard: () => { throw new Error('outside scope'); },
+  }), /outside scope/);
+  dispatchTask(t.id, 'release', { actor: 'huangdou', opKey: 'op-rel', claimId: c2.dispatch.claim_id, now: expiredAt });
+
+  // 3) 等回复：已领取态不可 signal_reply，触发一次后不可重复 signal_reply
+  const tr = createTask({
+    title: '跟进外链回信',
+    project: 'Alpha Calc',
+    assignee: 'landun',
+    wait_kind: 'reply',
+    next_check_at: '2026-12-19T09:50:00+08:00',
+  }, { now });
+  const cr = dispatchTask(tr.id, 'claim', { actor: 'landun', opKey: 'op-lr-1', hours: 1, now });
+  assert.throws(() => dispatchTask(tr.id, 'signal_reply', { actor: 'landun', opKey: 'op-sig-claimed', evidence: '假装回复', now }), /不允许/);
+  dispatchTask(tr.id, 'release', { actor: 'landun', opKey: 'op-lr-rel', claimId: cr.dispatch.claim_id, now });
+  const sig1 = dispatchTask(tr.id, 'signal_reply', { actor: 'landun', opKey: 'op-sig-1', evidence: '收到对方确认邮件', now });
+  assert.equal(sig1.dispatch.actionable, true);
+  assert.throws(() => dispatchTask(tr.id, 'signal_reply', { actor: 'landun', opKey: 'op-sig-2', evidence: '重复触发', now }), /已记录过回复/);
+
+  // 4) 迁移脚本：缺提示、无 only_if_unassigned 时既有字段、非法值均整条跳过
+  const tAlready = createTask({ title: '已有分工任务 example.com', project: 'Alpha Calc', assignee: 'huangdou' });
+  const tOpen = createTask({ title: '待补字段任务 example.com', project: 'Alpha Calc' });
+  const planPath = path.join(tmp, 'plan-strict.json');
+  fs.writeFileSync(planPath, JSON.stringify([
+    { id: tOpen.id, expect_project_or_domain: 'alpha', fields: { assignee: 'landun' } },
+    { id: tAlready.id, expect_project_or_domain: 'alpha', expect_title_includes: '已有分工', fields: { assignee: 'landun' } },
+    { id: tOpen.id, expect_project_or_domain: 'alpha', expect_title_includes: '待补字段', fields: { assignee: 'bad_role' } },
+  ]));
+  const script = path.resolve('scripts/migrate-task-dispatch.mjs');
+  const out = execFileSync('node', [script, '--plan', planPath, '--apply'], { env: { ...process.env }, encoding: 'utf8' });
+  assert.match(out, /matched_or_updated=0 skipped=3/);
+  assert.equal(readTask(tAlready.id).assignee, 'huangdou');
+  assert.equal(readTask(tOpen.id).assignee, null);
 });
 
 test.after(() => {

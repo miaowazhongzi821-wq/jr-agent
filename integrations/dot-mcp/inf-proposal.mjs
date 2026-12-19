@@ -99,7 +99,7 @@ const taskSummary = t => {
  * Create (or idempotently replay) a proposed task for an ops-allowlisted site.
  * Shared by both MCP (`propose_followup`) and web flows.
  */
-export function proposeInfTask(input, actor = '站长') {
+export function proposeInfTask(input, actor = '站长', { proposedBy = null } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Invalid proposal input.');
   }
@@ -133,6 +133,7 @@ export function proposeInfTask(input, actor = '站长') {
   const waitEvent = input.wait_event ? boundedText(input.wait_event, 'wait_event', 300) : undefined;
   const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
   const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
+  const trustedProposer = ['huangdou', 'landun', 'antigravity', 'dun'].includes(proposedBy) ? proposedBy : null;
 
   fs.mkdirSync(dirs.state, { recursive: true });
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {
@@ -167,7 +168,7 @@ export function proposeInfTask(input, actor = '站长') {
       context: `${detail}\n\n${mark}`,
       done_when: criteria,
       due,
-    }, { by: String(actor || '站长').trim() || '站长' });
+    }, { by: String(actor || '站长').trim() || '站长', proposedBy: trustedProposer });
     return { site: resolved.domain, task: taskSummary(t), duplicate: false };
   });
 }
