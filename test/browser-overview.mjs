@@ -63,6 +63,15 @@ try {
     page.setDefaultTimeout(6000);
     page.setDefaultNavigationTimeout(10_000);
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    await page.addInitScript(()=>{
+      window.__wsCopiedMatch=null;
+      try {
+        Object.defineProperty(navigator,'clipboard',{
+          configurable:true,
+          value:{ writeText: async (txt)=>{ window.__wsCopiedMatch=/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\.[A-Za-z0-9_-]{43}$/.test(String(txt)); } },
+        });
+      } catch {}
+    });
     const ranges=[];
     let releaseGfs,startedGfs,holdGfs=true;
     const gfsStarted=new Promise(r=>startedGfs=r),gfsGate=new Promise(r=>releaseGfs=r);
@@ -129,15 +138,6 @@ try {
     await table.locator('tr[data-q*="paused.example"]').waitFor({timeout:6000});
 
     // 设置页 MCP 独立授权回归：创建 Dun URL、遮罩/复制/切换清除、编辑权限并刷新持久化（不输出完整密钥）
-    await page.addInitScript(()=>{
-      window.__wsCopiedMatch=null;
-      try {
-        Object.defineProperty(navigator,'clipboard',{
-          configurable:true,
-          value:{ writeText: async (txt)=>{ window.__wsCopiedMatch=/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\.[A-Za-z0-9_-]{43}$/.test(String(txt)); } },
-        });
-      } catch {}
-    });
     await page.goto(origin+'/#/settings?section=workspace');
     await page.locator('#ws-tab-mcp').waitFor({timeout:6000});
     await page.locator('#ws-tab-mcp').click();
@@ -153,8 +153,9 @@ try {
     assert.ok(await page.evaluate(()=>/••••••••/.test(document.querySelector('#ws-tok-plain')?.textContent||'')),'URL should be masked by default');
     assert.equal(await page.locator('#ws-tok-copy-dot-url').isVisible(),true);
     assert.equal(await page.locator('#ws-tok-copy-config').isVisible(),false);
+    await page.evaluate(()=>{ window.__wsCopiedMatch=null; });
     await page.locator('#ws-tok-copy-dot-url').click();
-    await page.waitForFunction(()=>window.__wsCopiedMatch!==null,{timeout:4000});
+    await page.waitForFunction(()=>typeof window.__wsCopiedMatch==='boolean',{timeout:4000});
     assert.equal(await page.evaluate(()=>window.__wsCopiedMatch),true,'copied Dot URL shape');
     await page.locator('#ws-tok-toggle-dot-url').click();
     assert.ok(await page.evaluate(()=>/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\.[A-Za-z0-9_-]{43}$/.test((document.querySelector('#ws-tok-plain')?.textContent||'').trim())),'revealed Dot URL shape');
