@@ -150,6 +150,73 @@ function renderConnections(r) {
     box.append(row);
   }
 }
+// inf 自身 MCP 多把令牌：列表掩码、生成明文只显示一次、可吊销
+const tokDate = v => str(v) ? str(v).slice(0,10) : '—';
+function renderTokens(list) {
+  const box = $('mcp-tokens');
+  if (!box) return;
+  box.replaceChildren();
+  const items = rows(list);
+  if (!items.length) { const p = el('p','还没有单独生成的令牌。用下面的表单给每个 agent 生成一把。'); p.className='hint'; box.append(p); return; }
+  for (const t of items) {
+    const row = el('div'); row.className = 'ws-conn-row';
+    const info = el('span'); info.className = 'ws-conn-info';
+    const state = t.status === 'revoked' ? '已吊销' : t.status === 'expired' ? '已过期' : '可用';
+    info.append(el('strong',str(t.name)),
+      el('small',str(t.prefix) + '… · ' + (t.permission === 'write' ? '可写' : '只读') + ' · ' + state),
+      el('small','创建 ' + tokDate(t.createdAt) + ' · 到期 ' + (t.expiresAt ? tokDate(t.expiresAt) : '不过期')
+        + ' · 最后使用 ' + (t.lastUsedAt ? tokDate(t.lastUsedAt) : '还没用过')));
+    row.append(info);
+    if (t.status === 'active') {
+      const revoke = el('button','吊销'); revoke.type = 'button';
+      revoke.addEventListener('click', async () => {
+        if (!confirm('吊销「' + str(t.name) + '」这把令牌？用它的 agent 会立刻连不上。')) return;
+        revoke.disabled = true;
+        try {
+          const r = await call('/api/workspace/mcp-tokens',{method:'POST',
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'revoke',id:str(t.id)})});
+          renderTokens(r.tokens);
+          say('status-mcp-token','已吊销。');
+        } catch { say('status-mcp-token','吊销失败，请重试。'); revoke.disabled = false; }
+      });
+      row.append(revoke);
+    }
+    box.append(row);
+  }
+}
+async function loadTokens() {
+  try { renderTokens((await call('/api/workspace/mcp-tokens')).tokens); }
+  catch { const box = $('mcp-tokens'); if (box) { const p = el('p','令牌列表暂时读不到，刷新重试。'); p.className='hint'; box.replaceChildren(p); } }
+}
+let createdToken = '';
+$('form-mcp-token')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = trim('tok-name'), permission = $('tok-permission').value, days = trim('tok-days');
+  if (!name) { say('status-mcp-token','请填名称（给谁用）。'); return; }
+  if (days && (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > 3650)) {
+    say('status-mcp-token','有效天数填 1–3650 的整数，或留空不过期。'); return;
+  }
+  say('status-mcp-token','正在生成…');
+  try {
+    const r = await call('/api/workspace/mcp-tokens',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'create',name,permission,...(days ? {expiresDays:Number(days)} : {})})});
+    createdToken = str(r.token);
+    $('tok-plain').textContent = createdToken;
+    $('tok-created').hidden = false;
+    $('tok-name').value = ''; $('tok-days').value = '';
+    renderTokens(r.tokens);
+    say('status-mcp-token','已生成，马上复制上面的明文。');
+  } catch { say('status-mcp-token','生成失败，请重试。'); }
+});
+const copyText = async (text, ok) => {
+  try { await navigator.clipboard.writeText(text); say('tok-copy-status',ok); }
+  catch { say('tok-copy-status','剪贴板不可用，请手动选中复制。'); }
+};
+$('tok-copy')?.addEventListener('click', () => copyText(createdToken,'令牌已复制。'));
+$('tok-copy-config')?.addEventListener('click', () => copyText(JSON.stringify(
+  {mcpServers:{'inf-agent':{url:'https://sea.heimaomi.com/mcp',
+    headers:{Authorization:'Bearer ' + createdToken}}}}, null, 2),'完整配置已复制，贴进 agent 的 MCP 配置即可。'));
 for (const module of modules) {
   $('form-'+module)?.addEventListener('input', () => {
     panel.querySelector('#ws-tab-'+module)?.classList.add('dirty');
@@ -176,7 +243,7 @@ function hydrate(r, module = 'all') {
   }
   }
   if (use('mcp-manage')) renderConnections(r);
-  if (use('mcp')) $('ops-writes').checked = ops.allowWrites === true;
+  if (use('mcp')) { $('ops-writes').checked = ops.allowWrites === true; loadTokens(); }
   if (use('schedule')) {
   for (const [id,value] of [['ops-enabled',ops.enabled],['ops-keyword',ops.keyword],['ops-search',ops.searchSync]]) $(id).checked = value === true;
   const week = [['Mon','一'],['Tue','二'],['Wed','三'],['Thu','四'],['Fri','五'],['Sat','六'],['Sun','日']];

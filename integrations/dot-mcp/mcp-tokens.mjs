@@ -1,0 +1,139 @@
+// inf 自身 MCP 的多把访问令牌（参考 GFS 引擎的令牌设计：名称/权限/有效天数）。
+// 每把令牌给一个 agent：名称（给谁用）、权限 read（只读）/ write（可写台账）、
+// 有效天数（留空不过期）。明文只在生成时返回一次，库里只存 sha256 哈希 + 前缀掩码；
+// 可吊销，记录创建/最后使用时间。原单令牌（DOT_MCP_TOKEN）兼容保留，视为全权主令牌。
+// 存储：JOT_DATA/mcp-tokens.sqlite（0600），UI 与 MCP 两个容器共享同一数据卷。
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, lstatSync, openSync, closeSync, constants, existsSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+
+export class McpTokenError extends Error {
+  constructor(reason) { super(reason); this.reason = reason; }
+}
+const invalid = () => { throw new McpTokenError('invalid_mcp_token'); };
+
+const MAX_ACTIVE = 32;
+const hashOf = token => createHash('sha256').update(token).digest('hex');
+const iso = ms => new Date(ms).toISOString();
+
+function withDb(env, write, cb) {
+  if (typeof env.JOT_DATA !== 'string' || !isAbsolute(env.JOT_DATA)) {
+    if (write) throw new McpTokenError('mcp_tokens_unavailable');
+    return cb(null);
+  }
+  const root = env.JOT_DATA;
+  const file = join(root, 'mcp-tokens.sqlite');
+  if (write) {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    try {
+      closeSync(openSync(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600));
+    } catch (err) { if (err.code !== 'EEXIST') throw new McpTokenError('mcp_tokens_unavailable'); }
+  }
+  let stat;
+  try { stat = lstatSync(file); }
+  catch (e) {
+    if (!write && e.code === 'ENOENT') return cb(null);
+    throw new McpTokenError('mcp_tokens_unavailable');
+  }
+  if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600) {
+    throw new McpTokenError('mcp_tokens_unavailable');
+  }
+  const db = new DatabaseSync(file, { readOnly: !write });
+  try {
+    db.exec('PRAGMA busy_timeout=3000; PRAGMA trusted_schema=OFF');
+    if (write) {
+      db.exec(`CREATE TABLE IF NOT EXISTS mcp_tokens(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+        prefix TEXT NOT NULL, permission TEXT NOT NULL CHECK(permission IN ('read','write')),
+        created_at TEXT NOT NULL, expires_at TEXT, last_used_at TEXT, revoked_at TEXT) STRICT`);
+    }
+    return cb(db);
+  } finally { db.close(); }
+}
+
+const statusOf = (row, now) => row.revoked_at ? 'revoked'
+  : row.expires_at && Date.parse(row.expires_at) <= now ? 'expired' : 'active';
+const masked = (row, now) => ({
+  id: row.id, name: row.name, prefix: row.prefix, permission: row.permission,
+  createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
+  revokedAt: row.revoked_at, status: statusOf(row, now),
+});
+
+/** 全部令牌（掩码，无明文/哈希），新的在前。 */
+export function listMcpTokens(env = process.env, now = Date.now()) {
+  return withDb(env, false, db => {
+    if (!db) return [];
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_tokens'").get()) return [];
+    return db.prepare('SELECT * FROM mcp_tokens ORDER BY created_at DESC, id DESC LIMIT 64').all()
+      .map(row => masked(row, now));
+  });
+}
+
+/** 生成一把新令牌；明文只在这一次返回，之后只能吊销重发。 */
+export function createMcpToken(input, env = process.env, now = Date.now()) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) invalid();
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name || name.length > 60 || /[\x00-\x1f\x7f]/.test(name)) invalid();
+  const permission = input.permission === undefined ? 'read' : input.permission;
+  if (!['read', 'write'].includes(permission)) invalid();
+  let expiresAt = null;
+  if (input.expiresDays !== undefined && input.expiresDays !== null && input.expiresDays !== '') {
+    if (!Number.isInteger(input.expiresDays) || input.expiresDays < 1 || input.expiresDays > 3650) invalid();
+    expiresAt = iso(now + input.expiresDays * 86400000);
+  }
+  const token = 'inf_' + randomBytes(32).toString('base64url');
+  const row = {
+    id: randomUUID(), name, token_hash: hashOf(token), prefix: token.slice(0, 12),
+    permission, created_at: iso(now), expires_at: expiresAt, last_used_at: null, revoked_at: null,
+  };
+  withDb(env, true, db => {
+    const active = db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL').get().n;
+    if (active >= MAX_ACTIVE) throw new McpTokenError('mcp_token_limit');
+    db.prepare(`INSERT INTO mcp_tokens(id,name,token_hash,prefix,permission,created_at,expires_at,last_used_at,revoked_at)
+      VALUES(?,?,?,?,?,?,?,?,NULL)`).run(row.id, row.name, row.token_hash, row.prefix,
+      row.permission, row.created_at, row.expires_at, null);
+  });
+  return { token, record: masked(row, now) };
+}
+
+/** 吊销一把令牌（立即失效）；已吊销的重复吊销算成功。 */
+export function revokeMcpToken(id, env = process.env, now = Date.now()) {
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) invalid();
+  return withDb(env, true, db => {
+    const row = db.prepare('SELECT * FROM mcp_tokens WHERE id=?').get(id);
+    if (!row) throw new McpTokenError('mcp_token_not_found');
+    if (!row.revoked_at) {
+      db.prepare('UPDATE mcp_tokens SET revoked_at=? WHERE id=?').run(iso(now), id);
+      row.revoked_at = iso(now);
+    }
+    return masked(row, now);
+  });
+}
+
+/**
+ * 按明文验一把令牌：命中且未吊销/未过期返回 {id,name,permission}，否则 null。
+ * 查的是 sha256 哈希（令牌本身 256 位随机），最后使用时间最多每分钟写一次。
+ */
+export function authenticateMcpToken(token, env = process.env, now = Date.now()) {
+  if (typeof token !== 'string' || !/^inf_[A-Za-z0-9_-]{32,80}$/.test(token)) return null;
+  // 还没生成过令牌时不建库，免得公网乱试的请求在数据卷里留文件
+  if (typeof env.JOT_DATA !== 'string' || !isAbsolute(env.JOT_DATA) ||
+      !existsSync(join(env.JOT_DATA, 'mcp-tokens.sqlite'))) return null;
+  try {
+    return withDb(env, true, db => {
+      const row = db.prepare('SELECT * FROM mcp_tokens WHERE token_hash=?').get(hashOf(token));
+      if (!row || statusOf(row, now) !== 'active') return null;
+      if (!row.last_used_at || now - Date.parse(row.last_used_at) > 60000) {
+        db.prepare('UPDATE mcp_tokens SET last_used_at=? WHERE id=?').run(iso(now), row.id);
+      }
+      return { id: row.id, name: row.name, permission: row.permission };
+    });
+  } catch { return null; }
+}
+
+/** 还能用的令牌数（MCP 管理清单判断「令牌已配置」用）。 */
+export function activeMcpTokenCount(env = process.env, now = Date.now()) {
+  try { return listMcpTokens(env, now).filter(t => t.status === 'active').length; }
+  catch { return 0; }
+}

@@ -1339,6 +1339,39 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // inf 自身 MCP 多把令牌：生成（明文只回这一次）/列表（掩码）/吊销，见 mcp-tokens.mjs
+  if (pathname === '/api/workspace/mcp-tokens') {
+    const origin = req.headers.origin;
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (DEMO || (origin && !ALLOWED_ORIGINS.has(origin)) ||
+        (fetchSite && !['same-origin','none'].includes(fetchSite))) {
+      return send(res, 403, {status:'error',reason:'settings_origin_denied'});
+    }
+    if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, {status:'error'}, {Allow:'GET, POST'});
+    if (req.method === 'POST' && (!origin || !ALLOWED_ORIGINS.has(origin) ||
+        (fetchSite && fetchSite !== 'same-origin') || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''))) {
+      return send(res, 403, {status:'error',reason:'settings_origin_denied'});
+    }
+    try {
+      const tokens = await import('../integrations/dot-mcp/mcp-tokens.mjs');
+      if (req.method === 'GET') return send(res, 200, {status:'ready', tokens: tokens.listMcpTokens()});
+      const body = await readJson(req, 4096);
+      if (body?.action === 'create') {
+        const {token, record} = tokens.createMcpToken(
+          {name: body.name, permission: body.permission, expiresDays: body.expiresDays});
+        return send(res, 200, {status:'created', token, record, tokens: tokens.listMcpTokens()});
+      }
+      if (body?.action === 'revoke') {
+        const record = tokens.revokeMcpToken(body.id);
+        return send(res, 200, {status:'revoked', record, tokens: tokens.listMcpTokens()});
+      }
+      return send(res, 400, {status:'error',reason:'invalid_mcp_token'});
+    } catch (e) {
+      const reason = typeof e?.reason === 'string' ? e.reason : 'mcp_tokens_unavailable';
+      return send(res, reason === 'mcp_tokens_unavailable' ? 503 : 400, {status:'error',reason});
+    }
+  }
+
   if (pathname === '/api/ops/dashboard') {
     if (req.method !== 'GET') return send(res, 405, {status:'error'}, {Allow:'GET'});
     if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||

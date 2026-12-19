@@ -5,6 +5,7 @@ import { readArchiveSnapshot, listOpportunities, readSiteSeries, listAlerts, com
 import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
 import { readOpsDashboard, recordOpsEntry, opsSites } from './ops-ledger.mjs';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
+import { authenticateMcpToken } from './mcp-tokens.mjs';
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -81,7 +82,9 @@ const gfsRead = fn => async input => {
   gfsActive++;
   try { return await fn(input); } finally { gfsActive--; }
 };
-function buildServer() {
+// permission: 'write' 全工具；'read' 只注册只读工具（写工具不出现在 tools/list）
+function buildServer(permission = 'write') {
+  const canWrite = permission === 'write';
   const mcp = new McpServer({ name: 'jr-agent-irmaa-pilot', version: '0.1.0' });
   mcp.registerTool('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
@@ -125,7 +128,7 @@ function buildServer() {
       if (dashboard.status !== 'ready') return { ...dashboard, alerts: [] };
       return { ...dashboard, ...computeAlerts(dashboard.sites.map(s => s.domain)) };
     }));
-  if (effectiveWorkspaceEnv().DOT_OPS_ALLOW_WRITE === '1') {
+  if (canWrite && effectiveWorkspaceEnv().DOT_OPS_ALLOW_WRITE === '1') {
     mcp.registerTool('record_ops_result', spec('Save a site operations result',
       'Write a finished or blocked rank, keyword, competitor or backlink result to inf-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
       z.object({...opsSite,...noteFields,kind:z.enum(['data','rank','keyword','competitor','backlink']),
@@ -148,6 +151,7 @@ function buildServer() {
       .map(e=>({ id:e.id,title:clean(e.title),date:e.event_date || null,summary:clean(e.summary || '') })),
       tasks: ix.allTasks().filter(t=>projectMatches(t.project, resolved) && t.status !== 'dropped').slice(0,limit).map(summary) };
   }));
+  if (canWrite) {
   mcp.registerTool('record_site_release', spec('Record a verified IRMAA release',
     'Append a release note only after verifying the release. Same version and payload return the original ID. Does not publish a site or schedule a reminder.',
     z.object({site:siteArg,version:z.number().int().min(1).max(99999),release_date:dateArg,
@@ -238,14 +242,23 @@ function buildServer() {
   mcp.registerTool('reject_followup', spec('Reject a proposed follow-up',
     'Reject a proposed (awaiting-review) task on an ops-allowlisted site, closing it as not-to-do. Requires a reason; records who rejected it (by, default "agent"). Idempotent per operation key: retries return duplicate instead of rejecting twice.',
     reviewSchema, false), wrap(reviewFollowup('reject')));
+  }
   return mcp;
 }
+// 返回调用方身份 {name, permission} 或 null。原单令牌（DOT_MCP_TOKEN）兼容保留=全权主令牌；
+// 多把令牌走 mcp-tokens（名称/只读或可写/过期/吊销，见 mcp-tokens.mjs）。
 function auth(req) {
+  const header = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
   const token = effectiveWorkspaceEnv().DOT_MCP_TOKEN || '';
-  if (!/^[A-Za-z0-9_-]{32,128}$/.test(token)) return false;
-  const expected=Buffer.from('Bearer '+token);
-  const got=Buffer.from(typeof req.headers.authorization==='string'?req.headers.authorization:'');
-  return got.length===expected.length && timingSafeEqual(got,expected);
+  if (/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
+    const expected = Buffer.from('Bearer ' + token);
+    const got = Buffer.from(header);
+    if (got.length === expected.length && timingSafeEqual(got, expected)) {
+      return { name: '主令牌', permission: 'write' };
+    }
+  }
+  const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
+  return authenticateMcpToken(presented);
 }
 function reject(res, status, error) {
   if (!res.headersSent) res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
@@ -264,11 +277,12 @@ async function body(req) {
 const httpServer=http.createServer({requestTimeout:10000,headersTimeout:5000},async(req,res)=>{
   if (!allowedHosts.has(req.headers.host) || req.headers.origin) return reject(res,403,'Host or origin denied');
   if (req.url!=='/mcp') return reject(res,404,'Not found');
-  if (!auth(req)) return reject(res,401,'Unauthorized');
+  const principal = auth(req);
+  if (!principal) return reject(res,401,'Unauthorized');
   if (req.method!=='POST') {res.setHeader('Allow','POST');return reject(res,405,'Method not supported');}
   let msg;
   try { msg=await body(req); } catch(e) {return reject(res,e.status||400,'Invalid request body');}
-  const mcp=buildServer();
+  const mcp=buildServer(principal.permission);
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.once('close',()=>{void mcp.close().catch(()=>{});});
   try { await mcp.connect(transport);await transport.handleRequest(req,res,msg); }

@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { publicGfsFetch } from './gfs-portfolio.mjs';
+import { activeMcpTokenCount } from './mcp-tokens.mjs';
 
 const hostOf = url => { try { return new URL(url).host; } catch { return ''; } };
 const parseList = raw => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -12,8 +13,10 @@ const parseList = raw => { try { const v = JSON.parse(raw || '[]'); return Array
 /** 全部连接（不带令牌/完整地址）：key 供测试接口定位，kind 区分来源。 */
 export function listMcpConnections(env = effectiveWorkspaceEnv()) {
   const out = [];
+  const legacy = typeof env.DOT_MCP_TOKEN === 'string' && env.DOT_MCP_TOKEN.length >= 32;
+  const tokenCount = activeMcpTokenCount(env);
   out.push({ key: 'self', label: 'inf 自身 MCP（外部 agent 接入）', kind: 'self', host: '',
-    tokenConfigured: typeof env.DOT_MCP_TOKEN === 'string' && env.DOT_MCP_TOKEN.length >= 32 });
+    tokenConfigured: legacy || tokenCount > 0, tokenCount });
   for (const x of parseList(env.DOT_MCP_INTEGRATIONS_JSON)) {
     if (!x || typeof x.id !== 'string') continue;
     out.push({ key: 'integration:' + x.id, label: String(x.label || x.id), kind: 'integration',
@@ -38,7 +41,8 @@ export async function testMcpConnection(key, { env = effectiveWorkspaceEnv() } =
   const target = resolveTarget(key, env);
   if (!target) return { status: 'error', reason: 'unknown_connection' };
   if (target.self) {
-    const on = typeof env.DOT_MCP_TOKEN === 'string' && env.DOT_MCP_TOKEN.length >= 32;
+    const on = (typeof env.DOT_MCP_TOKEN === 'string' && env.DOT_MCP_TOKEN.length >= 32)
+      || activeMcpTokenCount(env) > 0;
     return on ? { status: 'ok', note: '令牌已配置，外部客户端可用它接入' }
       : { status: 'not_configured', reason: 'mcp_token_missing' };
   }

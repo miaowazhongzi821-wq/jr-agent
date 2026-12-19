@@ -37,7 +37,7 @@ npm test
 
 **优先用现有 VPS 试点**。NAS 和现有站点不需要迁移，也不需要给 Dot 整个 NAS 权限；先别挂 NAS 知识库。VPS 上为测试跑独立的 inf-agent 实例和 MCP，分别保持本机监听。数据放 VPS 本地持久卷，生产管理台保持私人访问。切勿将 inf-agent 后台 8766 或试点端口直接开放公网。
 
-试点 HTTP 监听固定为 `127.0.0.1`，需提供绝对 `JOT_DATA`（与专用 inf-agent 实例使用同一卷）和至少32字符的随机 `DOT_MCP_TOKEN`；`DOT_MCP_PORT` 默认 8876。启动命令 `npm start`；密钥仅从服务机的安全存储注入，不发到聊天。先确认账号能给这个 Dot 添加能写入的私有 MCP，再选官方 Secure MCP Tunnel，或经域名到带 HTTPS 和 OAuth 的已验证网关；本地 bearer 仅用于服务到服务/测试，不等于生产公网认证。真实接通前再测最小权限、不重复写、不可越站，并从 Dot 回读同一记录和待办。
+试点 HTTP 监听固定为 `127.0.0.1`，需提供绝对 `JOT_DATA`（与专用 inf-agent 实例使用同一卷）和至少32字符的随机 `DOT_MCP_TOKEN`（主令牌，兼容旧接入）；也可在设置「MCP 访问」页给每个 agent 生成多把令牌（名称/只读或可写/有效天数，明文只显示一次，库里只存哈希，可吊销，见 `mcp-tokens.mjs`），只读令牌的 tools/list 不含写工具；`DOT_MCP_PORT` 默认 8876。启动命令 `npm start`；密钥仅从服务机的安全存储注入，不发到聊天。先确认账号能给这个 Dot 添加能写入的私有 MCP，再选官方 Secure MCP Tunnel，或经域名到带 HTTPS 和 OAuth 的已验证网关；本地 bearer 仅用于服务到服务/测试，不等于生产公网认证。真实接通前再测最小权限、不重复写、不可越站，并从 Dot 回读同一记录和待办。
 
 
 ## IRMAA 搜索与漏斗（本地第二阶段）
