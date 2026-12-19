@@ -126,4 +126,4 @@ exec /usr/bin/docker run --rm --name "$container_name" \
   --env-file "$env_file" \
   "${mount_args[@]}" \
   -w "$r" \
-  "$JOT_UPDATE_NODE_IMAGE" node "$script_file" "${mode_args[@]}"
+  "$JOT_UPDATE_NODE_IMAGE" node "$script_file" ${mode_args[@]+"${mode_args[@]}"}
