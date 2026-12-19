@@ -42,6 +42,9 @@
 <link rel="stylesheet" href="connect-mail.css">
 <link rel="stylesheet" href="guide.css">
 <link rel="stylesheet" href="inf-home.css">
+<link rel="stylesheet" href="pulse.css">
+<link rel="stylesheet" href="inf-growth.css">
+<link rel="stylesheet" href="inf-shell.css">
 <link rel="stylesheet" href="design.css">
 <!-- 展示模式要在页面画出来之前就盯着，放在 head 里 -->
 <script src="privacy.js"></script>
@@ -276,7 +279,7 @@
 </div>
 <form id="ws-form-mcp-token">
 <div class="grid"><label>名称（给谁用）<input id="ws-tok-name" maxlength="60" placeholder="例如 Claude Code"></label>
-<label>权限<select id="ws-tok-permission"><option value="read">只读（看数据、待办）</option><option value="write">可写（还能写台账、提待办）</option></select></label>
+<label>权限<select id="ws-tok-permission"><option value="read">只读（看数据、待办）</option><option value="contribute">协作提议（Muse：可提待办、经验、增长观察）</option><option value="write">可写（还能写台账、审批）</option></select></label>
 <label>有效天数（留空不过期）<input id="ws-tok-days" type="number" min="1" max="3650" placeholder="例如 90"></label></div>
 <div class="save"><button type="submit">生成令牌</button><p role="status" id="ws-status-mcp-token"></p></div>
 </form>
@@ -337,6 +340,9 @@
   </div>
 </template>
 <script src="ops-dashboard.js"></script>
+<script src="pulse.js"></script>
+<script src="inf-growth.js"></script>
+<script src="inf-shell.js"></script>
 <script src="app.js"></script>
 <script src="board.js"></script>
 <script src="traffic-site.js"></script>

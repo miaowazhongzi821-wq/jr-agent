@@ -1,0 +1,140 @@
+/* inf-agent C-mode workspace shell: team view, home decision strip, and lesson provenance */
+.inf-shell-strip {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.inf-shell-card {
+  background: var(--raise, #1c1b19);
+  border: 1px solid var(--line, rgba(255,255,255,0.1));
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.inf-shell-card h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2, #b8b2aa);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inf-shell-list {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink, #ece9e3);
+}
+.inf-shell-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line, rgba(255,255,255,0.08));
+}
+.inf-shell-row:first-child { border-top: 0; padding-top: 0; }
+.inf-shell-muted {
+  color: var(--ink-3, #8f8980);
+  font-size: 12px;
+}
+.inf-shell-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--fill, rgba(255,255,255,0.08));
+  color: var(--ink-2, #c9c3ba);
+  white-space: nowrap;
+}
+.inf-shell-badge.warn {
+  color: var(--warn, #e3a857);
+  background: rgba(227, 168, 87, 0.14);
+}
+.inf-shell-badge.ok {
+  color: var(--ok, #6cc08d);
+  background: rgba(108, 192, 141, 0.14);
+}
+.inf-home-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.inf-home-bar h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.inf-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.inf-team-page {
+  display: grid;
+  gap: 16px;
+}
+.inf-team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+}
+.inf-guide-box {
+  display: grid;
+  gap: 8px;
+}
+.inf-guide-pre {
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(255,255,255,0.1));
+  background: var(--bg, #151412);
+  color: var(--ink, #ece9e3);
+  font-size: 12px;
+  line-height: 1.55;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.inf-knowledge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.ls-ext-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-3, #969087);
+}
+.ls-ext-meta a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ls-stop-box {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(220, 95, 85, 0.1);
+  color: var(--ink, #ece9e3);
+  font-size: 12px;
+}
+.pv-on .inf-shell-private,
+.pv-on #infPulseRoot,
+.pv-on #infGrowthRoot {
+  filter: blur(8px);
+  pointer-events: none;
+  user-select: none;
+}

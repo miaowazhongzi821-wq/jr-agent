@@ -10,6 +10,8 @@
 !connectors/*.mjs
 !docs/
 !docs/supabase-*.sql
+!docs/muse-a.md
+!docs/muse-b.md
 !src/
 !src/*.mjs
 !scripts/
@@ -24,6 +26,7 @@
 !public/bg/*.jpg
 !public/icons/
 !public/icons/*.png
+!public/icons/inf-mark.svg
 !public/vendor/
 !public/vendor/model-viewer.min.js
 !public/vendor/model-viewer.LICENSE
@@ -39,6 +42,10 @@
 !integrations/dot-mcp/ops-release.mjs
 !integrations/dot-mcp/ops-scheduler.mjs
 !integrations/dot-mcp/workspace-settings.mjs
+!integrations/dot-mcp/inf-proposal.mjs
+!integrations/dot-mcp/portfolio-pulse.mjs
+!integrations/dot-mcp/mcp-tokens.mjs
+!integrations/dot-mcp/mcp-manage.mjs
 
 # Keep these out even if added under an otherwise allowed path.
 **/.env*

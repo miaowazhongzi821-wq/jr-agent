@@ -34,12 +34,16 @@ test('多令牌：生成只回一次明文、列表掩码、权限与过期、�
 
   const rw = createMcpToken({ name: 'Codex', permission: 'write' }, env, now);
   assert.equal(rw.record.expiresAt, null);
-  assert.equal(activeMcpTokenCount(env, now), 2);
-  assert.deepEqual(listMcpTokens(env, now).map(x => x.name).sort(), ['Claude Code', 'Codex']);
+  const ct = createMcpToken({ name: 'Muse', permission: 'contribute', expiresDays: 30 }, env, now);
+  assert.equal(ct.record.permission, 'contribute');
+  assert.equal(activeMcpTokenCount(env, now), 3);
+  assert.deepEqual(listMcpTokens(env, now).map(x => x.name).sort(), ['Claude Code', 'Codex', 'Muse']);
 
   // 鉴权：对的过、错的/格式不对的不过；最后使用时间落库
   assert.deepEqual(authenticateMcpToken(ro.token, env, now + 1000),
     { id: ro.record.id, name: 'Claude Code', permission: 'read' });
+  assert.deepEqual(authenticateMcpToken(ct.token, env, now + 1000),
+    { id: ct.record.id, name: 'Muse', permission: 'contribute' });
   assert.equal(listMcpTokens(env, now).find(x => x.id === ro.record.id).lastUsedAt,
     new Date(now + 1000).toISOString());
   assert.equal(authenticateMcpToken('inf_' + 'A'.repeat(43), env, now), null);
@@ -70,6 +74,7 @@ test('MCP 服务：只读令牌看不到写工具，可写与主令牌全工具'
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const env = { JOT_DATA: dir };
   const ro = createMcpToken({ name: '只读 agent', permission: 'read' }, env);
+  const ct = createMcpToken({ name: 'Muse 协作', permission: 'contribute' }, env);
   const rw = createMcpToken({ name: '可写 agent', permission: 'write' }, env);
   const legacy = crypto.randomBytes(36).toString('base64url');
 
@@ -101,13 +106,22 @@ test('MCP 服务：只读令牌看不到写工具，可写与主令牌全工具'
     try { return (await c.listTools()).tools.map(x => x.name).sort(); }
     finally { await c.close(); }
   };
-  const writeTools = ['approve_followup', 'note_followup', 'propose_followup',
-    'record_ops_release', 'record_ops_result', 'record_site_release', 'reject_followup'];
+  const writeTools = ['approve_followup', 'note_followup', 'propose_followup', 'propose_lesson',
+    'record_ops_release', 'record_ops_result', 'record_site_release', 'reject_followup', 'submit_growth'];
+  const contributeAllowed = ['list_playbook', 'note_followup', 'propose_followup', 'propose_lesson', 'submit_growth'];
+  const contributeDenied = ['approve_followup', 'record_ops_release', 'record_ops_result', 'record_site_release', 'reject_followup'];
+
   const roTools = await toolsFor(ro.token);
-  assert.ok(roTools.includes('list_ops_work') && roTools.includes('list_site_work'));
+  assert.ok(roTools.includes('list_ops_work') && roTools.includes('list_site_work') && roTools.includes('list_playbook'));
   assert.deepEqual(roTools.filter(n => writeTools.includes(n)), []);
+
+  const ctTools = await toolsFor(ct.token);
+  assert.deepEqual(contributeAllowed.filter(n => !ctTools.includes(n)), []);
+  assert.deepEqual(ctTools.filter(n => contributeDenied.includes(n)), []);
+
   for (const token of [rw.token, legacy]) {
     const names = await toolsFor(token);
+    assert.ok(names.includes('list_playbook'));
     assert.deepEqual(writeTools.filter(n => !names.includes(n)), []);
   }
   // 吊销后立刻 401

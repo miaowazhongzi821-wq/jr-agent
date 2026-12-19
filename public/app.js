@@ -137,7 +137,8 @@ const pref = {
 const TAB_TITLES = { home: '首页', overview: '总览', todos: '待办', traffic: '流量', settings: '设置',
   audit: '审查', data: '数据', works: '作品', users: '用户', orders: '订单', mail: '客服邮件',
   links: '外链', chat: '对话', day: '今天', month: '日历', lessons: '经验', sop: 'SOP',
-  styles: '样式', archive: '归档', review: '复盘', connect: '接数据', site: '站点总表', projects: '项目' };
+  styles: '样式', archive: '归档', review: '复盘', connect: '接数据', site: '站点总表', projects: '项目',
+  team: 'AI 团队', growth: '增长中心' };
 function setTab(tab) {
   document.documentElement.dataset.page = tab;
   document.title = TAB_TITLES[tab] ? `${TAB_TITLES[tab]} · inf-agent` : 'inf-agent';
@@ -454,6 +455,7 @@ document.addEventListener('click', async (ev) => {
 
 // Sidebar visibility is a user preference, not proof of a data source connection.
 function applyModules(o) {
+  window.InfShell?.applyGfsNav(Boolean(o.setup?.gfsWorkspace));
   const m = o.modules;
   if (!m) return;
   tvGfsDefault = m.sources?.gfsPVUV?.on === true;
@@ -582,11 +584,50 @@ async function paintHome() {
 }
 
 async function renderHome() {
+  const q = parseRoute().q;
+  const isGfs = Boolean(state.overview?.setup?.gfsWorkspace);
+  const legacy = q.get('legacy') === '1';
+  if (isGfs && !legacy && window.InfPulse) {
+    const fresh = state.route?.name !== 'home' || state.route?.legacy || !$('#infPulseRoot');
+    state.route = { name: 'home', legacy: false };
+    setTab('home');
+    if (fresh) {
+      view.innerHTML = `<div class="inf-home-wrap">
+        <div class="inf-home-bar">
+          <h1>经营总览</h1>
+          <div class="inf-home-actions">
+            <a class="btn small" href="#/team">AI 团队</a>
+            <a class="btn small" href="#/growth">增长中心</a>
+            <a class="btn small" href="#/home?legacy=1">工作记录</a>
+          </div>
+        </div>
+        <div id="infPulseRoot"></div>
+        <div id="infHomeSummary"></div>
+      </div>`;
+      window.InfPulse.mount($('#infPulseRoot'));
+    }
+    if (window.InfShell) await window.InfShell.mountHomeSummary($('#infHomeSummary'));
+    return;
+  }
   const fresh = state.route?.name !== 'home' || !$('.home');
-  state.route = { name: 'home' };
+  state.route = { name: 'home', legacy: true };
   setTab('home');
   if (fresh) homeFrame();
   await paintHome();
+}
+
+async function renderTeamPage() {
+  state.route = { name: 'team' };
+  setTab('team');
+  view.innerHTML = '<div id="infTeamRoot"></div>';
+  if (window.InfShell) await window.InfShell.mountTeam($('#infTeamRoot'));
+}
+
+async function renderGrowthPage() {
+  state.route = { name: 'growth' };
+  setTab('growth');
+  view.innerHTML = '<div id="infGrowthRoot"></div>';
+  if (window.InfGrowth) await window.InfGrowth.mount($('#infGrowthRoot'));
 }
 
 // ---------- 今天/某天 ----------
@@ -1247,6 +1288,7 @@ async function renderOverview() {
   $('#todoCount').textContent = todoTotal(o) || '';
   $('#lessonCount').textContent = lessonPending(o) || '';
   $('#mailCount').textContent = o.mail?.pending || '';
+  if (window.InfShell) window.InfShell.applyGfsNav(Boolean(o.setup?.gfsWorkspace));
   paintHeadline();
 
   const status = $('#status');
@@ -2013,12 +2055,17 @@ function lessonCard(l, d) {
     doubted: [['confirm', '还是对的', 'btn small'], ['edit', '改一下'], ['reject', '划掉']],
     confirmed: [['edit', '改一下'], ['stale', '过时了'], ['reject', '划掉']],
   }[l.status] || [['reopen', '放回候选']];
+  const extLink = l.source_url && /^https?:\/\//i.test(l.source_url)
+    ? `<a href="${esc(l.source_url)}" target="_blank" rel="noopener noreferrer">${esc(l.source_url)}</a>`
+    : '';
+  const extInfo = (l.external || l.source_url || l.stop) ? `<div class="ls-ext-meta">${l.external ? '<span class="tchip">外部提交 · 需人工确认</span>' : ''}${l.by ? `<span>提交者：${esc(SOURCE[l.by] || l.by)}</span>` : ''}${extLink ? `<span>来源：${extLink}</span>` : ''}</div>${l.stop ? `<div class="ls-stop-box"><b>停止条件：</b>${esc(l.stop)}</div>` : ''}` : '';
   // 收起时一行：标题、小标签，下面一行“怎么做”；点开才看什么情况、因为、出处
   return `<article class="ls-card" data-lesson="${esc(l.id)}">
     <details class="ls-fold">
-      <summary><div class="ls-top"><b class="ls-title">${esc(l.title)}</b>${chips}</div>
+      <summary><div class="ls-top"><b class="ls-title">${esc(l.title)}</b>${chips}${l.external ? '<span class="tchip">外部</span>' : ''}</div>
         <div class="ls-line">${esc(l.do || l.when || '')}</div></summary>
       <dl class="ls-body">${row('什么情况', l.when)}${row('怎么做', l.do)}${row('因为', l.why)}</dl>
+      ${extInfo}
       ${wrong}
       <div class="ls-meta"><span>${esc(l.id)}</span>${meta ? ` · ${meta}` : ''}${src ? `<div>出处：${src}</div>` : ''}</div>
     </details>
@@ -2115,7 +2162,8 @@ function paintLessons() {
 
   const lede = !d.lessons.length ? '还没有经验。agent 写记录时加一行“经验：在…，要…，因为…”就会出现在这里。'
     : `确认的 <b>${n.confirmed}</b> 条${groups.review.length ? `，<b>${kbN(groups.review.length)}</b> 条等你过目` : ''}${n.doubted ? `，<b class="over">${n.doubted}</b> 条被说不对` : ''}。`;
-  view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>经验</h1></div><p class="lede" title="确认的 agent 接活时优先带上；没确认的也会带，但每次最多 2 条并标着“没确认”。对的点确认，说得不准的改一下，没用的划掉。">${lede}</p></div>
+  view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>知识中心</h1></div><p class="lede" title="确认的 agent 接活时优先带上；没确认的也会带，但外部提交的候选必须人工确认后才生效。">${lede}</p></div>
+    <div class="inf-knowledge-bar"><a class="btn small" href="#/sop">查看 SOP</a>${state.overview?.setup?.gfsWorkspace ? '<a class="btn small" href="#/team">Muse 学习与提示词</a>' : ''}</div>
     <div class="ls-board">
       <div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div>
       <div class="td-bar">${seg}${chip}</div>
@@ -5642,6 +5690,8 @@ async function navigate() {
     if (r.name === 'overview' && r.q.get('source') === 'gfs') { history.replaceState(null, '', '#/overview'); return navigate(); }
     else if (r.name === 'todos' && r.q.get('section') === 'ops') renderWorkspacePanel('todos', 'ops');
     else if (r.name === 'home') await renderHome();
+    else if (r.name === 'team') await renderTeamPage();
+    else if (r.name === 'growth') await renderGrowthPage();
     else if (r.name === 'month') await renderMonth(r.arg || ymOf(today()));
     else if (r.name === 'todos') await renderTodos();
     else if (r.name === 'lessons') await renderLessons();
@@ -5701,7 +5751,10 @@ function refreshSoon() {
     const r = state.route;
     if (!r) return;
     try {
-      if (r.name === 'home') await paintHome(); // 只刷新输入框下面的部分，正在写的字不动
+      if (r.name === 'home') {
+        if (r.legacy) await paintHome();
+        else if (window.InfShell) await window.InfShell.mountHomeSummary($('#infHomeSummary'));
+      }
       else refreshSide().catch(() => {});
       if (r.workspacePanel) return; // The panel refreshes its own data, never replace it with the native tab.
       if (r.name === 'day') await Promise.all([loadDayBody(r.date), renderMini(r.date), renderOverview()]);

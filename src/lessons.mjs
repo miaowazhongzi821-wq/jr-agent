@@ -26,7 +26,7 @@ export const LESSON_STATUS_CN = { candidate: '候选', confirmed: '确认', doub
 // 带进提示词的只有这两种；有疑问的等你复核，过时的、划掉的不再带
 const ACTIVE = new Set(['candidate', 'confirmed']);
 // tags 不存：每次按文字现算，词表改了旧卡也跟着变
-const ORDER = ['id', 'title', 'kind', 'status', 'when', 'do', 'why', 'projects', 'sources', 'by', 'used_in', 'wrong_in',
+const ORDER = ['id', 'title', 'kind', 'status', 'when', 'do', 'why', 'stop', 'source_url', 'ext_key', 'external', 'projects', 'sources', 'by', 'used_in', 'wrong_in',
   'created_at', 'updated_at', 'confirmed_at', 'last_seen_at', 'last_used_at', 'log'];
 const LOG_MAX = 40;
 
@@ -51,6 +51,7 @@ function fromRaw(raw, id) {
   const { meta, body } = parse(raw);
   return {
     ...meta, id,
+    ...(meta.external === true ? { external: true } : {}),
     projects: meta.projects || [], tags: tagsOf([meta.title, meta.when, meta.do, meta.why].join(' ')), sources: meta.sources || [],
     used_in: meta.used_in || [], wrong_in: meta.wrong_in || [], log: meta.log || [], notes: body.trim(),
   };
@@ -117,6 +118,10 @@ export function createLesson(fields, { by = '我', what = '新建', now = new Da
     when: clean(fields.when, 160),
     do: clean(fields.do, 300),
     why: clean(fields.why, 300),
+    ...(fields.stop ? { stop: clean(fields.stop, 300) } : {}),
+    ...(fields.source_url ? { source_url: String(fields.source_url).trim() } : {}),
+    ...(fields.ext_key ? { ext_key: String(fields.ext_key).trim() } : {}),
+    ...(fields.external === true ? { external: true } : {}),
     projects: [...new Set(fields.projects || [])],
     sources: [...new Set(fields.sources || [])],
     by: fields.by || by,
@@ -330,8 +335,8 @@ export function applyLessons(entry, { proposals = [], now = new Date(), text, pr
         if (entry.project && !l.projects.includes(entry.project)) l.projects = [...l.projects, entry.project];
         l.last_seen_at = date;
         if (!saidBefore(x.quote, l.notes)) l.notes = [l.notes, quoteNote(x)].filter(Boolean).join('\n\n');
-        if (mine && l.status !== 'confirmed') Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
-        else if (promote && l.status === 'candidate' && l.projects.length >= 2) Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
+        if (mine && !l.external && l.status !== 'confirmed') Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
+        else if (promote && !l.external && l.status === 'candidate' && l.projects.length >= 2) Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
       }, { by: who, what: `记录 ${entry.id} 又碰到了`, now });
       Object.assign(all[all.indexOf(twin)], l);
       out.seen.push(l.id);
@@ -363,7 +368,7 @@ export function applyLessons(entry, { proposals = [], now = new Date(), text, pr
       const u = updateLesson(l.id, (l) => {
         l.used_in = [...l.used_in, entry.id];
         l.last_used_at = date;
-        if (promote && l.status === 'candidate' && l.used_in.length >= 2 && !l.wrong_in.length) Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
+        if (promote && !l.external && l.status === 'candidate' && l.used_in.length >= 2 && !l.wrong_in.length) Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
       }, { by: who, what: `记录 ${entry.id} 说用上了`, now });
       out.used.push(l.id);
       if (u.status === 'confirmed' && l.status !== 'confirmed') out.confirmed.push(l.id);
@@ -470,6 +475,7 @@ export function pickLessons({ project = null, text = '', q = '', limit = 5, char
   const scored = [];
   for (const l of lessons) {
     if (!ACTIVE.has(l.status)) continue;
+    if (l.external && l.status !== 'confirmed') continue;
     const sim = text ? overlap(l.when || l.do, text) : 0;
     const shared = l.tags.filter((t) => topics.has(t)).length;
     const hay = terms.length ? `${l.title} ${l.when || ''} ${l.do} ${l.why || ''} ${l.tags.join(' ')}`.toLowerCase() : '';
@@ -602,7 +608,118 @@ export function sanitizeLesson(x) {
   return out.do && out.entry_id && out.quote ? out : null;
 }
 
-/** 页面和 jot lessons 用：按状态数一下 */
+// ---------- 外部 agent 提议的候选经验（Muse 等，必须人工确认） ----------
+
+const EXT_KEY_RE = /^[a-zA-Z0-9._:-]{1,90}$/;
+const SECRET_PARAM_RE = /(?:token|key|secret|auth|password|sig|cookie|session)/i;
+const TRACKING_PARAM_RE = /^(?:utm_[a-z0-9_]+|fbclid|gclid|ref)$/i;
+
+function isPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || /\.(?:localhost|local|lan|internal|onion|invalid)$/i.test(h)) return true;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) {
+    const parts = h.split('.').map(Number);
+    if (parts.some(n => n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  if (h === '::1' || h === '::' || /^fe[89ab][0-9a-f]:/i.test(h) || /^f[cd][0-9a-f]{2}:/i.test(h)) return true;
+  return false;
+}
+
+export function sanitizeExternalSourceUrl(raw) {
+  if (typeof raw !== 'string') throw bad('source_url is required.');
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 1000) throw bad('source_url must be a valid public http(s) URL.');
+  let u;
+  try { u = new URL(trimmed); } catch { throw bad('source_url must be a valid public http(s) URL.'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw bad('source_url must use http or https.');
+  if (u.username || u.password) throw bad('source_url must not contain credentials.');
+  if (isPrivateHost(u.hostname)) throw bad('source_url must not point to a local or private host.');
+  const keep = [];
+  for (const [k, v] of u.searchParams.entries()) {
+    if (SECRET_PARAM_RE.test(k)) throw bad('source_url must not include secret or auth query parameters.');
+    if (TRACKING_PARAM_RE.test(k)) continue;
+    keep.push([k, v]);
+  }
+  u.search = '';
+  for (const [k, v] of keep) u.searchParams.append(k, v);
+  return u.href;
+}
+
+const normCmp = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Create (or idempotently replay) an externally proposed lesson.
+ * Always enters as status='candidate', external=true, and NEVER auto-promotes.
+ */
+export function proposeExternalLesson({ site, key, title, when, action, why, source_url, stop, by = 'agent', now = new Date() } = {}) {
+  const extKey = typeof key === 'string' ? key.trim() : '';
+  if (!EXT_KEY_RE.test(extKey)) throw bad('Invalid key (must match /^[a-zA-Z0-9._:-]{1,90}$/).');
+  const requireText = (v, field, max) => {
+    if (typeof v !== 'string') throw bad(`${field} is required.`);
+    const t = v.trim();
+    if (!t || t.length > max) throw bad(`${field} must be 1..${max} characters.`);
+    const c = clean(t, max);
+    if (!c) throw bad(`${field} is required.`);
+    return c;
+  };
+  const tTitle = requireText(title, 'title', 60);
+  const tWhen = requireText(when, 'when', 160);
+  const tDo = requireText(action, 'action', 300);
+  const tWhy = requireText(why, 'why', 300);
+  let tStop = null;
+  if (stop !== undefined && stop !== null && String(stop).trim() !== '') {
+    if (typeof stop !== 'string' || stop.trim().length > 300) throw bad('stop must be 0..300 characters.');
+    tStop = clean(stop, 300);
+  }
+  const cleanUrl = sanitizeExternalSourceUrl(source_url);
+  const actor = String(by || 'agent').trim().slice(0, 60) || 'agent';
+  const projects = site ? [String(site).trim()].filter(Boolean) : [];
+
+  fs.mkdirSync(dirs.lessons, { recursive: true });
+  return withFileLock(path.join(dirs.lessons, '.external-propose'), '外部经验提议', () => {
+    const all = listLessons();
+    const byKey = all.find(l => l.ext_key === extKey);
+    if (byKey) {
+      const same = byKey.title === tTitle
+        && (byKey.when || null) === tWhen
+        && (byKey.do || null) === tDo
+        && (byKey.why || null) === tWhy
+        && (byKey.stop || null) === (tStop || null)
+        && (byKey.source_url || null) === cleanUrl;
+      if (!same) throw bad('Operation key already used with different lesson content.', 409);
+      return { lesson: byKey, duplicate: true };
+    }
+    const byUrlTitle = all.find(l =>
+      l.source_url === cleanUrl && normCmp(l.title) === normCmp(tTitle));
+    if (byUrlTitle) {
+      return { lesson: byUrlTitle, duplicate: true };
+    }
+    const lesson = createLesson({
+      title: tTitle,
+      kind: kindOf({ do: tDo, why: tWhy }),
+      status: 'candidate',
+      when: tWhen,
+      do: tDo,
+      why: tWhy,
+      ...(tStop ? { stop: tStop } : {}),
+      source_url: cleanUrl,
+      ext_key: extKey,
+      external: true,
+      projects,
+      sources: [],
+      by: actor,
+      notes: `外部来源：${cleanUrl}`,
+    }, { by: actor, what: '外部提议候选经验', now });
+    return { lesson, duplicate: false };
+  });
+}
+
+// ---------- 页面和 jot lessons 用：按状态数一下 ----------
 export function lessonCounts(list = listLessons()) {
   const n = Object.fromEntries(LESSON_STATUS.map((s) => [s, 0]));
   for (const l of list) n[l.status] = (n[l.status] || 0) + 1;

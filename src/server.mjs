@@ -1372,6 +1372,91 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (pathname.startsWith('/api/inf/')) {
+    if (!GFS_WORKSPACE || DEMO) return send(res, 403, { status: 'error', reason: 'inf_workspace_disabled' });
+    const origin = req.headers.origin;
+    const fetchSite = req.headers['sec-fetch-site'];
+    if ((origin && !ALLOWED_ORIGINS.has(origin)) || (fetchSite && !['same-origin', 'none'].includes(fetchSite))) {
+      return send(res, 403, { status: 'error', reason: 'origin_denied' });
+    }
+    const isPost = req.method === 'POST';
+    if (isPost && (!origin || !ALLOWED_ORIGINS.has(origin) || (fetchSite && fetchSite !== 'same-origin') ||
+        !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''))) {
+      return send(res, 403, { status: 'error', reason: 'origin_denied' });
+    }
+    try {
+      if (pathname === '/api/inf/pulse') {
+        if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+        const rawDays = Number(url.searchParams.get('days') || '7');
+        const days = [1, 7, 28, 90].includes(rawDays) ? rawDays : 7;
+        const { portfolioPulse } = await import('../integrations/dot-mcp/portfolio-pulse.mjs');
+        return send(res, 200, portfolioPulse({ days }));
+      }
+      if (pathname === '/api/inf/snapshot') {
+        if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+        const site = url.searchParams.get('site') || '';
+        const start_date = url.searchParams.get('start_date') || undefined;
+        const end_date = url.searchParams.get('end_date') || undefined;
+        const { readArchiveSnapshot } = await import('../integrations/dot-mcp/archive-read.mjs');
+        return send(res, 200, readArchiveSnapshot({ site, start_date, end_date }));
+      }
+      if (pathname === '/api/inf/guide') {
+        if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+        const role = url.searchParams.get('role');
+        const fileMap = { A: 'muse-a.md', B: 'muse-b.md' };
+        if (!role || !Object.hasOwn(fileMap, role)) return send(res, 400, { status: 'error', reason: 'invalid_role' });
+        const content = fs.readFileSync(path.join(ROOT, 'docs', fileMap[role]), 'utf8');
+        return send(res, 200, { role, content });
+      }
+      if (pathname === '/api/inf/growth') {
+        const growth = await import('./inf-growth.mjs');
+        if (req.method === 'GET') {
+          const kind = url.searchParams.get('kind') || undefined;
+          const site = url.searchParams.get('site') || undefined;
+          return send(res, 200, growth.listGrowth({ kind, site }));
+        }
+        if (req.method === 'POST') {
+          const body = await readJson(req, 16384);
+          if (body?.action === 'create') {
+            const out = await growth.submitGrowth(body.input, '站长');
+            return send(res, 200, out);
+          }
+          if (body?.action === 'update') {
+            const out = await growth.updateGrowth(body.input, '站长');
+            return send(res, 200, out);
+          }
+          return send(res, 400, { status: 'error', reason: 'invalid_action' });
+        }
+        return send(res, 405, { status: 'error' }, { Allow: 'GET, POST' });
+      }
+      if (pathname === '/api/inf/propose') {
+        if (req.method !== 'POST') return send(res, 405, { status: 'error' }, { Allow: 'POST' });
+        const body = await readJson(req, 16384);
+        const { proposeInfTask } = await import('../integrations/dot-mcp/inf-proposal.mjs');
+        const out = await proposeInfTask({
+          site: body?.site,
+          key: body?.key,
+          title: body?.title,
+          detail: body?.detail,
+          acceptance: body?.acceptance,
+          due: body?.due
+        }, '站长');
+        if (index.refresh()) broadcast('change');
+        return send(res, 200, out);
+      }
+      return send(res, 404, { status: 'error', reason: 'not_found' });
+    } catch (e) {
+      if (e?.status === 400 || e?.status === 409) {
+        const msg = typeof e?.message === 'string' && e.message.length < 180 ? e.message : 'inf_request_failed';
+        return send(res, e.status, { status: 'error', error: msg, message: msg });
+      }
+      if (e?.code === 'ENOENT' || e?.code === 'ERR_MODULE_NOT_FOUND') {
+        return send(res, 503, { status: 'error', reason: 'inf_module_unavailable', error: '功能模块暂不可用' });
+      }
+      return send(res, 500, { status: 'error', reason: 'inf_internal_error', error: '请求处理失败' });
+    }
+  }
+
   if (pathname === '/api/ops/dashboard') {
     if (req.method !== 'GET') return send(res, 405, {status:'error'}, {Allow:'GET'});
     if (DEMO || ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site']) ||

@@ -46,16 +46,27 @@ function withDb(env, write, cb) {
       db.exec(`CREATE TABLE IF NOT EXISTS mcp_tokens(
         id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
         prefix TEXT NOT NULL, permission TEXT NOT NULL CHECK(permission IN ('read','write')),
-        created_at TEXT NOT NULL, expires_at TEXT, last_used_at TEXT, revoked_at TEXT) STRICT`);
+        created_at TEXT NOT NULL, expires_at TEXT, last_used_at TEXT, revoked_at TEXT) STRICT;
+      CREATE TABLE IF NOT EXISTS mcp_token_scopes(
+        token_id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK(scope IN ('contribute'))) STRICT`);
     }
     return cb(db);
   } finally { db.close(); }
 }
 
+const hasTable = (db, name) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
+const effectivePermission = (db, row) => {
+  if (row.permission !== 'read') return row.permission;
+  if (!hasTable(db, 'mcp_token_scopes')) return 'read';
+  const hit = db.prepare('SELECT scope FROM mcp_token_scopes WHERE token_id=?').get(row.id);
+  return hit?.scope === 'contribute' ? 'contribute' : 'read';
+};
+
 const statusOf = (row, now) => row.revoked_at ? 'revoked'
   : row.expires_at && Date.parse(row.expires_at) <= now ? 'expired' : 'active';
-const masked = (row, now) => ({
-  id: row.id, name: row.name, prefix: row.prefix, permission: row.permission,
+const masked = (row, now, permission = row.permission) => ({
+  id: row.id, name: row.name, prefix: row.prefix, permission,
   createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
   revokedAt: row.revoked_at, status: statusOf(row, now),
 });
@@ -63,10 +74,9 @@ const masked = (row, now) => ({
 /** 全部令牌（掩码，无明文/哈希），新的在前。 */
 export function listMcpTokens(env = process.env, now = Date.now()) {
   return withDb(env, false, db => {
-    if (!db) return [];
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_tokens'").get()) return [];
-    return db.prepare('SELECT * FROM mcp_tokens ORDER BY created_at DESC, id DESC LIMIT 64').all()
-      .map(row => masked(row, now));
+    if (!db || !hasTable(db, 'mcp_tokens')) return [];
+    const rows = db.prepare('SELECT * FROM mcp_tokens ORDER BY created_at DESC, id DESC LIMIT 64').all();
+    return rows.map(row => masked(row, now, effectivePermission(db, row)));
   });
 }
 
@@ -76,25 +86,36 @@ export function createMcpToken(input, env = process.env, now = Date.now()) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 60 || /[\x00-\x1f\x7f]/.test(name)) invalid();
   const permission = input.permission === undefined ? 'read' : input.permission;
-  if (!['read', 'write'].includes(permission)) invalid();
+  if (!['read', 'contribute', 'write'].includes(permission)) invalid();
   let expiresAt = null;
   if (input.expiresDays !== undefined && input.expiresDays !== null && input.expiresDays !== '') {
     if (!Number.isInteger(input.expiresDays) || input.expiresDays < 1 || input.expiresDays > 3650) invalid();
     expiresAt = iso(now + input.expiresDays * 86400000);
   }
   const token = 'inf_' + randomBytes(32).toString('base64url');
+  const basePermission = permission === 'contribute' ? 'read' : permission;
   const row = {
     id: randomUUID(), name, token_hash: hashOf(token), prefix: token.slice(0, 12),
-    permission, created_at: iso(now), expires_at: expiresAt, last_used_at: null, revoked_at: null,
+    permission: basePermission, created_at: iso(now), expires_at: expiresAt, last_used_at: null, revoked_at: null,
   };
   withDb(env, true, db => {
     const active = db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL').get().n;
     if (active >= MAX_ACTIVE) throw new McpTokenError('mcp_token_limit');
-    db.prepare(`INSERT INTO mcp_tokens(id,name,token_hash,prefix,permission,created_at,expires_at,last_used_at,revoked_at)
-      VALUES(?,?,?,?,?,?,?,?,NULL)`).run(row.id, row.name, row.token_hash, row.prefix,
-      row.permission, row.created_at, row.expires_at, null);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(`INSERT INTO mcp_tokens(id,name,token_hash,prefix,permission,created_at,expires_at,last_used_at,revoked_at)
+        VALUES(?,?,?,?,?,?,?,?,NULL)`).run(row.id, row.name, row.token_hash, row.prefix,
+        row.permission, row.created_at, row.expires_at, null);
+      if (permission === 'contribute') {
+        db.prepare('INSERT INTO mcp_token_scopes(token_id,scope) VALUES(?,?)').run(row.id, 'contribute');
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw e;
+    }
   });
-  return { token, record: masked(row, now) };
+  return { token, record: masked(row, now, permission) };
 }
 
 /** 吊销一把令牌（立即失效）；已吊销的重复吊销算成功。 */
@@ -107,7 +128,7 @@ export function revokeMcpToken(id, env = process.env, now = Date.now()) {
       db.prepare('UPDATE mcp_tokens SET revoked_at=? WHERE id=?').run(iso(now), id);
       row.revoked_at = iso(now);
     }
-    return masked(row, now);
+    return masked(row, now, effectivePermission(db, row));
   });
 }
 
@@ -127,7 +148,7 @@ export function authenticateMcpToken(token, env = process.env, now = Date.now())
       if (!row.last_used_at || now - Date.parse(row.last_used_at) > 60000) {
         db.prepare('UPDATE mcp_tokens SET last_used_at=? WHERE id=?').run(iso(now), row.id);
       }
-      return { id: row.id, name: row.name, permission: row.permission };
+      return { id: row.id, name: row.name, permission: effectivePermission(db, row) };
     });
   } catch { return null; }
 }

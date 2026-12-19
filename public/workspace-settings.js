@@ -163,7 +163,7 @@ function renderTokens(list) {
     const info = el('span'); info.className = 'ws-conn-info';
     const state = t.status === 'revoked' ? '已吊销' : t.status === 'expired' ? '已过期' : '可用';
     info.append(el('strong',str(t.name)),
-      el('small',str(t.prefix) + '… · ' + (t.permission === 'write' ? '可写' : '只读') + ' · ' + state),
+      el('small',str(t.prefix) + '… · ' + (t.permission === 'write' ? '可写' : t.permission === 'contribute' ? '协作提议（Muse）' : '只读') + ' · ' + state),
       el('small','创建 ' + tokDate(t.createdAt) + ' · 到期 ' + (t.expiresAt ? tokDate(t.expiresAt) : '不过期')
         + ' · 最后使用 ' + (t.lastUsedAt ? tokDate(t.lastUsedAt) : '还没用过')));
     row.append(info);

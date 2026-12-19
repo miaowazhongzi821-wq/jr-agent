@@ -7,6 +7,7 @@ import { readOpsDashboard, recordOpsEntry, opsSites } from './ops-ledger.mjs';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import { authenticateMcpToken } from './mcp-tokens.mjs';
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
+import { proposeInfTask, resolveOpsSite } from './inf-proposal.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -22,6 +23,7 @@ const { addEntry, readEntry, Index } = await import('../../src/store.mjs');
 const { proposeTask, approveTask, rejectTask, updateTask, readTask, withFileLock } = await import('../../src/tasks.mjs');
 const { redact } = await import('../../src/redact.mjs');
 const { projectNames, addProject } = await import('../../src/projects.mjs');
+const { listLessons, proposeExternalLesson } = await import('../../src/lessons.mjs');
 ensureDirs();
 
 const site = 'irmaacalc.xyz', project = 'IRMAA Calc', actor = 'dot';
@@ -32,6 +34,7 @@ const small = z.string().trim().min(1).max(900);
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const taskIdArg = z.string().regex(/^T-\d{4,}$/);
 const opKey = z.string().regex(/^[a-z0-9_-]{4,80}$/i);
+const extKeyArg = z.string().regex(/^[a-zA-Z0-9._:-]{1,90}$/);
 const digest = v => createHash('sha256').update(v).digest('hex');
 const candidate = (key, value) => '[dot-op:' + digest(key) + ':' + digest(JSON.stringify(value)) + ']';
 const matchesKey = (field, marker) => String(field || '').includes(marker.slice(0, marker.lastIndexOf(':') + 1));
@@ -82,9 +85,13 @@ const gfsRead = fn => async input => {
   gfsActive++;
   try { return await fn(input); } finally { gfsActive--; }
 };
-// permission: 'write' 全工具；'read' 只注册只读工具（写工具不出现在 tools/list）
-function buildServer(permission = 'write') {
-  const canWrite = permission === 'write';
+// permission: 'write' 全工具；'contribute' 只读+提议/补充/经验/增长（Muse）；'read' 仅只读工具
+function buildServer(principal = { name: actor, permission: 'write' }) {
+  const perm = typeof principal === 'string' ? principal : (principal?.permission || 'read');
+  const principalName = (typeof principal === 'object' && typeof principal?.name === 'string' && principal.name.trim())
+    ? principal.name.trim().slice(0, 40) : actor;
+  const canWrite = perm === 'write';
+  const canContribute = perm === 'contribute' || perm === 'write';
   const mcp = new McpServer({ name: 'jr-agent-irmaa-pilot', version: '0.1.0' });
   mcp.registerTool('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
@@ -128,6 +135,95 @@ function buildServer(permission = 'write') {
       if (dashboard.status !== 'ready') return { ...dashboard, alerts: [] };
       return { ...dashboard, ...computeAlerts(dashboard.sites.map(s => s.domain)) };
     }));
+  mcp.registerTool('list_playbook', spec('List confirmed playbook lessons',
+    'Read only human-confirmed lessons/playbooks (never candidate, doubted, stale, or rejected). Returns bounded summary fields only, never private notes or logs.',
+    z.object({
+      site: siteArg.optional(),
+      q: z.string().trim().max(120).optional(),
+      limit: limitArg,
+    }).strict(), true),
+    wrap(({ site: domain, q, limit }) => {
+      const resolved = domain ? resolveOpsSite(domain) : null;
+      const needle = q ? q.trim().toLowerCase() : '';
+      const items = listLessons()
+        .filter(l => l.status === 'confirmed')
+        .filter(l => {
+          if (!resolved) return true;
+          const ps = (l.projects || []).map(p => String(p).toLowerCase());
+          if (!ps.length) return true;
+          return ps.includes(resolved.domain)
+            || ps.includes(resolved.project.toLowerCase())
+            || ps.includes(resolved.label.toLowerCase());
+        })
+        .filter(l => {
+          if (!needle) return true;
+          const hay = [l.title, l.when, l.do, l.why, l.stop, ...(l.tags || [])].filter(Boolean).join(' ').toLowerCase();
+          return hay.includes(needle);
+        })
+        .slice(0, limit)
+        .map(l => ({
+          id: l.id,
+          revision: l.updated_at || null,
+          title: clean(l.title),
+          kind: l.kind,
+          when: l.when ? clean(l.when) : null,
+          action: clean(l.do),
+          why: l.why ? clean(l.why) : null,
+          stop: l.stop ? clean(l.stop) : null,
+          source_url: l.source_url || null,
+          projects: l.projects || [],
+          tags: l.tags || [],
+        }));
+      return { site: resolved?.domain || null, items };
+    }));
+  if (canContribute) {
+    mcp.registerTool('propose_lesson', spec('Propose a candidate lesson from a public source',
+      'Submit an externally sourced lesson candidate for human review. Always stored as candidate (external=true) and never auto-confirmed. Requires a public http(s) source_url without credentials or secret query parameters.',
+      z.object({
+        site: siteArg.optional(),
+        key: extKeyArg,
+        title: z.string().trim().min(1).max(60),
+        when: z.string().trim().min(1).max(160),
+        action: z.string().trim().min(1).max(300),
+        why: z.string().trim().min(1).max(300),
+        source_url: z.string().trim().min(1).max(1000),
+        stop: z.string().trim().max(300).optional(),
+      }).strict(), false),
+      wrap(v => {
+        const resolved = v.site ? resolveOpsSite(v.site) : null;
+        const out = proposeExternalLesson({
+          site: resolved?.project,
+          key: v.key,
+          title: safe(v.title),
+          when: safe(v.when),
+          action: safe(v.action),
+          why: safe(v.why),
+          source_url: v.source_url,
+          stop: v.stop !== undefined ? safe(v.stop) : undefined,
+          by: principalName,
+        });
+        return { id: out.lesson.id, status: 'candidate', duplicate: out.duplicate };
+      }));
+    mcp.registerTool('submit_growth', spec('Submit a growth research item',
+      'Submit a new competitor analysis, QA finding, or experiment record for an ops-allowlisted site. Append-only: cannot update or close existing records.',
+      z.object({
+        kind: z.enum(['competitor', 'qa', 'experiment']),
+        site: siteArg,
+        key: extKeyArg,
+        title: z.string().trim().min(1).max(80),
+        detail: z.string().trim().min(1).max(2000),
+        evidence: z.string().trim().min(1).max(2000),
+        url: z.string().trim().min(1).max(500).optional(),
+        due: dateArg.optional(),
+        metric: z.string().trim().min(1).max(80).optional(),
+        baseline: z.string().trim().min(1).max(200).optional(),
+        target: z.string().trim().min(1).max(200).optional(),
+      }).strict(), false),
+      wrap(async args => {
+        const { submitGrowth } = await import('../../src/inf-growth.mjs');
+        return submitGrowth(args, principalName);
+      }));
+  }
   if (canWrite && effectiveWorkspaceEnv().DOT_OPS_ALLOW_WRITE === '1') {
     mcp.registerTool('record_ops_result', spec('Save a site operations result',
       'Write a finished or blocked rank, keyword, competitor or backlink result to inf-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
@@ -151,37 +247,17 @@ function buildServer(permission = 'write') {
       .map(e=>({ id:e.id,title:clean(e.title),date:e.event_date || null,summary:clean(e.summary || '') })),
       tasks: ix.allTasks().filter(t=>projectMatches(t.project, resolved) && t.status !== 'dropped').slice(0,limit).map(summary) };
   }));
-  if (canWrite) {
-  mcp.registerTool('record_site_release', spec('Record a verified IRMAA release',
-    'Append a release note only after verifying the release. Same version and payload return the original ID. Does not publish a site or schedule a reminder.',
-    z.object({site:siteArg,version:z.number().int().min(1).max(99999),release_date:dateArg,
-      changes:small,verified:small}).strict(),false),wrap(v=>lock(()=>{
-    const resolved = resolveSite(v.site); ensureProject(resolved);
-    const d = date(v.release_date);
-    const t = `${resolved.label} v${v.version} 已上线`;
-    const payload = [t,'上线日期（北京时间）：'+d,'改动：'+safe(v.changes),'已验收：'+safe(v.verified),'线上地址：https://'+resolved.domain+'/'].join('\n');
-    const out = addEntry({text:payload,source:actor,key:`${resolved.domain}:release:v${v.version}`,eventDate:d,
-      preset:{title:t,type:'记录',project:resolved.project,tags:['Dot','发布'],summary:safe(v.changes)}});
-    if (out.duplicate && readEntry(out.id).text.trim() !== payload) throw new Error('This release version already has a different saved record.');
-    return {site:resolved.domain,entry_id:out.id,duplicate:out.duplicate};
-  })));
+  if (canContribute) {
   mcp.registerTool('propose_followup', spec('Propose an IRMAA follow-up for review',
     'Create only a proposed task awaiting review (the user or an agent can approve/reject it). Never starts an automation, and never replaces an already scheduled follow-up.',
-    z.object({site:siteArg,key:opKey,title:z.string().trim().min(1).max(60),detail:small,
-      acceptance:small,due:dateArg.optional()}).strict(),false),wrap(v=>lock(()=>{
-    const resolved = resolveSite(v.site); ensureProject(resolved);
-    if (v.due) date(v.due);
-    const title=safe(v.title), detail=safe(v.detail), criteria=safe(v.acceptance);
-    const mark=candidate('proposal:'+(resolved.domain===site?'':resolved.domain+':')+v.key,[title,detail,criteria,v.due || null]);
-    const existing=index().allTasks().find(t=>projectMatches(t.project,resolved) && matchesKey(t.context,mark));
-    if (existing) {
-      if (!existing.context.includes(mark)) throw new Error('Operation key already used with different follow-up content.');
-      return {site:resolved.domain,task:summary(existing),duplicate:true};
-    }
-    const t=proposeTask({ title,project:resolved.project,kind:'check',executor:'agent',context:detail+'\n\n'+mark,
-      done_when:criteria,due:v.due },{by:actor});
-    return {site:resolved.domain,task:summary(t),duplicate:false};
-  })));
+    z.object({
+      site: siteArg,
+      key: extKeyArg,
+      title: z.string().trim().min(1).max(60),
+      detail: z.string().trim().min(1).max(2000),
+      acceptance: z.string().trim().min(1).max(1000),
+      due: dateArg.optional(),
+    }).strict(), false), wrap(v => proposeInfTask(v, principalName)));
   mcp.registerTool('note_followup', spec('Note progress on an existing IRMAA follow-up',
     'Append a note with an optional same-site release record link. Does not change task status or create reminders.',
     z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,
@@ -206,8 +282,23 @@ function buildServer(permission = 'write') {
         if (t.status==='dropped') throw new Error('The follow-up was cancelled.');
         t.context=[t.context,`Dot 补充：${msg}\n${mark}`].filter(Boolean).join('\n\n');
         if (v.release_entry_id) t.sources=[...new Set([...(t.sources||[]),v.release_entry_id])];
-      },{by:actor,what:'MCP added a progress note'});
+      },{by:principalName,what:'MCP added a progress note'});
       return {site:resolved.domain,task:summary(t),duplicate};
+  })));
+  }
+  if (canWrite) {
+  mcp.registerTool('record_site_release', spec('Record a verified IRMAA release',
+    'Append a release note only after verifying the release. Same version and payload return the original ID. Does not publish a site or schedule a reminder.',
+    z.object({site:siteArg,version:z.number().int().min(1).max(99999),release_date:dateArg,
+      changes:small,verified:small}).strict(),false),wrap(v=>lock(()=>{
+    const resolved = resolveSite(v.site); ensureProject(resolved);
+    const d = date(v.release_date);
+    const t = `${resolved.label} v${v.version} 已上线`;
+    const payload = [t,'上线日期（北京时间）：'+d,'改动：'+safe(v.changes),'已验收：'+safe(v.verified),'线上地址：https://'+resolved.domain+'/'].join('\n');
+    const out = addEntry({text:payload,source:actor,key:`${resolved.domain}:release:v${v.version}`,eventDate:d,
+      preset:{title:t,type:'记录',project:resolved.project,tags:['Dot','发布'],summary:safe(v.changes)}});
+    if (out.duplicate && readEntry(out.id).text.trim() !== payload) throw new Error('This release version already has a different saved record.');
+    return {site:resolved.domain,entry_id:out.id,duplicate:out.duplicate};
   })));
   // 审批：devin 授权 agent 也可批准/打回等批的待办。带 site 校验（卡必须属于本站项目）、
   // 必填理由、操作 key 幂等（同 key 同内容重试返回 duplicate，同 key 不同内容报错），批准人记 by（默认 agent，不许冒充“我”）
@@ -282,7 +373,7 @@ const httpServer=http.createServer({requestTimeout:10000,headersTimeout:5000},as
   if (req.method!=='POST') {res.setHeader('Allow','POST');return reject(res,405,'Method not supported');}
   let msg;
   try { msg=await body(req); } catch(e) {return reject(res,e.status||400,'Invalid request body');}
-  const mcp=buildServer(principal.permission);
+  const mcp=buildServer(principal);
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.once('close',()=>{void mcp.close().catch(()=>{});});
   try { await mcp.connect(transport);await transport.handleRequest(req,res,msg); }
