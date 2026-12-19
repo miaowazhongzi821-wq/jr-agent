@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { dirs } from '../../src/config.mjs';
 import { Index } from '../../src/store.mjs';
 import { projectNames, addProject } from '../../src/projects.mjs';
-import { proposeTask, withFileLock } from '../../src/tasks.mjs';
+import { proposeTask, taskDispatch, withFileLock } from '../../src/tasks.mjs';
+import { ASSIGNEES, WAIT_KINDS, normalizeCheckAt } from '../../src/task-dispatch.mjs';
 import { redact } from '../../src/redact.mjs';
 import { opsSites } from './ops-ledger.mjs';
 
@@ -57,17 +58,42 @@ export function resolveOpsSite(domain) {
 const projectMatches = (taskProject, resolved) =>
   taskProject === resolved.project || (resolved.domain === LEGACY_SITE && taskProject === LEGACY_PROJECT);
 
-const taskSummary = t => ({
-  id: t.id,
-  title: clean(t.title),
-  status: t.status,
-  project: t.project || null,
-  kind: t.kind || null,
-  executor: t.executor || null,
-  due: t.due || null,
-  context: t.context ? clean(t.context) : '',
-  done_when: t.done_when ? clean(t.done_when) : null,
-});
+const taskSummary = t => {
+  const d = taskDispatch(t);
+  return {
+    id: t.id,
+    title: clean(t.title),
+    status: t.status,
+    project: t.project || null,
+    kind: t.kind || null,
+    executor: t.executor || null,
+    due: t.due || null,
+    assignee: d.assignee,
+    assignee_label: d.assignee_label,
+    blocked_by: d.blocked_by,
+    tag: d.tag,
+    tag_label: d.tag_label,
+    actionable: d.actionable,
+    dispatch_state: d.state,
+    wait_kind: d.wait_kind,
+    wait_event: d.wait_event ? clean(d.wait_event) : null,
+    next_check_at: d.next_check_at,
+    next_check_bj: d.next_check_bj,
+    next_action: d.next_action ? clean(d.next_action) : null,
+    reply_at: d.reply_at,
+    claimed_by: d.claimed_by,
+    claim_until: d.claim_until,
+    reason: d.reason ? clean(d.reason) : null,
+    done_when: t.done_when ? clean(t.done_when) : null,
+    evidence: t.evidence ? clean(t.evidence) : null,
+    ...(t.review_decision ? {
+      review_decision: t.review_decision,
+      reviewed_by: t.reviewed_by || null,
+      reviewed_at: t.reviewed_at || null,
+      review_reason: t.review_reason ? clean(t.review_reason) : null,
+    } : {}),
+  };
+};
 
 /**
  * Create (or idempotently replay) a proposed task for an ops-allowlisted site.
@@ -86,13 +112,37 @@ export function proposeInfTask(input, actor = '站长') {
   const detail = boundedText(input.detail, 'detail', 2000);
   const criteria = boundedText(input.acceptance, 'acceptance', 1000);
   const due = input.due === undefined || input.due === null || input.due === '' ? undefined : validDate(input.due);
+  const assignee = input.assignee && ASSIGNEES.includes(input.assignee) ? input.assignee : undefined;
+  if (input.assignee !== undefined && input.assignee !== null && input.assignee !== '' && !assignee) {
+    throw new Error(`assignee must be one of ${ASSIGNEES.join(', ')}.`);
+  }
+  const blockedBy = input.blocked_by === 'owner' ? 'owner' : undefined;
+  if (input.blocked_by !== undefined && input.blocked_by !== null && input.blocked_by !== '' && !blockedBy) {
+    throw new Error('blocked_by must be owner.');
+  }
+  const waitKind = input.wait_kind && WAIT_KINDS.includes(input.wait_kind) ? input.wait_kind : undefined;
+  if (input.wait_kind !== undefined && input.wait_kind !== null && input.wait_kind !== '' && !waitKind) {
+    throw new Error(`wait_kind must be one of ${WAIT_KINDS.join(', ')}.`);
+  }
+  const nextCheckAt = input.next_check_at === undefined || input.next_check_at === null || input.next_check_at === ''
+    ? undefined
+    : normalizeCheckAt(input.next_check_at, { assignee: assignee || 'huangdou' });
+  if (input.next_check_at !== undefined && input.next_check_at !== null && input.next_check_at !== '' && !nextCheckAt) {
+    throw new Error('next_check_at must be YYYY-MM-DD or valid ISO datetime.');
+  }
+  const waitEvent = input.wait_event ? boundedText(input.wait_event, 'wait_event', 300) : undefined;
+  const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
+  const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
 
   fs.mkdirSync(dirs.state, { recursive: true });
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {
     if (!projectNames().includes(resolved.project)) addProject({ name: resolved.project });
+    const sig = hasNewDispatch
+      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null]
+      : [title, detail, criteria, due || null];
     const mark = markerOf(
       'proposal:' + (resolved.domain === LEGACY_SITE ? '' : resolved.domain + ':') + key,
-      [title, detail, criteria, due || null],
+      sig,
     );
     const ix = new Index();
     ix.refresh();
@@ -108,6 +158,12 @@ export function proposeInfTask(input, actor = '站长') {
       project: resolved.project,
       kind: 'check',
       executor: 'agent',
+      ...(assignee ? { assignee } : {}),
+      ...(blockedBy ? { blocked_by: blockedBy } : {}),
+      ...(waitKind ? { wait_kind: waitKind } : {}),
+      ...(nextCheckAt ? { next_check_at: nextCheckAt } : {}),
+      ...(waitEvent ? { wait_event: waitEvent } : {}),
+      ...(nextAction ? { next_action: nextAction } : {}),
       context: `${detail}\n\n${mark}`,
       done_when: criteria,
       due,

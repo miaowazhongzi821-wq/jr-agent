@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jot-dispatch-'));
+process.env.JOT_DATA = path.join(tmp, 'data');
+
+const { ensureDirs } = await import('../src/config.mjs');
+const { createTask, dispatchTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
+const { buildDispatch, normalizeCheckAt } = await import('../src/task-dispatch.mjs');
+
+ensureDirs();
+
+test('时间解析按北京时间，且拒绝非法日历日期', () => {
+  assert.equal(normalizeCheckAt('2026-12-25', { assignee: 'landun' }), '2026-12-25T09:50:00+08:00');
+  assert.equal(normalizeCheckAt('2026-12-20 03:35'), '2026-12-19T19:35:00Z');
+  assert.equal(normalizeCheckAt('2026-02-30'), null);
+  assert.equal(normalizeCheckAt('not-a-date'), null);
+});
+
+test('简单但原标手动的普通检查自动路由给 Agent；硬人工保留站长门禁', () => {
+  const now = new Date('2026-12-19T20:00:00+08:00');
+  const simpleHuman = buildDispatch({
+    id: 'T-1', title: '核查线上 ads.txt 与内链', status: 'open', executor: 'human', complexity: 'simple',
+  }, { now });
+  assert.equal(simpleHuman.assignee, 'huangdou');
+  assert.equal(simpleHuman.actionable, true);
+  assert.equal(simpleHuman.tag, 'agent_execute');
+
+  const simpleLandun = buildDispatch({
+    id: 'T-1b', title: '核查免费外链与页面 QA', status: 'open', executor: 'human', complexity: 'simple',
+  }, { now });
+  assert.equal(simpleLandun.assignee, 'landun');
+  assert.equal(simpleLandun.actionable, true);
+
+  const hardOwner = buildDispatch({
+    id: 'T-2', title: 'example.com Bing Google 登录验证', status: 'open', executor: 'human', complexity: 'simple',
+  }, { now });
+  assert.equal(hardOwner.assignee, 'owner');
+  assert.equal(hardOwner.actionable, false);
+  assert.equal(hardOwner.tag, null);
+
+  const blockedByOwner = buildDispatch({
+    id: 'T-3', title: 'example.com 跟进', status: 'open', assignee: 'huangdou', blocked_by: 'owner',
+  }, { now });
+  assert.equal(blockedByOwner.assignee, 'huangdou');
+  assert.equal(blockedByOwner.actionable, false);
+  assert.equal(blockedByOwner.state, 'manual');
+});
+
+test('待审批、待验收、执行中一律不可执行', () => {
+  const now = new Date('2026-12-19T20:00:00+08:00');
+  assert.equal(buildDispatch({ status: 'proposed', assignee: 'landun' }, { now }).actionable, false);
+  assert.equal(buildDispatch({ status: 'open', assignee: 'huangdou', maybe_done: { evidence: 'ok' } }, { now }).actionable, false);
+  assert.equal(buildDispatch({ status: 'claimed', assignee: 'huangdou', claimed_by: 'huangdou', claim_until: '2026-12-19T21:00:00+08:00' }, { now }).actionable, false);
+});
+
+test('等数据与等回复：未到期不可领，到期或收到回复后可立即跟进', () => {
+  const t = createTask({
+    title: '外链 pitch 跟进',
+    assignee: 'landun',
+    wait_kind: 'reply',
+    wait_event: '对方回信',
+    next_check_at: '2026-12-25T01:50:00+08:00',
+    done_when: '确认回复状态',
+  });
+  const before = taskDispatch(t, { now: new Date('2026-12-20T01:00:00+08:00') });
+  assert.equal(before.state, 'waiting_reply');
+  assert.equal(before.actionable, false);
+
+  const after = taskDispatch(t, { now: new Date('2026-12-25T02:00:00+08:00') });
+  assert.equal(after.state, 'ready');
+  assert.equal(after.actionable, true);
+  assert.equal(after.tag, 'agent_execute');
+
+  // 提前收到回复
+  const replied = recordReplyEvent(t.id, { evidence: '对方邮件表示已排期收录', by: '我', now: new Date('2026-12-21T10:00:00+08:00') });
+  const afterReply = taskDispatch(replied, { now: new Date('2026-12-21T10:01:00+08:00') });
+  assert.equal(afterReply.state, 'ready');
+  assert.equal(afterReply.actionable, true);
+
+  // 重新推迟后清掉旧回复证据
+  const deferred = setTask(t.id, { wait_kind: 'reply', next_check_at: '2026-12-28T01:50:00+08:00' }, { now: new Date('2026-12-21T11:00:00+08:00') });
+  assert.equal(deferred.reply_at, undefined);
+  assert.equal(taskDispatch(deferred, { now: new Date('2026-12-21T12:00:00+08:00') }).actionable, false);
+});
+
+test('原子 dispatchTask：身份隔离、租约 claim_id、幂等、review 进待验收且 defer 延后', () => {
+  const t = createTask({
+    title: '检查 example.com 索引断点',
+    assignee: 'huangdou',
+    wait_kind: 'none',
+    done_when: '产出核查结论',
+  });
+  const now = new Date('2026-12-20T03:35:00+08:00');
+  assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'landun', opKey: 'claim-wrong-1', now }), /无权领取/);
+  assert.throws(() => dispatchTask(t.id, 'signal_reply', { actor: 'huangdou', opKey: 'sig-nonreply-1', evidence: '假装收到回复', now }), /wait_kind=reply/);
+
+  const c1 = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'claim-hd-0001', hours: 2, now });
+  assert.equal(c1.duplicate, false);
+  assert.ok(c1.dispatch.claim_id);
+
+  // 同 key 同载荷幂等
+  const c1Dup = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'claim-hd-0001', hours: 2, now });
+  assert.equal(c1Dup.duplicate, true);
+  assert.equal(c1Dup.dispatch.claim_id, c1.dispatch.claim_id);
+  // 同 key 改 hours 载荷冲突拒收
+  assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'claim-hd-0001', hours: 4, now }), /不同参数/);
+
+  // 错误 claim_id 拒收
+  assert.throws(() => dispatchTask(t.id, 'review', { actor: 'huangdou', opKey: 'rev-bad-1', claimId: 'clm_000000000000', evidence: '核查完成', now }), /claim_id 不匹配/);
+
+  // 延期释放租约
+  const def = dispatchTask(t.id, 'defer', {
+    actor: 'huangdou',
+    opKey: 'defer-hd-0001',
+    claimId: c1.dispatch.claim_id,
+    waitKind: 'data',
+    nextCheckAt: '2026-12-21T03:35:00+08:00',
+    waitEvent: '等 Bing 次日数据',
+    now,
+  });
+  assert.equal(def.dispatch.state, 'waiting_data');
+  assert.equal(def.dispatch.claim_id, null);
+
+  // 到期后重领并交验进待验收（不关单）
+  const later = new Date('2026-12-21T04:00:00+08:00');
+  const c2 = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'claim-hd-0002', hours: 1, now: later });
+  const rev = dispatchTask(t.id, 'review', { actor: 'huangdou', opKey: 'rev-hd-0002', claimId: c2.dispatch.claim_id, evidence: '已核查 Bing 索引并整理证据', now: later });
+  assert.equal(rev.task.status, 'open');
+  assert.equal(rev.dispatch.state, 'maybe_done');
+  assert.equal(rev.dispatch.actionable, false);
+});
+
+test('迁移脚本默认 dry-run 不改卡，--apply 二次运行幂等', () => {
+  const t = createTask({
+    title: '跟进外链pitch并补 example.com 内容',
+    project: 'Alpha Calc',
+    executor: 'human',
+  });
+  const tProp = createTask({
+    title: '待审批任务 example.com',
+    project: 'Alpha Calc',
+    status: 'proposed',
+  });
+  const planPath = path.join(tmp, 'plan.json');
+  fs.writeFileSync(planPath, JSON.stringify([
+    {
+      id: t.id,
+      expect_project_or_domain: 'alpha',
+      expect_title_includes: '外链',
+      only_if_unassigned: true,
+      fields: { assignee: 'landun', wait_kind: 'reply', next_check_at: '2026-12-25T01:50:00+08:00', wait_event: '外链邀约回信', status: 'done' },
+    },
+    {
+      id: tProp.id,
+      expect_project_or_domain: 'alpha',
+      expect_title_includes: '待审批',
+      only_if_unassigned: true,
+      fields: { assignee: 'landun', wait_kind: 'none' },
+    },
+  ]));
+  const script = path.resolve('scripts/migrate-task-dispatch.mjs');
+  const dry = execFileSync('node', [script, '--plan', planPath], { env: { ...process.env }, encoding: 'utf8' });
+  assert.match(dry, /DRY-RUN/);
+  assert.equal(readTask(t.id).assignee, null);
+
+  const run1 = execFileSync('node', [script, '--plan', planPath, '--apply'], { env: { ...process.env }, encoding: 'utf8' });
+  assert.match(run1, /APPLIED/);
+  assert.match(run1, /当前状态=proposed，保留不覆盖/);
+  assert.equal(readTask(t.id).assignee, 'landun');
+  assert.equal(readTask(t.id).status, 'open');
+
+  const run2 = execFileSync('node', [script, '--plan', planPath, '--apply'], { env: { ...process.env }, encoding: 'utf8' });
+  assert.match(run2, /SKIP.*已有派单字段/);
+});
+
+test('等数据或观察无合法日期时保持不可执行并提示补时间', () => {
+  const now = new Date('2026-12-20T09:00:00+08:00');
+  const dNoDate = buildDispatch({ id: 'T-nd', title: '等数据核查', status: 'open', assignee: 'huangdou', wait_kind: 'data' }, { now });
+  assert.equal(dNoDate.state, 'waiting_data');
+  assert.equal(dNoDate.actionable, false);
+  assert.match(dNoDate.reason, /缺少合法的下次检查时间/);
+
+  const oNoDate = buildDispatch({ id: 'T-no', title: '观察期复测', status: 'open', assignee: 'huangdou', wait_kind: 'observe' }, { now });
+  assert.equal(oNoDate.state, 'observing');
+  assert.equal(oNoDate.actionable, false);
+  assert.match(oNoDate.reason, /缺少合法的下次检查时间/);
+});
+
+test.after(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

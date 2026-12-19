@@ -96,9 +96,25 @@ select:focus-visible, input:focus-visible, textarea:focus-visible {
 .text-btn { font-weight: 550; }
 :focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
 
-/* 等批/手动处理=琥珀（在等你），可执行=绿；红只留过期/出错 */
-.tchip.ask, .tsec.ask h3, .tchip.cat-devin { color: var(--now); }
-.tchip.cat-ready { color: var(--ts-good); }
+/* 等批/手动阻塞/待验收=琥珀（在等你），可执行=绿；执行中=蓝；红只留过期/出错 */
+.tchip.ask, .tsec.ask h3, .tchip.cat-devin, .tchip.cat-proposed, .tchip.cat-maybe_done { color: var(--now); }
+.tchip.cat-ready, .tchip.tag-exec { color: var(--ts-good); font-weight: 600; }
+.tchip.tag-exec { background: color-mix(in srgb, var(--ts-good) 12%, transparent); border: 1px solid color-mix(in srgb, var(--ts-good) 32%, transparent); }
+.tchip.cat-claimed { color: var(--cc1); }
+.tchip.assignee-pill { font-weight: 600; color: var(--ink); background: var(--fill); }
+.td-dispatch-line { font-size: 12.5px; line-height: 1.5; color: var(--ink-2); margin-top: 3px; }
+.td-dispatch-line b { color: var(--ink); font-weight: 600; }
+.td-edit-fold { margin-top: 6px; font-size: 12.5px; }
+.td-edit-fold > summary { cursor: pointer; color: var(--ink-3); user-select: none; }
+.td-edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-s, 8px); background: var(--fill); }
+.td-edit-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-3); }
+.td-edit-grid input, .td-edit-grid select { font: inherit; font-size: 12.5px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; width: 100%; box-sizing: border-box; }
+.td-edit-grid .span2 { grid-column: 1 / -1; }
+.td-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; grid-column: 1 / -1; }
+.td-err { color: var(--bad, #c0392b); font-size: 12px; }
+.td-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.td-chart-fold { margin-top: 16px; }
+.td-chart-fold > summary { cursor: pointer; font-size: 13px; color: var(--ink-3); margin-bottom: 8px; }
 .kb-sec h2.good { color: var(--ts-good); }
 .home-stats .now { color: var(--now); font-weight: 600; }
 

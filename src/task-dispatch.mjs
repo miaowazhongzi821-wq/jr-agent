@@ -1,0 +1,329 @@
+// 统一任务派单规则：页面、CLI、MCP 共用同一份判定，不靠各自正则猜或让模型自行口头判断“可执行”。
+// 全部展示与无时区日期默认按 Asia/Shanghai（UTC+8）解释；读操作只做纯计算，绝不写卡或滚动未来日期。
+import { localDate } from './config.mjs';
+
+export const ASSIGNEES = ['huangdou', 'landun', 'antigravity', 'owner'];
+export const ASSIGNEE_CN = {
+  huangdou: '黄豆儿',
+  landun: '蓝墩儿',
+  antigravity: 'Antigravity',
+  owner: '站长',
+};
+export const AGENT_ASSIGNEES = new Set(['huangdou', 'landun', 'antigravity']);
+export const WAIT_KINDS = ['none', 'data', 'reply', 'observe', 'manual'];
+export const WAIT_KIND_CN = {
+  none: '无等待',
+  data: '等数据',
+  reply: '等回复',
+  observe: '观察',
+  manual: '手动阻塞',
+};
+export const DISPATCH_TAG_EXECUTE = 'agent_execute';
+export const DISPATCH_TAG_EXECUTE_CN = '见单即办';
+export const DISPATCH_TIME_ZONE = 'Asia/Shanghai';
+
+// 北京时间默认班次时刻：仅当旧卡只有日期（wait_until / YYYY-MM-DD）无精确时刻时用于展示与到期判定
+const DEFAULT_SHIFT_TIME = {
+  huangdou: '02:35:00+08:00',
+  landun: '09:50:00+08:00',
+  antigravity: '10:00:00+08:00',
+  owner: '09:00:00+08:00',
+};
+
+const HARD_OWNER_RE = /本人(验证|登录|操作|确认|拍板)|扫码登录|人机验证|CAPTCHA|2FA|二次验证|Google\s*登录|账号密码|付款|付费|买链|充[值费]|授权(?!范围)|OAuth|密钥|Token|Cookie|删站|迁移生产|不可逆/i;
+const SIMPLE_SIGNAL_RE = /内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow|目录|外链|QA|验收/i;
+const COMPLEX_TECH_RE = /代码|开发|重构|Bug|修复脚本|架构|数据库|迁移|部署|服务器|Docker|容器|MCP|API|索引(异常|消失|归零)|归零|降权|处罚|暴跌/i;
+const LANDUN_RE = /外链|pitch|目录|反链|Product\s*Hunt|QA|验收|货币切换|体验测试|评论|Reddit|回复|邀约|回信|投稿/i;
+const HUANGDOU_RE = /GSC|Bing|PVUV|SEO|曝光|点击|CTR|排名|收录|索引|词|长尾|观察|复测|视频|YouTube|Pinterest|竞品|内容缺口|机会/i;
+const DATA_RE = /数据|GSC|Bing|曝光|点击|索引|收录|流量|样本|归档|采集|排名|CTR/i;
+const REPLY_RE = /对方|回复|回信|pitch|审核中|等审核|第三方|外联|投稿|申请.*(批|过)|AdSense.*(审核|过审)/i;
+const OBSERVE_RE = /保护期|观察期|只观察|等数据复测|复测|刚改过|改完.*看数据|14\s*天.*不动|不动.*14\s*天/i;
+
+const cleanText = (v, max = 300) => {
+  const s = String(v ?? '').replace(/\s+/g, ' ').trim();
+  return s ? s.slice(0, max) : null;
+};
+
+/** 校验并标准化 ISO 带时区时刻或 YYYY-MM-DD（按北京时间默认班次）。非法日期返回 null。 */
+export function normalizeCheckAt(raw, { assignee = 'huangdou' } = {}) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const d = new Date(`${s}T00:00:00.000Z`);
+    if (Number.isNaN(+d) || d.toISOString().slice(0, 10) !== s) return null;
+    const t = DEFAULT_SHIFT_TIME[assignee] || DEFAULT_SHIFT_TIME.huangdou;
+    return `${s}T${t}`;
+  }
+  // 接受无秒的 YYYY-MM-DDTHH:mm（按北京时间）或完整 ISO 含 Z / +HH:mm
+  let iso = s;
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}$/.test(s)) iso = `${s.replace(' ', 'T')}:00+08:00`;
+  else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/.test(s)) iso = `${s.replace(' ', 'T')}+08:00`;
+  else if (!/(Z|[+-]\d{2}:\d{2})$/i.test(s)) return null;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  // 校对日历日期是否真实存在（如拒绝 2026-02-30）
+  const datePart = iso.slice(0, 10);
+  const check = new Date(`${datePart}T00:00:00.000Z`);
+  if (Number.isNaN(+check) || check.toISOString().slice(0, 10) !== datePart) return null;
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/** 将时刻格式化为北京时间 YYYY-MM-DD HH:mm */
+export function formatBjTime(raw) {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: DISPATCH_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(ms));
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const hh = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day} ${hh}:${map.minute}`;
+}
+
+export function isHardOwnerTask(t) {
+  const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
+  if (t?.kind === 'decide') return true;
+  if (t?.owner_required === true) return true;
+  if (HARD_OWNER_RE.test(text)) return true;
+  return false;
+}
+
+export function isSimpleTask(t, complexity) {
+  if (t?.complexity === 'simple' || complexity?.key === 'simple') return true;
+  const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.done_when || ''}`;
+  return SIMPLE_SIGNAL_RE.test(text) && !HARD_OWNER_RE.test(text);
+}
+
+/**
+ * 推导责任人：
+ * 1. 卡上显式写了有效 assignee 时优先遵守（硬人工且不是等回复/观察阻塞时仍尊重显式字段，除非仅标简单人工需纠偏）。
+ * 2. 硬人工/拍板/本人登录授权 -> owner。
+ * 3. 旧卡 executor=human 但明确标了简单且非硬人工 -> 路由给对应 agent（不让“简单·agent可做”滞留在手动处理）。
+ * 4. 根据内容与项目自动路由 landun / huangdou / antigravity；无明确信号且为旧 human 卡 -> owner。
+ */
+export function resolveAssignee(t, complexity) {
+  if (ASSIGNEES.includes(t?.assignee)) {
+    return { key: t.assignee, explicit: true };
+  }
+  const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
+  if (isHardOwnerTask(t)) return { key: 'owner', explicit: false };
+  const simple = isSimpleTask(t, complexity);
+  if (t?.executor === 'human' && !simple) return { key: 'owner', explicit: false };
+  if (LANDUN_RE.test(text)) return { key: 'landun', explicit: false };
+  if (COMPLEX_TECH_RE.test(text) && !HUANGDOU_RE.test(text)) return { key: 'antigravity', explicit: false };
+  if (HUANGDOU_RE.test(text)) return { key: 'huangdou', explicit: false };
+  if (simple) return { key: 'huangdou', explicit: false };
+  if (t?.executor === 'human') return { key: 'owner', explicit: false };
+  return { key: 'antigravity', explicit: false };
+}
+
+/** 推导等待类型与事件 */
+export function resolveWait(t, assigneeKey) {
+  const explicitKind = WAIT_KINDS.includes(t?.wait_kind) ? t.wait_kind : null;
+  const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''}`;
+  const rawCheckAt = t?.next_check_at || t?.wait_until || null;
+  const nextCheckAt = rawCheckAt ? normalizeCheckAt(rawCheckAt, { assignee: assigneeKey }) : null;
+  const waitEvent = cleanText(t?.wait_event || t?.wait_for, 300);
+
+  if (explicitKind) {
+    return {
+      kind: explicitKind,
+      event: waitEvent,
+      nextCheckAt,
+      explicit: true,
+    };
+  }
+  if (OBSERVE_RE.test(text)) {
+    return { kind: 'observe', event: waitEvent || '观察期结束后复测数据', nextCheckAt, explicit: false };
+  }
+  if (REPLY_RE.test(text)) {
+    return { kind: 'reply', event: waitEvent || '等待外部回复/审核结果', nextCheckAt, explicit: false };
+  }
+  if (DATA_RE.test(text) && (t?.wait_until || t?.next_check_at || t?.wait_for || t?.status === 'blocked' || /等|零曝光|归零|未验证|复查/.test(text))) {
+    return { kind: 'data', event: waitEvent || '等待搜索/流量数据到位后核查', nextCheckAt, explicit: false };
+  }
+  if (t?.wait_until || t?.next_check_at || t?.wait_for) {
+    return { kind: assigneeKey === 'owner' ? 'manual' : 'observe', event: waitEvent, nextCheckAt, explicit: false };
+  }
+  if (t?.status === 'blocked' || assigneeKey === 'owner') {
+    return { kind: 'manual', event: cleanText(t?.blocked_reason, 300), nextCheckAt, explicit: false };
+  }
+  return { kind: 'none', event: null, nextCheckAt: null, explicit: false };
+}
+
+function defaultNextAction(t, { state, assigneeKey, waitKind, waitEvent, checkDue }) {
+  if (t?.next_action) return cleanText(t.next_action, 300);
+  if (state === 'proposed') return '等待批准后再指派执行';
+  if (state === 'maybe_done') return '等待人工核验完成证据并确认关闭';
+  if (state === 'claimed') return `${t.claimed_by || ASSIGNEE_CN[assigneeKey] || 'agent'} 执行中`;
+  if (state === 'done') return '已完成';
+  if (state === 'dropped') return '已取消';
+  if (waitKind === 'reply') {
+    if (t?.reply_at) return `已收到回复（${formatBjTime(t.reply_at)}），请 ${ASSIGNEE_CN[assigneeKey]} 按回复跟进`;
+    if (checkDue) return `已到复查时间，请 ${ASSIGNEE_CN[assigneeKey]} 检查是否收到回复并更新下次时间`;
+    return `等待回复：${waitEvent || '外部回复'}`;
+  }
+  if (waitKind === 'data' || waitKind === 'observe') {
+    if (checkDue) return `已到检查时间，请 ${ASSIGNEE_CN[assigneeKey]} 检查数据是否齐全并复核效果`;
+    return `未到期，等到约定时间后再由 ${ASSIGNEE_CN[assigneeKey]} 复核`;
+  }
+  if (state === 'blocked' || waitKind === 'manual' || assigneeKey === 'owner') {
+    return cleanText(t?.blocked_reason, 200) || (assigneeKey === 'owner' ? '需站长本人操作/授权后交回跟进' : '需先解除阻塞');
+  }
+  return `由 ${ASSIGNEE_CN[assigneeKey]} 按完成标准执行`;
+}
+
+/**
+ * 统一计算任务调度视图（页面 / CLI / MCP 共用）。
+ * 规则铁律：
+ * - proposed / claimed / maybe_done / blocked / done / dropped / owner / decide 一律 actionable=false，不打 agent_execute 标签。
+ * - 等数据/观察/等回复：未到 next_check_at 且无 reply_at 时 actionable=false；到期或收到回复后（且无其他阻塞）才 actionable=true。
+ * - 只有非硬人工、明确路由给 agent 且当前可直接领取的卡才打 tag='agent_execute'（显示“见单即办”）。
+ */
+export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null } = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  const { key: assignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
+  const wait = resolveWait(t, assignee);
+  const claimedActive = t?.status === 'claimed' && t?.claim_until && Date.parse(t.claim_until) > nowMs;
+  const hardOwner = isHardOwnerTask(t);
+  const simple = isSimpleTask(t, complexity);
+
+  // 判断等待时间是否已到（无精确时间时 compat 老 wait_until）
+  const checkMs = wait.nextCheckAt ? Date.parse(wait.nextCheckAt) : null;
+  const waitUntilFuture = !wait.nextCheckAt && t?.wait_until && t.wait_until > localDate(new Date(nowMs));
+  const checkDue = checkMs != null ? nowMs >= checkMs : !waitUntilFuture && Boolean(t?.wait_until);
+  const replyReceived = Boolean(t?.reply_at);
+
+  let state = 'open';
+  let reason = '';
+  let actionable = false;
+
+  if (t?.status === 'done') {
+    state = 'done';
+    reason = '已完成';
+  } else if (t?.status === 'dropped') {
+    state = 'dropped';
+    reason = '已取消';
+  } else if (t?.status === 'proposed') {
+    state = 'proposed';
+    reason = '待审批：批准后才会进入执行队列';
+  } else if (t?.maybe_done) {
+    state = 'maybe_done';
+    reason = '待验收：已交完成证据，等确认关闭';
+  } else if (claimedActive) {
+    state = 'claimed';
+    reason = `${t.claimed_by || ASSIGNEE_CN[assignee]} 执行中${t.claim_until ? `（租期至 ${formatBjTime(t.claim_until)}）` : ''}`;
+  } else if (t?.status === 'blocked') {
+    state = 'blocked';
+    reason = cleanText(t?.blocked_reason, 260) || '已阻塞，需先解除原因';
+  } else if (assignee === 'owner' || hardOwner) {
+    state = 'manual';
+    reason = cleanText(t?.blocked_reason || wait.event, 260) || (t?.kind === 'decide' ? '需站长拍板' : '需站长本人操作/登录/授权');
+  } else if (wait.kind === 'reply' && !replyReceived) {
+    if (checkDue && wait.nextCheckAt) {
+      state = 'ready';
+      actionable = true;
+      reason = `已过复查时间 ${formatBjTime(wait.nextCheckAt)}，可查是否收到回复`;
+    } else {
+      state = 'waiting_reply';
+      reason = `等回复：${wait.event || '外部回复'}${wait.nextCheckAt ? `（${formatBjTime(wait.nextCheckAt)} 复查）` : ''}`;
+    }
+  } else if ((wait.kind === 'data' || wait.kind === 'observe') && !wait.nextCheckAt && !t?.wait_until) {
+    state = wait.kind === 'data' ? 'waiting_data' : 'observing';
+    reason = `${WAIT_KIND_CN[wait.kind]}：缺少合法的下次检查时间，请补充 next_check_at`;
+  } else if ((wait.kind === 'data' || wait.kind === 'observe') && !checkDue && (wait.nextCheckAt || waitUntilFuture)) {
+    state = wait.kind === 'data' ? 'waiting_data' : 'observing';
+    reason = `${WAIT_KIND_CN[wait.kind]}：${wait.nextCheckAt ? `${formatBjTime(wait.nextCheckAt)} 后由 ${ASSIGNEE_CN[assignee]} 检查` : `等到 ${t.wait_until} 后检查`}`;
+  } else if (wait.kind === 'manual') {
+    state = 'manual';
+    reason = wait.event || cleanText(t?.blocked_reason, 260) || '需手动解除阻塞';
+  } else {
+    // 缺信息检查：仅对非站点通用任务保留缺字段提醒；若标了 simple 且已指定 agent 则允许领取补资料/诊断
+    const missing = readiness?.missing || [];
+    const hasSite = Boolean(t?.site_ref?.domain);
+    const softReady = simple || hasSite || missing.length === 0;
+    if (!softReady && t?.executor !== 'agent' && t?.executor !== 'either') {
+      state = 'manual';
+      reason = `缺信息：${missing.join('、')}`;
+    } else {
+      state = 'ready';
+      actionable = true;
+      if (replyReceived && wait.kind === 'reply') {
+        reason = `已收到回复（${formatBjTime(t.reply_at)}），可立即跟进`;
+      } else if ((wait.kind === 'data' || wait.kind === 'observe') && wait.nextCheckAt) {
+        reason = `已到 ${formatBjTime(wait.nextCheckAt)} 检查时间，可立即核对`;
+      } else if (t?.executor === 'human' && simple) {
+        reason = `原标手动但属简单任务，已自动指派给 ${ASSIGNEE_CN[assignee]} 执行`;
+      } else {
+        reason = `字段齐全，${ASSIGNEE_CN[assignee]} 可立即领取执行`;
+      }
+    }
+  }
+
+  // 安全闸门：如果明确属于需要额外人工授权（blocked_by=owner），即使 assignee 写了跟进 agent 也不能直接下发
+  if (t?.blocked_by === 'owner' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state)) {
+    state = 'manual';
+    actionable = false;
+    reason = cleanText(t?.blocked_reason || wait.event, 260) || `等站长完成本人操作/授权后由 ${ASSIGNEE_CN[assignee]} 接手`;
+  }
+
+  const tag = actionable && AGENT_ASSIGNEES.has(assignee) ? DISPATCH_TAG_EXECUTE : null;
+  const nextAction = defaultNextAction(t, { state, assigneeKey: assignee, waitKind: wait.kind, waitEvent: wait.event, checkDue });
+
+  // 统一归组 key（给任务中心 UI 和计数用，确保无矛盾）
+  const groupKey = (() => {
+    if (state === 'ready') return 'ready';
+    if (state === 'claimed') return 'claimed';
+    if (state === 'proposed') return 'proposed';
+    if (state === 'maybe_done') return 'maybe_done';
+    if (state === 'waiting_data') return 'data';
+    if (state === 'waiting_reply') return 'external';
+    if (state === 'observing') return 'observe';
+    return 'devin';
+  })();
+
+  return {
+    assignee,
+    assignee_label: ASSIGNEE_CN[assignee],
+    assignee_explicit: assigneeExplicit,
+    blocked_by: t?.blocked_by || (assignee === 'owner' ? 'owner' : null),
+    tag,
+    tag_label: tag ? DISPATCH_TAG_EXECUTE_CN : null,
+    actionable,
+    state,
+    group_key: groupKey,
+    wait_kind: wait.kind,
+    wait_kind_label: WAIT_KIND_CN[wait.kind],
+    wait_event: wait.event,
+    next_check_at: wait.nextCheckAt,
+    next_check_bj: formatBjTime(wait.nextCheckAt),
+    next_action: nextAction,
+    reply_at: t?.reply_at || null,
+    reply_at_bj: formatBjTime(t?.reply_at),
+    reply_evidence: t?.reply_evidence || null,
+    claimed_by: claimedActive ? (t.claimed_by || null) : null,
+    claim_until: claimedActive ? (t.claim_until || null) : null,
+    claim_until_bj: claimedActive ? formatBjTime(t.claim_until) : null,
+    claim_id: claimedActive ? (t.claim_id || null) : null,
+    reason,
+    time_zone: DISPATCH_TIME_ZONE,
+  };
+}
+
+export const DISPATCH_GROUPS = [
+  ['ready', '可执行', 'good', '见单即办：已指派给对应 Agent，且无等待/阻塞', 'var(--cc3)'],
+  ['claimed', '执行中', '', 'Agent 已领取且租期未到，勿重复领取', 'var(--cc1)'],
+  ['data', '等数据', '', '未到数据检查时间，到点由指定 Agent 复核', 'var(--cc7)'],
+  ['external', '等回复', '', '等待外部回复/审核，收到回复或到复查时刻后跟进', 'var(--cc4)'],
+  ['observe', '观察', '', '刚改过处于观察期，到点再复测', 'var(--ink-4)'],
+  ['proposed', '待审批', 'now', '新提议任务，批准后才会进入可执行队列', 'var(--now)'],
+  ['maybe_done', '待验收', 'now', 'Agent 已提交完成证据，等人工确认关闭', 'var(--now)'],
+  ['devin', '手动阻塞', 'now', '确需站长本人操作/登录/拍板或待补信息', 'var(--now)'],
+];

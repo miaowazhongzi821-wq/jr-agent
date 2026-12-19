@@ -13,6 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
+import { ASSIGNEES, WAIT_KINDS, buildDispatch, normalizeCheckAt } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -23,8 +24,8 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for', 'sources', 'site_ref', 'site_request_id',
-  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
 
@@ -119,6 +120,8 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     project: fields.project || null,
     kind: KINDS.includes(fields.kind) ? fields.kind : null,
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
+    assignee: ASSIGNEES.includes(fields.assignee) ? fields.assignee : null,
+    blocked_by: fields.blocked_by === 'owner' ? 'owner' : null,
     complexity: COMPLEXITIES.includes(fields.complexity) ? fields.complexity : null,
     status: fields.status || 'open',
     where: fields.where || null,
@@ -126,7 +129,11 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     done_when: fields.done_when || null,
     due: fields.due || null,
     wait_until: fields.wait_until || null,
+    wait_kind: WAIT_KINDS.includes(fields.wait_kind) ? fields.wait_kind : null,
+    next_check_at: fields.next_check_at ? normalizeCheckAt(fields.next_check_at, { assignee: fields.assignee || 'huangdou' }) : null,
+    wait_event: fields.wait_event || null,
     wait_for: fields.wait_for || null,
+    next_action: fields.next_action || null,
     sources: [...new Set(fields.sources || [])],
     created_at: fields.created_at || localIso(now),
     updated_at: localIso(now),
@@ -242,38 +249,23 @@ function whyNot(t, r) {
  */
 export const TODO_CATEGORIES = [
   ['ready', '可执行'],
-  ['devin', '手动处理'],
+  ['claimed', '执行中'],
   ['data', '等数据'],
   ['external', '等回复'],
   ['observe', '观察'],
+  ['proposed', '待审批'],
+  ['maybe_done', '待验收'],
+  ['devin', '手动阻塞'],
 ];
-export function todoCategory(t, r = readiness(t)) {
-  const why = String(t.blocked_reason || t.wait_for || '').trim();
-  const text = `${t.title || ''} ${why}`;
-  const cat = (key, reason) => ({ key, label: TODO_CATEGORIES.find(([k]) => k === key)[1], reason });
-  if (r.state === 'proposed') return cat('ready', '等批：你或 agent 都可批，批了就能领，不用等你');
-  if (r.state === 'claimed') return cat('ready', `${t.claimed_by || 'agent'} 正在做${t.claim_until ? `，领到 ${hm(t.claim_until)}` : ''}`);
-  if (r.ready) return cat('ready', '字段齐了，agent 现在就能领着做');
-  if (t.maybe_done) return cat('devin', `可能已经做完了（“${t.maybe_done.evidence}”），等你确认才关`);
-  if (/卡\s*devin|需\s*devin|devin\s*(本人|后台|操作|核查|验证|确认|拍板)|你(本人|在后台|去后台|来)(核查|验证|操作|确认|拍板)|后台核查|只能你|只有你/.test(text)) {
-    return cat('devin', why || '要你本人在后台核查/操作，agent 代替不了');
-  }
-  if (t.executor === 'human' || t.kind === 'decide') return cat('devin', why || (t.kind === 'decide' ? '要你拍板，agent 只能先准备材料' : '只有你本人能做，agent 只能帮忙准备'));
-  if (/保护期|观察期|只观察|等数据复测|复测|刚改过|改完.*看数据|14\s*天.*不动|不动.*14\s*天/.test(text)) {
-    return cat('observe', why || (t.wait_until ? `观察中，等到 ${t.wait_until} 看数据再定，现在动会污染判断` : '观察中，等数据复测再定，现在动会污染判断'));
-  }
-  if (/对方|回复|回信|pitch|审核中|等审核|第三方|外联|投稿|申请.*(批|过)|AdSense.*(审核|过审)/i.test(text)) {
-    return cat('external', why || '等对方回复/审核结果，到了再跟进');
-  }
-  if (/数据|GSC|Bing|曝光|点击|索引|收录|流量|样本|归档|采集|排名|CTR/i.test(text)) {
-    return cat('data', why || '等搜索/流量数据到位再判断，现在下结论证据不够');
-  }
-  if (r.state === 'waiting') {
-    return cat('observe', why || (t.wait_until ? `等到 ${t.wait_until} 再看` : '在等条件满足'));
-  }
-  if (r.state === 'blocked') return cat('devin', why || '卡住了，没写原因，需要你看一眼定方向');
-  if (r.missing.length) return cat('devin', `缺信息：${r.missing.join('、')}，补上 agent 就能接`);
-  return cat('ready', '现在就能做');
+export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null } = {}) {
+  const cx = complexity || todoComplexity(t);
+  const rd = r || readiness(t, { now });
+  return buildDispatch(t, { now, complexity: cx, readiness: rd });
+}
+export function todoCategory(t, r = readiness(t), now = new Date()) {
+  const d = buildDispatch(t, { now, complexity: todoComplexity(t), readiness: r });
+  const label = TODO_CATEGORIES.find(([k]) => k === d.group_key)?.[1] || '手动阻塞';
+  return { key: d.group_key, label, reason: d.reason };
 }
 
 /**
@@ -474,6 +466,29 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && !EXECUTORS.includes(v)) throw bad(`executor 只能是 ${EXECUTORS.join(' / ')}`);
         patch.executor = empty ? null : v;
         break;
+      case 'assignee':
+        if (!empty && !ASSIGNEES.includes(v)) throw bad(`assignee 只能是 ${ASSIGNEES.join(' / ')}`);
+        patch.assignee = empty ? null : v;
+        break;
+      case 'blocked_by':
+        if (!empty && v !== 'owner') throw bad('blocked_by 只能是 owner 或空');
+        patch.blocked_by = empty ? null : 'owner';
+        break;
+      case 'wait_kind':
+        if (!empty && !WAIT_KINDS.includes(v)) throw bad(`wait_kind 只能是 ${WAIT_KINDS.join(' / ')}`);
+        patch.wait_kind = empty ? null : v;
+        break;
+      case 'next_check_at': {
+        if (empty) { patch.next_check_at = null; break; }
+        const norm = normalizeCheckAt(v, { assignee: fields.assignee || 'huangdou' });
+        if (!norm) throw bad('next_check_at 要写成 YYYY-MM-DD 或带时区 ISO 时间（或 YYYY-MM-DD HH:mm 北京时间）');
+        patch.next_check_at = norm;
+        break;
+      }
+      case 'wait_event':
+      case 'next_action':
+        patch[k] = empty ? null : line(v, 300);
+        break;
       case 'complexity':
         if (!empty && !COMPLEXITIES.includes(v)) throw bad(`complexity 只能是 ${COMPLEXITIES.join(' / ')}`);
         patch.complexity = empty ? null : v;
@@ -519,8 +534,197 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
       for (const k of REVIEW_KEYS) delete t[k]; // 改回等批：上一轮审批记录清掉，等重新批
     }
     Object.assign(t, patch);
-    if (patch.status) for (const k of ['blocked_reason', 'claimed_by', 'claim_until', 'done_at', 'done_by', 'evidence']) delete t[k];
+    if (patch.wait_kind && patch.wait_kind !== 'reply') {
+      delete t.reply_at;
+      delete t.reply_evidence;
+    }
+    if (patch.next_check_at && patch.wait_kind === 'reply') {
+      delete t.reply_at;
+      delete t.reply_evidence;
+    }
+    if (patch.status) for (const k of ['blocked_reason', 'claimed_by', 'claim_until', 'claim_id', 'done_at', 'done_by', 'evidence']) delete t[k];
   }, { by, what: () => what, now });
+}
+
+/** 记录收到外部回复事件，提前解除等待状态（不自动关单/不外发）。 */
+export function recordReplyEvent(id, { evidence, by = '我', now = new Date() } = {}) {
+  const ev = line(evidence, 600);
+  if (!ev || ev.length < 2) throw bad('收到回复要填写简短证据说明');
+  return updateTask(id, (t) => {
+    if (['done', 'dropped'].includes(t.status)) throw bad('这张卡已关闭，不能再记录回复');
+    t.reply_at = localIso(now);
+    t.reply_evidence = ev;
+    if (t.status === 'blocked' && t.blocked_by !== 'owner') {
+      t.status = 'open';
+      delete t.blocked_reason;
+    }
+    t.wait_kind = 'reply';
+    if (t.blocked_by === 'owner') delete t.blocked_by;
+  }, { by, what: `收到回复：${ev.slice(0, 160)}`, now });
+}
+
+function recordDispatchOp(t, opKey, payloadHash, response) {
+  const prev = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
+  t.dispatch_ops = [...prev.filter((x) => x && x.key !== opKey), { key: opKey, hash: payloadHash, at: response.at || null }].slice(-40);
+}
+
+/**
+ * 面向多 Agent MCP 的原子派单状态机（带文件锁、租约 claim_id 校验、幂等 key、不递归加锁）。
+ * action: claim | review | block | defer | release | signal_reply
+ */
+export function dispatchTask(id, action, {
+  actor,
+  opKey,
+  hours = 2,
+  claimId = null,
+  evidence = null,
+  reason = null,
+  waitKind = null,
+  nextCheckAt = null,
+  waitEvent = null,
+  nextAction = null,
+  isAdmin = false,
+  now = new Date(),
+} = {}) {
+  const act = String(action || '').trim();
+  const validActions = new Set(['claim', 'review', 'block', 'defer', 'release', 'signal_reply']);
+  if (!validActions.has(act)) throw bad(`不支持的派单动作：${act}`);
+  const who = line(actor, 40);
+  if (!who) throw bad('缺少执行身份 actor');
+  const key = line(opKey, 80);
+  if (!key || !/^[a-zA-Z0-9_-]{4,80}$/.test(key)) throw bad('op_key 格式无效（4-80 位字母数字 _ -）');
+
+  const payload = { act, who, hours: act === 'claim' ? Number(hours) : null, claimId: claimId || null, evidence: evidence || null, reason: reason || null, waitKind: waitKind || null, nextCheckAt: nextCheckAt || null, waitEvent: waitEvent || null, nextAction: nextAction || null };
+  const payloadHash = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
+  let duplicate = false;
+  let reviewEntryId = null;
+
+  const task = updateTask(id, (t) => {
+    const ops = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
+    const hit = ops.find((x) => x && x.key === key);
+    if (hit) {
+      if (hit.hash !== payloadHash) throw bad('同一个 op_key 已被不同参数使用', 409);
+      duplicate = true;
+      return false;
+    }
+    const cx = todoComplexity(t);
+    const rd = readiness(t, { now });
+    const d = buildDispatch(t, { now, complexity: cx, readiness: rd });
+
+    if (act === 'claim') {
+      if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权领取`, 403);
+      if (d.state === 'claimed') {
+        if (t.claimed_by === who && t.claim_id) throw bad('你已持有该任务租约，请勿重复领取；如需新操作请使用当前 claim_id', 409);
+        throw bad(`任务已被 ${t.claimed_by || '其他 agent'} 领取，${d.claim_until_bj || '到期'} 前不可抢占`, 409);
+      }
+      if (!d.actionable) throw bad(`当前不可领取（${d.state}）：${d.reason}`, 409);
+      const h = Number(hours);
+      if (!(h > 0 && h <= 12)) throw bad('hours 需在 (0, 12] 范围内');
+      t.status = 'claimed';
+      t.claimed_by = who;
+      t.claim_until = localIso(new Date(now.getTime() + h * 3600_000));
+      t.claim_id = `clm_${crypto.randomBytes(6).toString('hex')}`;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'signal_reply') {
+      if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权记录回复`, 403);
+      if (['done', 'dropped', 'proposed', 'maybe_done', 'blocked', 'manual'].includes(d.state)) {
+        throw bad(`当前状态（${d.state}）不允许通过 signal_reply 提前放行`, 409);
+      }
+      if (d.wait_kind !== 'reply') {
+        throw bad(`只有等待回复（wait_kind=reply）的任务才可执行 signal_reply，当前为 ${d.wait_kind}`, 409);
+      }
+      const ev = line(evidence, 600);
+      if (!ev || ev.length < 2) throw bad('signal_reply 需要提供脱敏证据 evidence');
+      t.reply_at = localIso(now);
+      t.reply_evidence = ev;
+      t.wait_kind = 'reply';
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    // 其余动作必须验证当前有效租约（非管理员或已过期一律拒绝）
+    if (d.state !== 'claimed') throw bad('任务当前未被有效领取（或租约已过期），请先 claim', 409);
+    if (!isAdmin && t.claimed_by !== who) throw bad(`只有当前领取者 ${t.claimed_by} 可执行 ${act}`, 403);
+    if (!claimId || t.claim_id !== claimId) throw bad('claim_id 不匹配或租约已刷新，拒绝过期结果', 409);
+
+    if (act === 'release') {
+      t.status = 'open';
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'block') {
+      const why = line(reason, 500);
+      if (!why) throw bad('block 需要说明原因 reason');
+      t.status = 'blocked';
+      t.blocked_reason = why;
+      if (waitKind === 'manual') t.wait_kind = 'manual';
+      if (waitEvent) t.wait_event = line(waitEvent, 300);
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'defer') {
+      const wk = WAIT_KINDS.includes(waitKind) && waitKind !== 'none' ? waitKind : 'data';
+      const norm = normalizeCheckAt(nextCheckAt, { assignee: d.assignee });
+      if (!norm) throw bad('defer 需要合法的 next_check_at');
+      t.status = 'open';
+      t.wait_kind = wk;
+      t.next_check_at = norm;
+      if (waitEvent) t.wait_event = line(waitEvent, 300);
+      if (nextAction) t.next_action = line(nextAction, 300);
+      delete t.reply_at;
+      delete t.reply_evidence;
+      delete t.blocked_reason;
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'review') {
+      const ev = line(evidence, 900);
+      if (!ev || ev.length < 4) throw bad('review 需要提供至少 4 字证据 evidence');
+      t.status = 'open';
+      t.maybe_done = { evidence: ev, at: localIso(now), by: who };
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      reviewEntryId = 'pending';
+    }
+  }, { by: who, what: `派单动作 ${act}`, now });
+
+  if (reviewEntryId === 'pending' && !duplicate) {
+    const out = addEntry({
+      text: `${task.id} 做好了，等人工验收：${task.title}\n证据：${line(evidence, 900)}`,
+      source: ['codex', 'claude', 'grok'].includes(who) ? who : 'cli',
+      key: `task-dispatch-review:${task.id}:${key}`,
+      preset: { title: `交验收 ${task.id} ${task.title}`.slice(0, 60), type: '记录', project: task.project, summary: null },
+      now,
+    });
+    updateTask(id, (x) => {
+      if (x.maybe_done && !x.maybe_done.entry_id) x.maybe_done.entry_id = out.id;
+      x.sources = [...new Set([...x.sources, out.id])];
+    }, { now });
+  }
+
+  const latest = readTask(id);
+  const latestDispatch = taskDispatch(latest, { now });
+  const safeClaimId = act === 'claim' && latest.status === 'claimed' && (isAdmin || latest.claimed_by === who)
+    ? (latest.claim_id || null)
+    : null;
+  return { task: latest, dispatch: { ...latestDispatch, claim_id: safeClaimId }, duplicate };
 }
 
 // ---------- agent 提的任务：先等批（用户或 agent 都可批） ----------
@@ -534,7 +738,7 @@ export function proposeTask(fields, { by = 'cli', now = new Date() } = {}) {
   if (!title) throw bad('要写标题：--title "……"');
   const card = createTask({ title, status: 'proposed', context: String(fields.context || '').trim().slice(0, 4000) }, { by, what: '提出来，等批', now });
   const rest = {};
-  for (const k of ['project', 'kind', 'executor', 'complexity', 'where', 'repo', 'done_when', 'due']) if (!blank(fields[k])) rest[k] = fields[k];
+  for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
   try {
     return setTask(card.id, rest, { by, now });

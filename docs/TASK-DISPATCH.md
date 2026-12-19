@@ -1,0 +1,47 @@
+# 任务中心面向多 Agent 派单与轮询交接说明（2026-12-19）
+
+本说明配套代码：`src/task-dispatch.mjs`、`src/tasks.mjs`、`integrations/dot-mcp/server.mjs`、`scripts/migrate-task-dispatch.mjs`。
+
+## 1. 统一责任人与标签契约
+
+| 字段 | 取值 / 说明 |
+|---|---|
+| `assignee` | `huangdou`（黄豆儿：SEO/数据/增长/复测）/ `landun`（蓝墩儿：外链/目录/产品QA/回复跟进）/ `antigravity`（技术开发/复杂排障）/ `owner`（站长：本人登录/付款/授权/拍板） |
+| `blocked_by` | 可选 `owner`：即使指定了跟进 Agent，只要站长本人操作未解除，仍不进入可执行队列 |
+| `tag` | 仅当任务为非硬人工、已指派给 Agent 且当前无未到期等待/阻塞/租约/待审批/待验收时，输出 `agent_execute`（页面展示 **「见单即办」**） |
+| `actionable` | `true` 时对应 Agent 见单即按原子 `claim` 领取并立即执行；`false` 一律跳过 |
+| `wait_kind` | `none` / `data`（等数据）/ `reply`（等回复）/ `observe`（观察）/ `manual`（手动阻塞） |
+| `next_check_at` | 带时区 ISO 时刻（无时区日期默认按 `Asia/Shanghai` 班次），与截止日 `due` 分离 |
+| `wait_event` | 明确等待条件/来源（如“外链 pitch 邀约回复”“站长 Bing Google 登录”） |
+| `next_action` | 下一步要做的具体动作 |
+| `reply_at` / `reply_evidence` | 任务中心点“记录收到回复”或 MCP `signal_reply` 写入后，可提前解除 `waiting_reply` |
+
+## 2. MCP 原子派单与身份绑定
+
+- **只读队列**：`list_ops_work` 新增 `task_queue`、`tasks_total`，支持可选参数 `assignee`、`actionable_only`、`task_limit`；`list_site_work` 返回共享结构化任务摘要（绝不泄露私有 `context` / `[dot-op:...]` / `repo`）。
+- **提议字段**：`propose_followup` 新增可选 `assignee`、`blocked_by`、`wait_kind`、`next_check_at`、`wait_event`、`next_action`（不传时兼容旧幂等摘要）。
+- **原子生命周期**：新增 `dispatch_followup`（仅 `write` 权限可见）：
+  - `action`: `claim` | `review` | `block` | `defer` | `release` | `signal_reply`
+  - **身份绑定**：服务端必须通过环境变量 `DOT_MCP_ACTOR_MAP`（JSON，如 `{"<token-uuid>":"huangdou"}`）将 `mcp-tokens.sqlite` 的独立 `principal.id` 精确绑定到 `huangdou` / `landun` / `antigravity`（支持已映射的 `contribute` 与 `write` 令牌）。旧主令牌、未映射令牌、`read`、`dun` 或 `owner` 均不注册 `dispatch_followup`，且禁止通过显示名猜测或传 `actor` 替身越权。
+  - **租约保护**：`claim` 返回 `claim_id`，后续 `review` / `block` / `defer` / `release` 必须带匹配且未过期的 `claim_id`；过期结果会被拒绝。
+  - **不可自批/关单**：`review` 仅将任务置为待验收（`maybe_done`），仍需人工确认关闭。
+
+## 3. 旧卡受控迁移（默认 dry-run）
+
+> **生产上线并经站长确认后再执行**，禁止在未部署新版本前手改线上任务文件。
+
+```bash
+# 1. 先做 dry-run 核对将要更新的条目与跳过原因（plan 文件自行准备，示例用 example.com）
+JOT_DATA=/path/to/data node scripts/migrate-task-dispatch.mjs --plan /path/to/dispatch-plan.json
+
+# 2. 确认无误后显式加 --apply 在锁内二次核验并写入（仅允许派单字段，不改状态）
+JOT_DATA=/path/to/data node scripts/migrate-task-dispatch.mjs --plan /path/to/dispatch-plan.json --apply
+```
+
+脚本在文件锁内逐条核验 `id` + `expect_project_or_domain` + `expect_title_includes`，并拒绝已关闭/已取消/已领取/待审批（`proposed`）/待验收（`maybe_done`）及已有派单字段（`only_if_unassigned: true`）的任务，保证可重复幂等执行且绝不擅自审批。
+
+## 4. 三方轮询职责示例（北京时间）
+
+- **黄豆儿**：关注 `huangdou` + `agent_execute` + `actionable=true` 队列，逐件领取执行。
+- **蓝墩儿**：关注 `landun` + `agent_execute` + `actionable=true` 队列，逐件领取执行。
+- **Antigravity**：按需只读巡检 `antigravity` 技术待办。

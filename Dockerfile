@@ -21,6 +21,7 @@ COPY connectors/ ./connectors/
 COPY docs/ ./docs/
 COPY public/ ./public/
 COPY src/ ./src/
+COPY scripts/migrate-task-dispatch.mjs ./scripts/migrate-task-dispatch.mjs
 COPY integrations/dot-mcp/ ./integrations/dot-mcp/
 COPY --from=mcp-deps /opt/jr-agent/integrations/dot-mcp/node_modules/ ./integrations/dot-mcp/node_modules/
 

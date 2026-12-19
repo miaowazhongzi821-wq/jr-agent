@@ -16,6 +16,7 @@
 !src/*.mjs
 !scripts/
 !scripts/jr-update-host.mjs
+!scripts/migrate-task-dispatch.mjs
 !public/
 !public/*.css
 !public/*.html
@@ -46,6 +47,7 @@
 !integrations/dot-mcp/portfolio-pulse.mjs
 !integrations/dot-mcp/mcp-tokens.mjs
 !integrations/dot-mcp/mcp-manage.mjs
+!integrations/dot-mcp/keyword-pool-tools.mjs
 
 # Keep these out even if added under an otherwise allowed path.
 **/.env*

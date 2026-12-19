@@ -60,7 +60,7 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   const call=(name,args)=>c.callTool({name,arguments:args});
   const v={site:'irmaacalc.xyz',version:7,release_date:'2030-03-01',changes:'试点示例发布',verified:'模拟验收通过；此条只写入测试数据。'};
   const names=(await c.listTools()).tools.map(x=>x.name).sort();
-  assert.deepEqual(names,['approve_followup','list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','list_site_work','note_followup','propose_followup','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release','reject_followup']);
+  assert.deepEqual(names,['approve_followup','list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','list_playbook','list_site_work','note_followup','propose_followup','propose_lesson','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release','reject_followup','submit_growth']);
 
   await t.test('snapshot read returns unconfigured data sources without treating them as zero',async()=>{
     const input={site:'irmaacalc.xyz',start_date:'2026-11-18',end_date:'2026-12-15'};

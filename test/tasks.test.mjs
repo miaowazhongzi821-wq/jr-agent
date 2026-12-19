@@ -95,33 +95,32 @@ test('能不能交给 agent：缺什么列出来，仓库按项目文件夹补�
   assert.equal(T.readiness({ ...ok, maybe_done: { evidence: 'x' } }, { now }).ready, false, '可能已完成的先等确认');
 });
 
-test('待办分类：五类各归其位，原因写具体', () => {
+test('待办分类：统一派单状态各归其位，不再把待审批和执行中混进可执行', () => {
   const now = new Date('2026-12-18T23:00:00+08:00');
-  const cat = (t) => T.todoCategory({ status: 'open', sources: [], ...t }, T.readiness({ status: 'open', sources: [], ...t }, { now }));
-  // 保护期观察：刚改过等复测
-  assert.equal(cat({ title: 'longshot CTR 复测', status: 'blocked', blocked_reason: '保护期观察，刚改过标题，等数据复测' }).key, 'observe');
-  assert.match(cat({ title: 'fermi /about 复测', wait_for: '保护期观察到 12-25' }).reason, /保护期/);
-  // 卡 devin：后台核查 / 本人验证 / 拍板 / 可能已完成等确认
+  const cat = (t) => T.todoCategory({ status: 'open', sources: [], ...t }, T.readiness({ status: 'open', sources: [], ...t }, { now }), now);
+  // 观察期（带未来检查日期）
+  assert.equal(cat({ title: 'longshot CTR 复测', wait_kind: 'observe', next_check_at: '2026-12-25T19:35:00+08:00' }).key, 'observe');
+  assert.match(cat({ title: 'fermi /about 复测', wait_for: '保护期观察到 12-25', wait_until: '2026-12-25' }).reason, /2026-12-25|观察/);
+  // 卡 devin / 待验收 / 阻塞
   assert.equal(cat({ title: 'roblox Bing 归零核查', status: 'blocked', blocked_reason: '卡 devin 在 Bing Webmaster 后台核查索引' }).key, 'devin');
   assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).key, 'devin');
-  assert.equal(cat({ title: 'x', maybe_done: { evidence: '记录说做完了' } }).key, 'devin');
-  assert.match(cat({ title: '缺字段的卡' }).reason, /缺信息/);
-  // 卡数据
-  assert.equal(cat({ title: 'saversmatch 曝光', status: 'blocked', blocked_reason: '卡数据：GSC 曝光样本太少，等采集到位' }).key, 'data');
-  // 卡对方
-  const ext = cat({ title: 'irmaa pitch 跟进', status: 'blocked', blocked_reason: '等对方回复，12-25 跟进' });
+  assert.equal(cat({ title: 'x', maybe_done: { evidence: '记录说做完了' } }).key, 'maybe_done');
+  assert.equal(cat({ title: '缺字段的卡' }).key, 'devin');
+  // 等数据（未来检查日期）
+  assert.equal(cat({ title: 'saversmatch 曝光', wait_kind: 'data', next_check_at: '2027-01-08T02:35:00+08:00' }).key, 'data');
+  // 等回复（未到期）
+  const ext = cat({ title: 'irmaa pitch 跟进', wait_kind: 'reply', wait_event: '等对方回复', next_check_at: '2026-12-25T01:50:00+08:00' });
   assert.equal(ext.key, 'external');
   assert.match(ext.reason, /12-25/);
-  // 可执行：等批 / 字段齐 / 在做
-  assert.equal(cat({ title: 'agent 提的', status: 'proposed' }).key, 'ready');
+  // 可执行 vs 待审批 vs 执行中
+  assert.equal(cat({ title: 'agent 提的', status: 'proposed' }).key, 'proposed');
   assert.equal(cat({ title: '能接的', project: 'solo', executor: 'agent', done_when: '测试通过' }).key, 'ready');
-  assert.equal(cat({ title: '在做的', status: 'claimed', claimed_by: 'claude', claim_until: '2026-12-19T01:00:00+08:00' }).key, 'ready');
-  // 标签直白：手动处理 / 等数据 / 等回复 / 观察
-  assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).label, '手动处理');
-  assert.equal(cat({ title: 'saversmatch 曝光', status: 'blocked', blocked_reason: '等数据：GSC 曝光样本太少' }).label, '等数据');
+  assert.equal(cat({ title: '在做的', status: 'claimed', claimed_by: 'claude', claim_until: '2026-12-19T01:00:00+08:00' }).key, 'claimed');
+  // 中文标签
+  assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).label, '手动阻塞');
+  assert.equal(cat({ title: 'saversmatch 曝光', wait_kind: 'data', next_check_at: '2027-01-08T02:35:00+08:00' }).label, '等数据');
   assert.equal(ext.label, '等回复');
-  assert.equal(cat({ title: 'longshot CTR 复测', status: 'blocked', blocked_reason: '观察，刚改过标题' }).label, '观察');
-  // 每类都有中文标签和非空原因
+  assert.equal(cat({ title: 'longshot CTR 复测', wait_kind: 'observe', next_check_at: '2026-12-25T19:35:00+08:00' }).label, '观察');
   for (const t of [{ title: 'a', status: 'proposed' }, { title: 'b', executor: 'human' }]) {
     const c = cat(t);
     assert.ok(c.label && c.reason);

@@ -52,7 +52,7 @@ import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, save
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
 import { authConfig, checkLogin, clearCookie, cookieValue, makeSession, sessionCookie, verifySession } from './auth.mjs';
-import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, rejectTask, reopenTask, setTask, todoCategory, todoComplexity } from './tasks.mjs';
+import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, todoCategory, todoComplexity } from './tasks.mjs';
 
 ensureDirs();
 const PUBLIC = path.join(ROOT, 'public');
@@ -225,17 +225,31 @@ function taskRow(t) {
   const full = index.tasks.get(t.id);
   if (!full) return t;
   const r = readiness(full);
+  const cx = todoComplexity(full);
+  const dispatch = taskDispatch(full, { complexity: cx, readiness: r });
   return {
     ...t,
-    ready: r.ready,
-    // 待办页分类 + 为什么还没做（可执行/手动处理/等数据/等回复/观察），页面按类分组
+    ready: dispatch.actionable,
+    // 待办页分类 + 统一派单视图（可执行/执行中/等数据/等回复/观察/待审批/待验收/手动阻塞）
     category: todoCategory(full, r),
-    complexity: todoComplexity(full),
+    complexity: cx,
+    dispatch,
+    assignee: dispatch.assignee,
+    assignee_label: dispatch.assignee_label,
+    tag: dispatch.tag,
+    tag_label: dispatch.tag_label,
+    next_action: dispatch.next_action,
+    next_check_at: dispatch.next_check_at,
+    next_check_bj: dispatch.next_check_bj,
+    wait_kind: dispatch.wait_kind,
+    wait_event: dispatch.wait_event,
+    reply_at: dispatch.reply_at,
+    reply_evidence: dispatch.reply_evidence,
     missing: r.missing,
     wait_for: full.wait_for || null,
     wait_until: full.wait_until || null,
-    claimed_by: r.state === 'claimed' ? full.claimed_by : null,
-    claim_until: r.state === 'claimed' ? full.claim_until : null,
+    claimed_by: dispatch.claimed_by,
+    claim_until: dispatch.claim_until,
     blocked_reason: full.blocked_reason || null,
     maybe_done: full.maybe_done || null,
     ...(full.site_ref ? { site_ref: full.site_ref } : {}),
@@ -867,6 +881,7 @@ const routes = [
     else if (body.dismiss) t = dismissMaybe(id);
     else if (body.approve) t = approveTask(id);
     else if (body.reject) t = rejectTask(id);
+    else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我' });
     else if (body.fields && typeof body.fields === 'object') t = setTask(id, body.fields);
     else throw Object.assign(new Error('不知道要改什么'), { status: 400 });
     syncFromDisk();
