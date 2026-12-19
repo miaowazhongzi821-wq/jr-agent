@@ -12,7 +12,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createMcpToken, listMcpTokens, revokeMcpToken, authenticateMcpToken, authenticateDotUrlToken, activeMcpTokenCount }
   from './mcp-tokens.mjs';
-import { redact } from '../../src/redact.mjs';
 
 const tmpEnv = async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'inf-mcp-tokens-'));
@@ -158,6 +157,7 @@ test('Dot 专用 URL 令牌（dun_url）生命周期、权限隔离与脱敏', a
   assert.equal(authenticateDotUrlToken(dun.token, env, now + 8 * 86400000), null);
 
   // 脱敏遮罩裸 inf_dot. 令牌与 ?token=
+  const { redact } = await import('../../src/redact.mjs');
   const maskedUrl = redact(`https://sea.heimaomi.com/mcp?token=${dun.token}`).text;
   const maskedBare = redact(`token ${dun.token}_`).text;
   assert.ok(!maskedUrl.includes(dun.token.slice(12)));
@@ -183,7 +183,13 @@ test('MCP 服务：Dot 专用 URL 鉴权、工具白名单与异常参数拒绝'
   await new Promise(resolve => sock.close(resolve));
   const baseUrl = `http://127.0.0.1:${port}/mcp`;
   const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-    env: { ...process.env, JOT_DATA: dir, DOT_MCP_PORT: String(port), DOT_MCP_TOKEN: legacy },
+    env: {
+      ...process.env,
+      JOT_DATA: dir,
+      DOT_MCP_PORT: String(port),
+      DOT_MCP_TOKEN: legacy,
+      DOT_OPS_SITES_JSON: JSON.stringify([{ engineId: 'eng_test1', siteId: 's_test1', domain: 'example.com', label: 'Example Tool' }]),
+    },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   t.after(async () => { if (child.exitCode === null) { const e = once(child, 'exit'); child.kill(); await e; } });
