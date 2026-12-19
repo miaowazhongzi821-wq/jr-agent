@@ -1,15 +1,26 @@
 // 统一任务派单规则：页面、CLI、MCP 共用同一份判定，不靠各自正则猜或让模型自行口头判断“可执行”。
 // 全部展示与无时区日期默认按 Asia/Shanghai（UTC+8）解释；读操作只做纯计算，绝不写卡或滚动未来日期。
 import { localDate } from './config.mjs';
+import { isValidAgentKey } from '../integrations/dot-mcp/mcp-policy.mjs';
 
-export const ASSIGNEES = ['huangdou', 'landun', 'antigravity', 'owner'];
+export const ASSIGNEES = ['huangdou', 'landun', 'antigravity', 'dun', 'owner'];
 export const ASSIGNEE_CN = {
   huangdou: '黄豆儿',
   landun: '蓝墩儿',
   antigravity: 'Antigravity',
+  dun: 'Dun',
   owner: '站长',
 };
-export const AGENT_ASSIGNEES = new Set(['huangdou', 'landun', 'antigravity']);
+export const AGENT_ASSIGNEES = new Set(['huangdou', 'landun', 'antigravity', 'dun']);
+export const isValidAssignee = (v) => ASSIGNEES.includes(v) || isValidAgentKey(v);
+export const isAgentAssignee = (v) => AGENT_ASSIGNEES.has(v) || isValidAgentKey(v);
+export const assigneeDisplayName = (v, customLabels = null) => {
+  if (ASSIGNEE_CN[v]) return ASSIGNEE_CN[v];
+  if (customLabels && typeof customLabels === 'object' && typeof customLabels[v] === 'string' && customLabels[v].trim()) {
+    return customLabels[v].trim();
+  }
+  return isValidAgentKey(v) ? v : ASSIGNEE_CN.owner;
+};
 export const WAIT_KINDS = ['none', 'data', 'reply', 'observe', 'manual'];
 export const WAIT_KIND_CN = {
   none: '无等待',
@@ -27,6 +38,7 @@ const DEFAULT_SHIFT_TIME = {
   huangdou: '02:35:00+08:00',
   landun: '09:50:00+08:00',
   antigravity: '10:00:00+08:00',
+  dun: '09:30:00+08:00',
   owner: '09:00:00+08:00',
 };
 
@@ -109,7 +121,7 @@ export function isSimpleTask(t, complexity) {
  * 4. 根据内容与项目自动路由 landun / huangdou / antigravity；无明确信号且为旧 human 卡 -> owner。
  */
 export function resolveAssignee(t, complexity) {
-  if (ASSIGNEES.includes(t?.assignee)) {
+  if (isValidAssignee(t?.assignee)) {
     return { key: t.assignee, explicit: true };
   }
   const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
@@ -163,26 +175,27 @@ export function resolveWait(t, assigneeKey) {
   return { kind: 'none', event: null, nextCheckAt: null, invalidCheckAt: false, explicit: false };
 }
 
-function defaultNextAction(t, { state, assigneeKey, waitKind, waitEvent, checkDue }) {
+function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, waitEvent, checkDue }) {
+  const whoLabel = assigneeLabel || assigneeDisplayName(assigneeKey);
   if (t?.next_action) return cleanText(t.next_action, 300);
   if (state === 'proposed') return '等待批准后再指派执行';
   if (state === 'maybe_done') return '等待人工核验完成证据并确认关闭';
-  if (state === 'claimed') return `${t.claimed_by || ASSIGNEE_CN[assigneeKey] || 'agent'} 执行中`;
+  if (state === 'claimed') return `${t.claimed_by || whoLabel || 'agent'} 执行中`;
   if (state === 'done') return '已完成';
   if (state === 'dropped') return '已取消';
   if (waitKind === 'reply') {
-    if (t?.reply_at) return `已收到回复（${formatBjTime(t.reply_at)}），请 ${ASSIGNEE_CN[assigneeKey]} 按回复跟进`;
-    if (checkDue) return `已到复查时间，请 ${ASSIGNEE_CN[assigneeKey]} 检查是否收到回复并更新下次时间`;
+    if (t?.reply_at) return `已收到回复（${formatBjTime(t.reply_at)}），请 ${whoLabel} 按回复跟进`;
+    if (checkDue) return `已到复查时间，请 ${whoLabel} 检查是否收到回复并更新下次时间`;
     return `等待回复：${waitEvent || '外部回复'}`;
   }
   if (waitKind === 'data' || waitKind === 'observe') {
-    if (checkDue) return `已到检查时间，请 ${ASSIGNEE_CN[assigneeKey]} 检查数据是否齐全并复核效果`;
-    return `未到期，等到约定时间后再由 ${ASSIGNEE_CN[assigneeKey]} 复核`;
+    if (checkDue) return `已到检查时间，请 ${whoLabel} 检查数据是否齐全并复核效果`;
+    return `未到期，等到约定时间后再由 ${whoLabel} 复核`;
   }
   if (state === 'blocked' || waitKind === 'manual' || assigneeKey === 'owner') {
     return cleanText(t?.blocked_reason, 200) || (assigneeKey === 'owner' ? '需站长本人操作/授权后交回跟进' : '需先解除阻塞');
   }
-  return `由 ${ASSIGNEE_CN[assigneeKey]} 按完成标准执行`;
+  return `由 ${whoLabel} 按完成标准执行`;
 }
 
 /**
@@ -192,9 +205,10 @@ function defaultNextAction(t, { state, assigneeKey, waitKind, waitEvent, checkDu
  * - 等数据/观察/等回复：未到 next_check_at 且无 reply_at 时 actionable=false；到期或收到回复后（且无其他阻塞）才 actionable=true。
  * - 只有非硬人工、明确路由给 agent 且当前可直接领取的卡才打 tag='agent_execute'（显示“见单即办”）。
  */
-export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null } = {}) {
+export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null, customLabels = null } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
   const { key: assignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
+  const assigneeLabel = assigneeDisplayName(assignee, customLabels);
   const wait = resolveWait(t, assignee);
   const claimedActive = t?.status === 'claimed' && t?.claim_until && Date.parse(t.claim_until) > nowMs;
   const hardOwner = isHardOwnerTask(t);
@@ -223,7 +237,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     reason = '待验收：已交完成证据，等确认关闭';
   } else if (claimedActive) {
     state = 'claimed';
-    reason = `${t.claimed_by || ASSIGNEE_CN[assignee]} 执行中${t.claim_until ? `（租期至 ${formatBjTime(t.claim_until)}）` : ''}`;
+    reason = `${t.claimed_by || assigneeLabel} 执行中${t.claim_until ? `（租期至 ${formatBjTime(t.claim_until)}）` : ''}`;
   } else if (t?.status === 'blocked') {
     state = 'blocked';
     reason = cleanText(t?.blocked_reason, 260) || '已阻塞，需先解除原因';
@@ -247,7 +261,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     reason = `${WAIT_KIND_CN[wait.kind]}：缺少合法的下次检查时间，请补充 next_check_at`;
   } else if ((wait.kind === 'data' || wait.kind === 'observe') && !checkDue && wait.nextCheckAt) {
     state = wait.kind === 'data' ? 'waiting_data' : 'observing';
-    reason = `${WAIT_KIND_CN[wait.kind]}：${formatBjTime(wait.nextCheckAt)} 后由 ${ASSIGNEE_CN[assignee]} 检查`;
+    reason = `${WAIT_KIND_CN[wait.kind]}：${formatBjTime(wait.nextCheckAt)} 后由 ${assigneeLabel} 检查`;
   } else if (wait.kind === 'manual') {
     state = 'manual';
     reason = wait.event || cleanText(t?.blocked_reason, 260) || '需手动解除阻塞';
@@ -255,7 +269,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     state = 'observing';
     reason = wait.invalidCheckAt
       ? '复查时间格式非法，请修正 next_check_at 后再领取'
-      : `未到复查时间（${formatBjTime(wait.nextCheckAt)} 后由 ${ASSIGNEE_CN[assignee]} 处理）`;
+      : `未到复查时间（${formatBjTime(wait.nextCheckAt)} 后由 ${assigneeLabel} 处理）`;
   } else {
     // 缺信息检查：仅对非站点通用任务保留缺字段提醒；若标了 simple 且已指定 agent 则允许领取补资料/诊断
     const missing = readiness?.missing || [];
@@ -272,9 +286,9 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
       } else if ((wait.kind === 'data' || wait.kind === 'observe') && wait.nextCheckAt) {
         reason = `已到 ${formatBjTime(wait.nextCheckAt)} 检查时间，可立即核对`;
       } else if (t?.executor === 'human' && simple) {
-        reason = `原标手动但属简单任务，已自动指派给 ${ASSIGNEE_CN[assignee]} 执行`;
+        reason = `原标手动但属简单任务，已自动指派给 ${assigneeLabel} 执行`;
       } else {
-        reason = `字段齐全，${ASSIGNEE_CN[assignee]} 可立即领取执行`;
+        reason = `字段齐全，${assigneeLabel} 可立即领取执行`;
       }
     }
   }
@@ -283,11 +297,11 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   if (t?.blocked_by === 'owner' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state)) {
     state = 'manual';
     actionable = false;
-    reason = cleanText(t?.blocked_reason || wait.event, 260) || `等站长完成本人操作/授权后由 ${ASSIGNEE_CN[assignee]} 接手`;
+    reason = cleanText(t?.blocked_reason || wait.event, 260) || `等站长完成本人操作/授权后由 ${assigneeLabel} 接手`;
   }
 
-  const tag = actionable && AGENT_ASSIGNEES.has(assignee) ? DISPATCH_TAG_EXECUTE : null;
-  const nextAction = defaultNextAction(t, { state, assigneeKey: assignee, waitKind: wait.kind, waitEvent: wait.event, checkDue });
+  const tag = actionable && isAgentAssignee(assignee) ? DISPATCH_TAG_EXECUTE : null;
+  const nextAction = defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue });
 
   // 统一归组 key（给任务中心 UI 和计数用，确保无矛盾）
   const groupKey = (() => {
@@ -303,7 +317,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
 
   return {
     assignee,
-    assignee_label: ASSIGNEE_CN[assignee],
+    assignee_label: assigneeLabel,
     assignee_explicit: assigneeExplicit,
     blocked_by: t?.blocked_by || (assignee === 'owner' ? 'owner' : null),
     tag,

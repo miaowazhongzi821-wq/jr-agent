@@ -210,4 +210,138 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     arguments: { site: 'example.com', task_id: propTaskId, key: 'ld-self-prop-1', reason: '想批自己提的卡' },
   });
   assert.equal(selfPropApprove.isError, true);
+
+  // Dun 通过 URL 托管模式与自定义 Agent 完整提案、领取、交验与防自批
+  const { createMcpAgent } = await import('./mcp-tokens.mjs');
+  const customAgent = createMcpAgent({ label: '执行助手', roleSummary: '站群执行' }, { JOT_DATA: dir });
+  const dunManagedTok = createMcpToken({
+    name: 'Dun 任务令牌',
+    agentKey: 'dun',
+    transport: 'url',
+    capabilities: ['tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report'],
+  }, { JOT_DATA: dir });
+  const customTok = createMcpToken({
+    name: '执行助手令牌',
+    agentKey: customAgent.key,
+    transport: 'bearer',
+    capabilities: ['tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report', 'tasks.approve'],
+  }, { JOT_DATA: dir });
+
+  const cDunManaged = new Client({ name: 'dun-dispatch', version: '1.0.0' });
+  await cDunManaged.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp?token=${dunManagedTok.token}`)));
+
+  const cCustom = new Client({ name: 'custom-dispatch', version: '1.0.0' });
+  await cCustom.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${customTok.token}` } },
+  }));
+  t.after(async () => {
+    await Promise.allSettled([cDunManaged.close(), cCustom.close()]);
+  });
+
+  // 自定义 Agent 提议指派给 Dun 的任务
+  const propForDun = await cCustom.callTool({
+    name: 'propose_followup',
+    arguments: {
+      site: 'example.com',
+      key: 'custom-for-dun-1',
+      title: '请 Dun 跟进 example.com',
+      detail: '补充调研与分析',
+      acceptance: '交验报告',
+      assignee: 'dun',
+    },
+  });
+  assert.equal(propForDun.isError, undefined, JSON.stringify(propForDun));
+  const dunTaskId = propForDun.structuredContent.task.id;
+
+  // 自定义 Agent 不能审批自己提议的卡
+  const customSelfApprove = await cCustom.callTool({
+    name: 'approve_followup',
+    arguments: { site: 'example.com', task_id: dunTaskId, key: 'self-app-1', reason: '不能自批' },
+  });
+  assert.equal(customSelfApprove.isError, true);
+
+  // 蓝墩儿（write 权限，且非提议人非被指派人）审批通过，Dun 才可领取
+  const ldApprove = await cLd.callTool({
+    name: 'approve_followup',
+    arguments: { site: 'example.com', task_id: dunTaskId, key: 'ld-app-dun-1', reason: '非本人提议且非指派，同意执行' },
+  });
+  assert.equal(ldApprove.isError, undefined, JSON.stringify(ldApprove));
+
+  // 自定义 Agent 不可代领指派给 Dun 的任务
+  const stealClaim = await cCustom.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: dunTaskId, action: 'claim', op_key: 'steal-1' },
+  });
+  assert.equal(stealClaim.isError, true);
+
+  // Dun 通过 URL 模式领取并提交验收
+  const dunClaim = await cDunManaged.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: dunTaskId, action: 'claim', op_key: 'dun-clm-1' },
+  });
+  assert.equal(dunClaim.isError, undefined, JSON.stringify(dunClaim));
+  const dunCid = dunClaim.structuredContent.claim_id;
+  const dunReview = await cDunManaged.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: dunTaskId, action: 'review', op_key: 'dun-rev-1', claim_id: dunCid, evidence: '已完成 Dun 任务交验' },
+  });
+  assert.equal(dunReview.isError, undefined, JSON.stringify(dunReview));
+  assert.equal(dunReview.structuredContent.task.dispatch_state, 'maybe_done');
+
+  // 反向：Dun 提议指派给自定义 Agent，第三方审批后，自定义 Agent 领取、幂等复领、错误 claim_id 拒绝、交验 maybe_done
+  const propForCustom = await cDunManaged.callTool({
+    name: 'propose_followup',
+    arguments: {
+      site: 'example.com',
+      key: 'dun-for-custom-1',
+      title: '请执行助手处理 example.com',
+      detail: '修复页面问题',
+      acceptance: '完成验收',
+      assignee: customAgent.key,
+    },
+  });
+  assert.equal(propForCustom.isError, undefined, JSON.stringify(propForCustom));
+  const customTaskId = propForCustom.structuredContent.task.id;
+
+  const customSelfApp2 = await cCustom.callTool({
+    name: 'approve_followup',
+    arguments: { site: 'example.com', task_id: customTaskId, key: 'cust-self-app-2', reason: '不能自批指派给自己的卡' },
+  });
+  assert.equal(customSelfApp2.isError, true);
+
+  const ldApprove2 = await cLd.callTool({
+    name: 'approve_followup',
+    arguments: { site: 'example.com', task_id: customTaskId, key: 'ld-app-cust-1', reason: '第三方审批通过' },
+  });
+  assert.equal(ldApprove2.isError, undefined, JSON.stringify(ldApprove2));
+
+  const customClaim = await cCustom.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: customTaskId, action: 'claim', op_key: 'cust-clm-1' },
+  });
+  assert.equal(customClaim.isError, undefined, JSON.stringify(customClaim));
+  const customCid = customClaim.structuredContent.claim_id;
+
+  // 幂等复领返回同一 claim_id
+  const customReclaim = await cCustom.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: customTaskId, action: 'claim', op_key: 'cust-clm-1' },
+  });
+  assert.equal(customReclaim.isError, undefined);
+  assert.equal(customReclaim.structuredContent.claim_id, customCid);
+
+  // 错误 claim_id 交验被拒
+  const badCidRev = await cCustom.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: customTaskId, action: 'review', op_key: 'cust-bad-rev', claim_id: 'clm_000000000000', evidence: 'wrong' },
+  });
+  assert.equal(badCidRev.isError, true);
+
+  // 正确 claim_id 交验进 maybe_done
+  const customRev = await cCustom.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: customTaskId, action: 'review', op_key: 'cust-rev-1', claim_id: customCid, evidence: '自定义 Agent 已完成交验' },
+  });
+  assert.equal(customRev.isError, undefined, JSON.stringify(customRev));
+  assert.equal(customRev.structuredContent.task.dispatch_state, 'maybe_done');
 });

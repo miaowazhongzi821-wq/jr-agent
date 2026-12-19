@@ -13,7 +13,8 @@
     read: '只读',
     contribute: '协作提议（Muse）',
     write: '可写',
-    dun_url: 'Dot 专用链接（Dun）'
+    dun_url: 'Dot 专用链接（Dun）',
+    custom: '独立授权',
   };
 
   function fmtTime(iso) {
@@ -116,9 +117,14 @@
         if (!active.length) {
           teamHtml = '<div class="inf-shell-muted">尚未创建独立 Agent 令牌。<a href="#/settings?section=workspace">前往配置</a></div>';
         } else {
-          teamHtml = active.slice(0, 5).map((t) => (
-            `<div class="inf-shell-row"><span>${escapeHtml(t.name)} <span class="inf-shell-muted">${escapeHtml(PERM_LABEL[t.permission] || t.permission)}</span></span><span class="inf-shell-badge">${escapeHtml(t.lastUsedAt ? '最近 ' + fmtTime(t.lastUsedAt) : '尚未使用')}</span></div>`
-          )).join('') + '<div class="inf-shell-muted" style="margin-top:6px;">说明：以上为令牌最近调用时间，不代表实时在线；Muse 定时调度运行在外部云电脑。</div>';
+          teamHtml = active.slice(0, 5).map((t) => {
+            const label = t.agentLabel ? `${t.name} · ${t.agentLabel}` : t.name;
+            const cap = t.capabilitySummary || PERM_LABEL[t.permission] || t.permission;
+            const timeBadge = t.lastCallAt
+              ? '最近调用 ' + fmtTime(t.lastCallAt)
+              : (t.lastUsedAt ? '最近认证 ' + fmtTime(t.lastUsedAt) : '尚未使用');
+            return `<div class="inf-shell-row"><span>${escapeHtml(label)} <span class="inf-shell-muted">${escapeHtml(cap)}</span></span><span class="inf-shell-badge">${escapeHtml(timeBadge)}</span></div>`;
+          }).join('') + '<div class="inf-shell-muted" style="margin-top:6px;">说明：最近调用指实际工具执行时间，最近认证仅表示接口握手；不代表外部定时任务持续在线。</div>';
         }
       }
 
@@ -227,18 +233,23 @@
       if (!root.isConnected) return;
       const list = Array.isArray(data?.tokens) ? data.tokens : [];
       if (!list.length) {
-        tokensBox.innerHTML = '<div class="inf-shell-muted">暂无独立令牌。建议给 Muse 1 和 Muse 2 各生成一把「协作提议（Muse）」令牌。</div>';
+        tokensBox.innerHTML = '<div class="inf-shell-muted">暂无独立令牌。请在「MCP 访问」页按 Agent 身份和连接方式生成。</div>';
       } else {
-        tokensBox.innerHTML = list.map((t) => (
+        tokensBox.innerHTML = list.map((t) => {
+          const agentText = t.agentLabel || '未绑定';
+          const transportText = t.transport === 'url' ? 'URL 链接' : 'Bearer';
+          const capText = t.capabilitySummary || PERM_LABEL[t.permission] || t.permission;
+          return (
           `<div class="inf-shell-row">
-            <div><strong>${escapeHtml(t.name)}</strong> <span class="inf-shell-muted">${escapeHtml(t.prefix || '')}…</span></div>
+            <div><strong>${escapeHtml(t.name)}</strong> <span class="inf-shell-muted">(${escapeHtml(agentText)} · ${escapeHtml(transportText)} · ${escapeHtml(t.prefix || '')}…)</span></div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <span class="inf-shell-badge">${escapeHtml(PERM_LABEL[t.permission] || t.permission)}</span>
+              <span class="inf-shell-badge">${escapeHtml(capText)}</span>
               <span class="inf-shell-badge ${t.status === 'active' ? 'ok' : 'warn'}">${escapeHtml(t.status === 'active' ? '有效' : t.status)}</span>
-              <span class="inf-shell-muted">${escapeHtml(fmtTime(t.lastUsedAt))}</span>
+              <span class="inf-shell-muted">${escapeHtml(t.lastCallAt ? '调用 ' + fmtTime(t.lastCallAt) : (t.lastUsedAt ? '认证 ' + fmtTime(t.lastUsedAt) : '尚未使用'))}</span>
             </div>
           </div>`
-        )).join('') + '<div class="inf-shell-muted" style="margin-top:4px;">注：最近使用时间仅表示历史上调用过接口，不表示实时在线或定时任务正常运行。</div>';
+          );
+        }).join('') + '<div class="inf-shell-muted" style="margin-top:4px;">注：最近使用时间仅表示历史上访问过接口，不代表定时任务持续运行。</div>';
       }
     } catch {
       if (!root.isConnected) return;

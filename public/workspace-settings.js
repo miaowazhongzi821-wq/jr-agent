@@ -43,13 +43,36 @@ function initNativeWorkspaceSettings(panel, signal) {
 const $ = id => panel.querySelector('#ws-' + id);
 const tabs = [...panel.querySelectorAll('[role=tab]')];
 const modules = tabs.map(tab => tab.getAttribute('aria-controls').slice(3));
+const str = x => typeof x === 'string' ? x : typeof x === 'number' ? String(x) : '';
+const trim = id => $(id).value.trim();
+const rows = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' && !Array.isArray(v)) : [];
+const el = (tag,text) => {const n=document.createElement(tag); n.textContent=str(text); return n;};
+const say = (id,text) => { const n = $(id); if (n) n.textContent = text; };
+let createdToken = '';
+let createdTransport = 'bearer';
+let createdRecordId = '';
+let dotUrlRevealed = false;
+let activeModule = modules[0] || '';
+let createGen = 0;
+function clearCreatedToken() {
+  createGen++;
+  createdToken = '';
+  createdTransport = 'bearer';
+  createdRecordId = '';
+  dotUrlRevealed = false;
+  if ($('tok-plain')) $('tok-plain').textContent = '';
+  if ($('tok-created')) $('tok-created').hidden = true;
+  say('tok-copy-status', '');
+}
 function activate(key) {
+  activeModule = key;
   for (const [i, tab] of tabs.entries()) {
     const active = modules[i] === key;
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;
     $(modules[i]).hidden = !active;
   }
+  if (key !== 'mcp') clearCreatedToken();
 }
 for (const [i, tab] of tabs.entries()) {
   tab.addEventListener('click', () => {
@@ -63,23 +86,7 @@ for (const [i, tab] of tabs.entries()) {
   });
 }
 activate(modules[0]);
-const str = x => typeof x === 'string' ? x : typeof x === 'number' ? String(x) : '';
-const trim = id => $(id).value.trim();
-const rows = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' && !Array.isArray(v)) : [];
-const el = (tag,text) => {const n=document.createElement(tag); n.textContent=str(text); return n;};
 const settings = '/api/workspace/settings';
-const selected = new Map(), catalog = new Map();
-const key = s => JSON.stringify([s.engineId,s.siteId]);
-const normalize = s => ({engineId:str(s.engineId),siteId:str(s.siteId ?? s.id),domain:str(s.domain),label:str(s.label ?? s.name)});
-const validId = x => /^[\w.:-]{1,120}$/.test(x);
-const validDomain = x => /^(?=.{1,253}$)(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(x);
-const validSite = s => validId(s.engineId) && validId(s.siteId) && validDomain(s.domain);
-const validEndpoint = s => {
-  if (!s) return true;
-  try { const u = new URL(s); return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password && !u.search && !u.hash; }
-  catch { return false; }
-};
-const say = (id,text) => { $(id).textContent = text; };
 function credentials(prefix) {
   const action = $(prefix+'-action').value;
   const row = $(prefix+'-secret-row'), field = $(prefix+'-secret');
@@ -152,6 +159,130 @@ function renderConnections(r) {
 }
 // inf 自身 MCP 多把令牌：列表掩码、生成明文只显示一次、可吊销
 const tokDate = v => str(v) ? str(v).slice(0,10) : '—';
+let tokenCatalog = { groups: [], presets: [], highRiskCapabilities: [] };
+let tokenAgents = [];
+let creatingToken = false;
+let editingTokenId = '';
+let auditOpenId = '';
+const dotServerUrlOf = token => 'https://sea.heimaomi.com/mcp?token=' + encodeURIComponent(token);
+
+function currentTransport() {
+  return $('tok-transport-url')?.checked ? 'url' : 'bearer';
+}
+
+function getCheckedCaps(container) {
+  if (!container) return [];
+  return [...container.querySelectorAll('input[data-cap]:checked')].map(el => el.dataset.cap).filter(Boolean);
+}
+
+function setCheckedCaps(container, caps) {
+  if (!container) return;
+  const set = new Set(Array.isArray(caps) ? caps : []);
+  for (const box of container.querySelectorAll('input[data-cap]')) {
+    box.checked = set.has(box.dataset.cap);
+  }
+}
+
+function renderCapMatrix(container, selectedCaps = []) {
+  if (!container) return;
+  container.replaceChildren();
+  const groups = rows(tokenCatalog.groups);
+  const presets = rows(tokenCatalog.presets);
+  if (!groups.length) {
+    const p = el('p', '正在加载权限目录…');
+    p.className = 'hint';
+    container.append(p);
+    return;
+  }
+  const presetRow = el('div');
+  presetRow.className = 'ws-preset-row';
+  for (const preset of presets) {
+    const btn = el('button', preset.label);
+    btn.type = 'button';
+    btn.dataset.preset = preset.id;
+    btn.addEventListener('click', () => setCheckedCaps(container, preset.capabilities));
+    presetRow.append(btn);
+  }
+  container.append(presetRow);
+
+  const selectedSet = new Set(Array.isArray(selectedCaps) ? selectedCaps : []);
+  for (const group of groups) {
+    const grp = el('div');
+    grp.className = 'ws-cap-group';
+    grp.append(el('h4', group.label));
+    const grid = el('div');
+    grid.className = 'ws-cap-grid';
+    for (const item of rows(group.items)) {
+      const lbl = document.createElement('label');
+      lbl.className = 'ws-check-row';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.cap = item.key;
+      input.checked = selectedSet.has(item.key);
+      const span = document.createElement('span');
+      const title = el('strong', item.label);
+      if (item.risk === 'high') title.className = 'ws-cap-risk';
+      span.append(title);
+      if (item.description) {
+        span.append(document.createElement('br'));
+        const small = el('small', item.description);
+        small.className = 'hint';
+        span.append(small);
+      }
+      lbl.append(input, span);
+      grid.append(lbl);
+    }
+    grp.append(grid);
+    container.append(grp);
+  }
+}
+
+function renderAgentSelect(selectEl, selectedKey = '') {
+  if (!selectEl) return;
+  const prev = selectedKey || selectEl.value;
+  selectEl.replaceChildren();
+  const placeholder = new Option('请选择所属 Agent 身份', '');
+  selectEl.append(placeholder);
+  for (const a of rows(tokenAgents)) {
+    const text = a.roleSummary ? `${a.label}（${a.roleSummary}）` : a.label;
+    selectEl.append(new Option(text, a.key));
+  }
+  if (prev && rows(tokenAgents).some(a => a.key === prev)) {
+    selectEl.value = prev;
+  } else {
+    selectEl.value = '';
+  }
+}
+
+function confirmHighRiskIfNeeded(caps) {
+  const high = new Set(Array.isArray(tokenCatalog.highRiskCapabilities) ? tokenCatalog.highRiskCapabilities : []);
+  const hit = caps.filter(c => high.has(c));
+  if (!hit.length) return true;
+  return confirm('你勾选了高风险权限（审批任务或写入台账/发布记录），确认授予吗？');
+}
+
+function renderAuditBox(container, entries) {
+  container.replaceChildren();
+  const list = rows(entries);
+  if (!list.length) {
+    const p = el('p', '暂无调用记录（仅记录工具实际执行与拒绝结果）。');
+    p.className = 'hint';
+    container.append(p);
+    return;
+  }
+  const ul = document.createElement('ul');
+  ul.className = 'ws-audit-list';
+  for (const entry of list) {
+    const li = document.createElement('li');
+    const left = el('span', `${tokDate(entry.at)} · ${entry.toolName}${entry.action && entry.action !== 'call' ? ' (' + entry.action + ')' : ''}`);
+    const badgeText = entry.outcome === 'ok' ? '成功' : entry.outcome === 'denied' ? '已拒绝' : '失败';
+    const right = el('span', `${entry.agentLabel || entry.agentKey} · ${badgeText}${entry.detail && entry.detail !== 'ok' ? ' · ' + entry.detail : ''}`);
+    li.append(left, right);
+    ul.append(li);
+  }
+  container.append(ul);
+}
+
 function renderTokens(list) {
   const box = $('mcp-tokens');
   if (!box) return;
@@ -159,14 +290,33 @@ function renderTokens(list) {
   const items = rows(list);
   if (!items.length) { const p = el('p','还没有单独生成的令牌。用下面的表单给每个 agent 生成一把。'); p.className='hint'; box.append(p); return; }
   for (const t of items) {
+    const wrap = el('div'); wrap.className = 'ws-tok-item';
     const row = el('div'); row.className = 'ws-conn-row';
     const info = el('span'); info.className = 'ws-conn-info';
     const state = t.status === 'revoked' ? '已吊销' : t.status === 'expired' ? '已过期' : '可用';
-    info.append(el('strong',str(t.name)),
-      el('small',str(t.prefix) + '… · ' + (t.permission === 'write' ? '可写' : t.permission === 'contribute' ? '协作提议（Muse）' : t.permission === 'dun_url' ? 'Dot 专用链接（Dun）' : '只读') + ' · ' + state),
-      el('small','创建 ' + tokDate(t.createdAt) + ' · 到期 ' + (t.expiresAt ? tokDate(t.expiresAt) : '不过期')
-        + ' · 最后使用 ' + (t.lastUsedAt ? tokDate(t.lastUsedAt) : '还没用过')));
+    const transportLabel = t.transport === 'url' ? 'URL 链接（Dot）' : 'Bearer 请求头';
+    const agentLabel = str(t.agentLabel) || '未绑定';
+    const capText = str(t.capabilitySummary) || (t.permission === 'write' ? '可写' : t.permission === 'contribute' ? '协作提议' : '只读');
+    info.append(
+      el('strong', `${str(t.name)} · ${agentLabel}`),
+      el('small', `${str(t.prefix)}… · ${transportLabel} · ${capText} · ${state}`),
+      el('small', `创建 ${tokDate(t.createdAt)} · 到期 ${t.expiresAt ? tokDate(t.expiresAt) : '不过期'} · 最后认证 ${t.lastUsedAt ? tokDate(t.lastUsedAt) : '还没认证过'} · 最近调用 ${t.lastCallAt ? tokDate(t.lastCallAt) : '暂无'}`),
+    );
     row.append(info);
+
+    const actions = el('div'); actions.className = 'ws-tok-actions';
+    if (t.status === 'active') {
+      const editBtn = el('button', editingTokenId === t.id ? '收起权限' : '编辑权限');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => {
+        editingTokenId = editingTokenId === t.id ? '' : t.id;
+        renderTokens(items);
+      });
+      actions.append(editBtn);
+    }
+    const auditBtn = el('button', auditOpenId === t.id ? '收起记录' : '调用记录');
+    auditBtn.type = 'button';
+    actions.append(auditBtn);
     if (t.status === 'active') {
       const revoke = el('button','吊销'); revoke.type = 'button';
       revoke.addEventListener('click', async () => {
@@ -176,39 +326,141 @@ function renderTokens(list) {
           const r = await call('/api/workspace/mcp-tokens',{method:'POST',
             headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'revoke',id:str(t.id)})});
           if (createdRecordId && str(t.id) === createdRecordId) clearCreatedToken();
+          if (editingTokenId === str(t.id)) editingTokenId = '';
+          if (r.agents) tokenAgents = rows(r.agents);
           renderTokens(r.tokens);
           say('status-mcp-token','已吊销。');
-        } catch { say('status-mcp-token','吊销失败，请重试。'); revoke.disabled = false; }
+        } catch (err) { say('status-mcp-token', err.message || '吊销失败，请重试。'); revoke.disabled = false; }
       });
-      row.append(revoke);
+      actions.append(revoke);
     }
-    box.append(row);
+    row.append(actions);
+    wrap.append(row);
+
+    const auditBox = el('div');
+    auditBox.className = 'ws-audit-box';
+    auditBox.hidden = auditOpenId !== t.id;
+    auditBtn.addEventListener('click', async () => {
+      if (auditOpenId === t.id) {
+        auditOpenId = '';
+        auditBox.hidden = true;
+        auditBtn.textContent = '调用记录';
+        return;
+      }
+      auditOpenId = t.id;
+      auditBtn.textContent = '收起记录';
+      auditBox.hidden = false;
+      auditBox.replaceChildren(el('p', '正在读取近期调用记录…'));
+      try {
+        const res = await call('/api/workspace/mcp-tokens?auditTokenId=' + encodeURIComponent(t.id));
+        renderAuditBox(auditBox, res.entries);
+      } catch {
+        auditBox.replaceChildren(el('p', '暂时读不到调用记录。'));
+      }
+    });
+    if (auditOpenId === t.id) {
+      auditBox.replaceChildren(el('p', '正在读取近期调用记录…'));
+      call('/api/workspace/mcp-tokens?auditTokenId=' + encodeURIComponent(t.id))
+        .then(res => renderAuditBox(auditBox, res.entries))
+        .catch(() => auditBox.replaceChildren(el('p', '暂时读不到调用记录。')));
+    }
+    wrap.append(auditBox);
+
+    if (t.status === 'active' && editingTokenId === t.id) {
+      const editBox = el('div');
+      editBox.className = 'ws-tok-edit';
+      const title = el('p', t.policyMode === 'legacy' && !t.agentKey
+        ? '该旧令牌尚未绑定身份。请先选择所属 Agent，再保存权限（原密钥不变，旧版权限将转为独立策略）。'
+        : '在线调整权限后，服务端在下次请求立即生效（客户端可能需要刷新工具列表，无需重新复制密钥）。');
+      title.className = 'hint';
+      editBox.append(title);
+
+      let bindSelect = null;
+      if (!t.agentKey) {
+        const bindLabel = document.createElement('label');
+        bindLabel.textContent = '绑定所属 Agent（必填，绑定后不可改换他人）';
+        bindSelect = document.createElement('select');
+        renderAgentSelect(bindSelect, '');
+        bindLabel.append(bindSelect);
+        editBox.append(bindLabel);
+      }
+
+      const matrix = el('div');
+      renderCapMatrix(matrix, t.capabilities);
+      editBox.append(matrix);
+
+      const editActions = el('div');
+      editActions.className = 'actions';
+      const saveBtn = el('button', '保存权限');
+      saveBtn.type = 'button';
+      const cancelBtn = el('button', '取消');
+      cancelBtn.type = 'button';
+      const editMsg = el('p', '');
+      editMsg.className = 'hint';
+      editMsg.setAttribute('role', 'status');
+
+      cancelBtn.addEventListener('click', () => {
+        editingTokenId = '';
+        renderTokens(items);
+      });
+      saveBtn.addEventListener('click', async () => {
+        const nextCaps = getCheckedCaps(matrix);
+        const chosenAgent = bindSelect ? bindSelect.value : undefined;
+        if (bindSelect && !chosenAgent) {
+          editMsg.textContent = '请先选择所属 Agent。';
+          return;
+        }
+        if (!confirmHighRiskIfNeeded(nextCaps)) return;
+        saveBtn.disabled = true;
+        editMsg.textContent = '正在保存…';
+        try {
+          const r = await call('/api/workspace/mcp-tokens', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_policy',
+              id: str(t.id),
+              capabilities: nextCaps,
+              expectedRevision: Number.isInteger(t.revision) ? t.revision : 0,
+              ...(chosenAgent ? { agentKey: chosenAgent } : {}),
+            }),
+          });
+          editingTokenId = '';
+          if (r.agents) tokenAgents = rows(r.agents);
+          renderTokens(r.tokens);
+          say('status-mcp-token', '已保存权限，服务端下次请求立即生效（部分客户端需刷新工具列表）。');
+        } catch (err) {
+          editMsg.textContent = err.message || '保存失败，请刷新重试。';
+          saveBtn.disabled = false;
+        }
+      });
+      editActions.append(saveBtn, cancelBtn, editMsg);
+      editBox.append(editActions);
+      wrap.append(editBox);
+    }
+
+    box.append(wrap);
   }
 }
+
 async function loadTokens() {
-  try { renderTokens((await call('/api/workspace/mcp-tokens')).tokens); }
+  try {
+    const data = await call('/api/workspace/mcp-tokens');
+    if (data.catalog) tokenCatalog = data.catalog;
+    tokenAgents = rows(data.agents);
+    renderAgentSelect($('tok-agent'));
+    const readonlyPreset = rows(tokenCatalog.presets).find(p => p.id === 'readonly');
+    renderCapMatrix($('tok-cap-box'), readonlyPreset ? readonlyPreset.capabilities : []);
+    renderTokens(data.tokens);
+  }
   catch { const box = $('mcp-tokens'); if (box) { const p = el('p','令牌列表暂时读不到，刷新重试。'); p.className='hint'; box.replaceChildren(p); } }
 }
-let createdToken = '';
-let createdPermission = '';
-let createdRecordId = '';
-let dotUrlRevealed = false;
-let creatingToken = false;
-const dotServerUrlOf = token => 'https://sea.heimaomi.com/mcp?token=' + encodeURIComponent(token);
-function clearCreatedToken() {
-  createdToken = '';
-  createdPermission = '';
-  createdRecordId = '';
-  dotUrlRevealed = false;
-  if ($('tok-plain')) $('tok-plain').textContent = '';
-  if ($('tok-created')) $('tok-created').hidden = true;
-  if ($('tok-copy-status')) say('tok-copy-status', '');
-}
+
 function renderCreatedToken() {
-  const isDotUrl = createdPermission === 'dun_url';
-  if ($('tok-created-title')) $('tok-created-title').textContent = isDotUrl ? 'Dot 专用链接已生成，仅本次可复制' : '新令牌已生成，只显示这一次';
+  const isDotUrl = createdTransport === 'url';
+  if ($('tok-created-title')) $('tok-created-title').textContent = isDotUrl ? 'URL 链接已生成，仅本次可复制' : '新令牌已生成，只显示这一次';
   if ($('tok-created-hint')) $('tok-created-hint').textContent = isDotUrl
-    ? '该 URL 等同密码，默认已遮罩。请点击下方「复制 Dot 服务器 URL」贴到 Dot 的「服务器 URL」，身份验证选「无 / No Auth」（不支持 OAuth），用完或离开页面会自动清除。'
+    ? '该 URL 等同密码，默认已遮罩。请点击下方「复制 Dot 服务器 URL」贴到 Dot 的「服务器 URL」，身份验证选「无 / No Auth」（不支持 OAuth），离开本页会自动清除。'
     : '复制后贴进那个 agent 的 MCP 配置，关掉这页就再也看不到明文。';
   if ($('tok-copy')) $('tok-copy').hidden = isDotUrl;
   if ($('tok-copy-config')) $('tok-copy-config').hidden = isDotUrl;
@@ -222,32 +474,81 @@ function renderCreatedToken() {
     else if (isDotUrl) $('tok-plain').textContent = dotUrlRevealed ? dotServerUrlOf(createdToken) : 'https://sea.heimaomi.com/mcp?token=••••••••（点击“复制 Dot 服务器 URL”使用）';
     else $('tok-plain').textContent = createdToken;
   }
-  if ($('tok-created')) $('tok-created').hidden = !createdToken;
-}
-function syncTokPermUi() {
-  const isDotUrl = $('tok-permission')?.value === 'dun_url';
-  if ($('tok-dot-hint')) $('tok-dot-hint').hidden = !isDotUrl;
-  if ($('tok-name')) $('tok-name').placeholder = isDotUrl ? '留空默认 Dun' : '例如 Claude Code';
-  if ($('tok-days')) {
-    $('tok-days').max = isDotUrl ? '30' : '3650';
-    $('tok-days').placeholder = isDotUrl ? '默认 7（1–30 天）' : '例如 90';
+  if ($('tok-created')) {
+    $('tok-created').hidden = !createdToken;
+    if (createdToken) $('tok-created').focus?.();
   }
 }
-$('tok-permission')?.addEventListener('change', syncTokPermUi);
-syncTokPermUi();
+
+function syncTokTransportUi() {
+  const isUrl = currentTransport() === 'url';
+  if ($('tok-dot-hint')) $('tok-dot-hint').hidden = !isUrl;
+  if ($('tok-days')) {
+    $('tok-days').max = isUrl ? '30' : '3650';
+    $('tok-days').placeholder = isUrl ? '默认 7（1–30 天）' : '例如 90（留空不过期）';
+  }
+  if ($('tok-days-label')?.firstChild?.nodeType === 3) {
+    $('tok-days-label').firstChild.textContent = isUrl ? '有效天数（URL 模式 1–30 天，留空默认 7 天）' : '有效天数（留空不过期）';
+  }
+}
+$('tok-transport-bearer')?.addEventListener('change', syncTokTransportUi);
+$('tok-transport-url')?.addEventListener('change', syncTokTransportUi);
+syncTokTransportUi();
+
+$('tok-add-agent-toggle')?.addEventListener('click', () => {
+  const box = $('tok-agent-creator');
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (!box.hidden) $('new-agent-label')?.focus();
+});
+$('new-agent-cancel')?.addEventListener('click', () => {
+  if ($('tok-agent-creator')) $('tok-agent-creator').hidden = true;
+  if ($('new-agent-status')) say('new-agent-status', '');
+});
+$('new-agent-save')?.addEventListener('click', async () => {
+  const label = trim('new-agent-label');
+  const roleSummary = trim('new-agent-role');
+  if (!label) { say('new-agent-status', '请填写新 Agent 名称。'); return; }
+  const btn = $('new-agent-save');
+  if (btn) btn.disabled = true;
+  say('new-agent-status', '正在创建…');
+  try {
+    const r = await call('/api/workspace/mcp-tokens', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create_agent', label, roleSummary }),
+    });
+    tokenAgents = rows(r.agents);
+    renderAgentSelect($('tok-agent'), r.agent?.key || '');
+    $('new-agent-label').value = '';
+    $('new-agent-role').value = '';
+    $('tok-agent-creator').hidden = true;
+    say('new-agent-status', '');
+    say('status-mcp-token', `已新增 Agent「${str(r.agent?.label)}」。`);
+  } catch (err) {
+    say('new-agent-status', err.message || '创建失败，请检查名称是否重复。');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 $('form-mcp-token')?.addEventListener('submit', async e => {
   e.preventDefault();
   if (creatingToken) return;
-  const permission = $('tok-permission').value;
-  const isDotUrl = permission === 'dun_url';
-  const name = trim('tok-name') || (isDotUrl ? 'Dun' : '');
+  const agentKey = $('tok-agent')?.value || '';
+  if (!agentKey) { say('status-mcp-token', '请先选择所属 Agent 身份。'); return; }
+  const transport = currentTransport();
+  const isUrl = transport === 'url';
+  const name = trim('tok-name');
   const days = trim('tok-days');
-  if (!name) { say('status-mcp-token','请填名称（给谁用）。'); return; }
-  const maxDays = isDotUrl ? 30 : 3650;
+  const maxDays = isUrl ? 30 : 3650;
   if (days && (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > maxDays)) {
-    say('status-mcp-token', isDotUrl ? 'Dot 专用链接有效天数仅允许 1–30 的整数，留空默认 7 天。' : '有效天数填 1–3650 的整数，或留空不过期。'); return;
+    say('status-mcp-token', isUrl ? 'URL 链接有效天数仅允许 1–30 的整数，留空默认 7 天。' : '有效天数填 1–3650 的整数，或留空不过期。'); return;
   }
+  const capabilities = getCheckedCaps($('tok-cap-box'));
+  if (!confirmHighRiskIfNeeded(capabilities)) return;
   clearCreatedToken();
+  const myGen = ++createGen;
   creatingToken = true;
   const submitBtn = $('form-mcp-token')?.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
@@ -255,16 +556,27 @@ $('form-mcp-token')?.addEventListener('submit', async e => {
   try {
     const r = await call('/api/workspace/mcp-tokens',{method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'create',name,permission,...(days ? {expiresDays:Number(days)} : (isDotUrl ? {expiresDays:7} : {}))})});
+      body:JSON.stringify({
+        action: 'create',
+        agentKey,
+        transport,
+        capabilities,
+        ...(name ? { name } : {}),
+        ...(days ? { expiresDays: Number(days) } : (isUrl ? { expiresDays: 7 } : {})),
+      })});
+    if (r.agents) tokenAgents = rows(r.agents);
+    renderTokens(r.tokens);
+    $('tok-name').value = ''; $('tok-days').value = '';
+    if (myGen !== createGen || activeModule !== 'mcp' || signal.aborted || document.documentElement.classList.contains('pv-on')) {
+      return;
+    }
     createdToken = str(r.token);
-    createdPermission = str(r.record?.permission) || permission;
+    createdTransport = str(r.record?.transport) || transport;
     createdRecordId = str(r.record?.id);
     dotUrlRevealed = false;
     renderCreatedToken();
-    $('tok-name').value = ''; $('tok-days').value = '';
-    renderTokens(r.tokens);
-    say('status-mcp-token', createdPermission === 'dun_url' ? 'Dot 专用链接已生成，仅限本次复制，切勿发进聊天。' : '已生成，马上复制上面的明文。');
-  } catch { say('status-mcp-token','生成失败，请重试。'); }
+    say('status-mcp-token', createdTransport === 'url' ? 'URL 链接已生成，仅限本次复制，切勿发进聊天。' : '已生成，马上复制上面的明文。');
+  } catch (err) { say('status-mcp-token', err.message || '生成失败，请重试。'); }
   finally { creatingToken = false; if (submitBtn) submitBtn.disabled = false; }
 });
 const copyText = async (text, ok) => {
@@ -277,13 +589,14 @@ $('tok-copy-config')?.addEventListener('click', () => createdToken && copyText(J
     headers:{Authorization:'Bearer ' + createdToken}}}}, null, 2),'完整配置已复制，贴进 agent 的 MCP 配置即可。'));
 $('tok-copy-dot-url')?.addEventListener('click', () => createdToken && copyText(dotServerUrlOf(createdToken), 'Dot 服务器 URL 已复制，请贴到 Dot 的服务器 URL（认证选无）。'));
 $('tok-toggle-dot-url')?.addEventListener('click', () => {
-  if (!createdToken || createdPermission !== 'dun_url') return;
+  if (!createdToken || createdTransport !== 'url') return;
   dotUrlRevealed = !dotUrlRevealed;
   renderCreatedToken();
 });
 $('tok-clear')?.addEventListener('click', clearCreatedToken);
-window.addEventListener('pagehide', clearCreatedToken);
-window.addEventListener('hashchange', clearCreatedToken);
+window.addEventListener('pagehide', clearCreatedToken, { signal });
+window.addEventListener('hashchange', clearCreatedToken, { signal });
+signal.addEventListener('abort', clearCreatedToken, { once: true });
 for (const module of modules) {
   $('form-'+module)?.addEventListener('input', () => {
     panel.querySelector('#ws-tab-'+module)?.classList.add('dirty');
@@ -340,7 +653,7 @@ async function call(path,options) {
     headers:{Accept:'application/json',...(options?.headers || {})}});
   const data = await r.json();
   if (signal.aborted || document.documentElement.classList.contains('pv-on')) throw Error();
-  if (!data || typeof data !== 'object' || Array.isArray(data) || !r.ok && data.status !== 'not_configured') throw Object.assign(Error(), { status: r.status });
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !r.ok && data.status !== 'not_configured') throw Object.assign(Error(data?.message || ''), { status: r.status });
   return data;
 }
 $('gfs-action').addEventListener('change',() => credentials('gfs'));

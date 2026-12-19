@@ -52,7 +52,11 @@ try {
     if(!ready) await new Promise(r=>setTimeout(r,50));
   }
   assert.ok(ready,'app server did not become ready within 4s');
-  browser=await withTimeout(chromium.launch({executablePath:process.env.CHROMIUM_BIN||undefined,args:['--no-sandbox'],timeout:30_000}),'chromium launch',35_000);
+  browser=await withTimeout(chromium.launch({
+    ...(process.env.CHROMIUM_BIN ? {executablePath:process.env.CHROMIUM_BIN} : {channel:'chrome'}),
+    args:['--no-sandbox'],
+    timeout:30_000,
+  }),'chromium launch',35_000);
   for(const width of [1280,390]){
     const page=await browser.newPage({viewport:{width,height:844}});
     page.setDefaultTimeout(6000);
@@ -122,6 +126,50 @@ try {
     // 暂停的站折叠展开
     await table.locator('[data-ov-paused]').click();
     await table.locator('tr[data-q*="paused.example"]').waitFor({timeout:6000});
+
+    // 设置页 MCP 独立授权回归：创建 Dun URL、遮罩/切换清除、编辑权限并刷新持久化（不输出完整密钥）
+    await page.goto(origin+'/#/settings?section=workspace');
+    await page.locator('#ws-tab-mcp').waitFor({timeout:6000});
+    await page.locator('#ws-tab-mcp').click();
+    await page.locator('#ws-tok-agent option[value="dun"]').waitFor({state:'attached',timeout:6000});
+    assert.equal(await page.locator('#ws-tok-agent').inputValue(),'','agent must not be auto-selected');
+    await page.locator('#ws-tok-agent').selectOption('dun');
+    await page.locator('#ws-tok-transport-url').check();
+    await page.locator('#ws-tok-cap-box [data-preset="dun_research"]').click();
+    const tokLabel=`Dun URL ${width}`;
+    await page.locator('#ws-tok-name').fill(tokLabel);
+    await page.locator('#ws-form-mcp-token button[type="submit"]').click();
+    await page.locator('#ws-tok-created').waitFor({state:'visible',timeout:6000});
+    assert.match(await page.locator('#ws-tok-plain').innerText(),/••••••••/);
+    assert.equal(await page.locator('#ws-tok-copy-dot-url').isVisible(),true);
+    assert.equal(await page.locator('#ws-tok-copy-config').isVisible(),false);
+    await page.locator('#ws-tok-toggle-dot-url').click();
+    assert.match(await page.locator('#ws-tok-plain').innerText(),/^https:\/\/sea\.heimaomi\.com\/mcp\?token=inf_dot\./);
+    await page.locator('#ws-tok-clear').click();
+    assert.equal(await page.locator('#ws-tok-created').isVisible(),false);
+
+    const tokItem=page.locator('#ws-mcp-tokens .ws-tok-item',{hasText:tokLabel});
+    await tokItem.waitFor({timeout:6000});
+    await tokItem.getByRole('button',{name:'编辑权限'}).click();
+    const alertsCb=tokItem.locator('input[data-cap="alerts.read"]');
+    assert.equal(await alertsCb.isChecked(),true);
+    await alertsCb.uncheck();
+    await tokItem.getByRole('button',{name:'保存权限'}).click();
+    await page.waitForFunction((lbl)=>{
+      const items=[...document.querySelectorAll('#ws-mcp-tokens .ws-tok-item')];
+      const hit=items.find(n=>n.textContent.includes(lbl));
+      return Boolean(hit && !hit.querySelector('.ws-tok-edit'));
+    },tokLabel,{timeout:6000});
+
+    await page.reload();
+    await page.locator('#ws-tab-mcp').click();
+    const reloadedItem=page.locator('#ws-mcp-tokens .ws-tok-item',{hasText:tokLabel});
+    await reloadedItem.waitFor({timeout:6000});
+    await reloadedItem.getByRole('button',{name:'编辑权限'}).click();
+    assert.equal(await reloadedItem.locator('input[data-cap="alerts.read"]').isChecked(),false);
+    const wsOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
+    assert.ok(!wsOverflow,'no horizontal overflow on workspace settings at '+width);
+
     assert.deepEqual(errors,[]);
     await page.close();
   }

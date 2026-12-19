@@ -10,8 +10,10 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createMcpToken, listMcpTokens, revokeMcpToken, authenticateMcpToken, authenticateDotUrlToken, activeMcpTokenCount }
-  from './mcp-tokens.mjs';
+import {
+  createMcpToken, listMcpTokens, revokeMcpToken, authenticateMcpToken, authenticateDotUrlToken,
+  activeMcpTokenCount, listMcpAgents, createMcpAgent, updateMcpTokenPolicy, listMcpToolAudit,
+} from './mcp-tokens.mjs';
 
 const tmpEnv = async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'inf-mcp-tokens-'));
@@ -260,4 +262,169 @@ test('MCP 服务：Dot 专用 URL 鉴权、工具白名单与异常参数拒绝'
   revokeMcpToken(dun.record.id, env);
   const afterRevoke = await fetch(`${baseUrl}?token=${dun.token}`, { method: 'POST', headers: postHeaders, body: '{}' });
   assert.equal(afterRevoke.status, 401);
+});
+
+test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实时生效、旧令牌原地升级与调用审计', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-policy-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const env = { JOT_DATA: dir };
+
+  const assertToolRejected = async (fn) => {
+    try {
+      const res = await fn();
+      assert.equal(res?.isError, true, `expected tool error/rejection, got: ${JSON.stringify(res)}`);
+    } catch (err) {
+      assert.ok(err);
+    }
+  };
+
+  // 1) 自定义 Agent 创建与防重复/保留名
+  assert.throws(() => createMcpAgent({ label: '黄豆儿' }, env));
+  assert.throws(() => createMcpAgent({ label: '站长' }, env));
+  const custom = createMcpAgent({ label: '研究助手', roleSummary: '竞品与外链' }, env);
+  assert.match(custom.key, /^agent_[0-9a-f]{12}$/);
+  assert.throws(() => createMcpAgent({ label: '研究助手' }, env));
+
+  // 2) 拒绝混合旧/新参数、拒绝未知能力与未知字段
+  assert.throws(() => createMcpToken({ agentKey: 'dun', transport: 'url', permission: 'write', capabilities: ['sites.read'] }, env));
+  assert.throws(() => createMcpToken({ agentKey: 'dun', transport: 'url', capabilities: ['unknown.cap'] }, env));
+  assert.throws(() => createMcpToken({ agentKey: 'dun', transport: 'url', capabilities: [], extra: 1 }, env));
+
+  // 3) 空权限（0 工具）合法、URL 默认 7 天/最长 30 天、域隔离哈希使 legacy 无法直接认证
+  const disabledTok = createMcpToken({ agentKey: custom.key, transport: 'bearer', capabilities: [] }, env);
+  assert.equal(disabledTok.record.policyMode, 'managed');
+  assert.deepEqual(disabledTok.record.capabilities, []);
+  const authDisabled = authenticateMcpToken(disabledTok.token, env);
+  assert.equal(authDisabled.permission, 'custom');
+  assert.deepEqual(authDisabled.policy.capabilities, []);
+
+  const dunFullUrl = createMcpToken({
+    name: 'Dun 全能',
+    agentKey: 'dun',
+    transport: 'url',
+    capabilities: ['tasks.read', 'tasks.claim', 'keywords.read', 'keywords.discover'],
+  }, env);
+  assert.equal(dunFullUrl.record.transport, 'url');
+  assert.ok(dunFullUrl.token.startsWith('inf_dot.'));
+  assert.ok(dunFullUrl.record.expiresAt);
+  assert.equal(authenticateMcpToken(dunFullUrl.token, env), null);
+  const dunAuth = authenticateDotUrlToken(dunFullUrl.token, env);
+  assert.equal(dunAuth.permission, 'custom');
+  assert.equal(dunAuth.policy.agentKey, 'dun');
+
+  // 4) 旧未绑定令牌原地升级：先不选 agentKey 拒绝，选了以后降为托管并切为域隔离哈希
+  const oldBearer = createMcpToken({ name: 'legacy-tok', permission: 'write' }, env);
+  assert.throws(() => updateMcpTokenPolicy({ id: oldBearer.record.id, capabilities: ['tasks.read'], expectedRevision: 0 }, env));
+  const upgraded = updateMcpTokenPolicy({
+    id: oldBearer.record.id,
+    agentKey: custom.key,
+    capabilities: ['tasks.read'],
+    expectedRevision: 0,
+  }, env);
+  assert.equal(upgraded.policyMode, 'managed');
+  assert.equal(upgraded.revision, 1);
+  // 不可改绑为其他 Agent，不可用过期 revision 覆盖
+  assert.throws(() => updateMcpTokenPolicy({
+    id: oldBearer.record.id,
+    agentKey: 'dun',
+    capabilities: ['tasks.read'],
+    expectedRevision: 1,
+  }, env));
+  assert.throws(() => updateMcpTokenPolicy({
+    id: oldBearer.record.id,
+    capabilities: ['tasks.read'],
+    expectedRevision: 0,
+  }, env));
+
+  // 4b) 旧 dun_url 原地升级保留同一个 URL token 且只能绑定 Dun，不能换 transport
+  const legacyDunUrl = createMcpToken({ name: '旧 Dun URL', permission: 'dun_url' }, env);
+  assert.throws(() => updateMcpTokenPolicy({
+    id: legacyDunUrl.record.id,
+    agentKey: 'huangdou',
+    capabilities: ['keywords.read'],
+    expectedRevision: 0,
+  }, env));
+  const upgradedDunUrl = updateMcpTokenPolicy({
+    id: legacyDunUrl.record.id,
+    capabilities: ['keywords.read', 'keywords.discover', 'tasks.read'],
+    expectedRevision: 0,
+  }, env);
+  assert.equal(upgradedDunUrl.policyMode, 'managed');
+  assert.equal(upgradedDunUrl.transport, 'url');
+  assert.equal(upgradedDunUrl.agentKey, 'dun');
+  assert.equal(authenticateDotUrlToken(legacyDunUrl.token, env)?.policy?.agentKey, 'dun');
+
+  // 5) 启动真实 HTTP MCP 服务验证：工具裁剪、list_ops_work 混合过滤、动作级控制、在线改权实时拒绝与审计脱敏
+  const sock = net.createServer();
+  await new Promise((resolve, reject) => { sock.once('error', reject); sock.listen(0, '127.0.0.1', resolve); });
+  const { port } = sock.address();
+  await new Promise(resolve => sock.close(resolve));
+  const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
+    env: {
+      ...process.env,
+      JOT_DATA: dir,
+      DOT_MCP_PORT: String(port),
+      DOT_OPS_SITES_JSON: JSON.stringify([{ engineId: 'eng_test1', siteId: 's_test1', domain: 'example.com', label: 'Example Tool' }]),
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  t.after(async () => { if (child.exitCode === null) { const e = once(child, 'exit'); child.kill(); await e; } });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Server not ready')), 7000);
+    child.stderr.on('data', b => { if (b.toString().includes('pilot ready')) { clearTimeout(timer); resolve(); } });
+    child.once('exit', code => { clearTimeout(timer); reject(new Error('Server exited ' + code)); });
+  });
+
+  // 5a) 0 权限令牌无工具
+  const emptyClient = new Client({ name: 'empty-test', version: '1.0.0' });
+  await emptyClient.connect(new StreamableHTTPClientTransport(new URL(baseUrl), {
+    requestInit: { headers: { authorization: `Bearer ${disabledTok.token}` } },
+  }));
+  t.after(async () => { await emptyClient.close().catch(() => {}); });
+  assert.deepEqual((await emptyClient.listTools()).tools, []);
+
+  // 5b) URL 模式 Dun 工具列表含 tasks.read / tasks.claim / keywords，且 list_ops_work 不泄露 alerts/entries
+  const urlClient = new Client({ name: 'dun-managed-url', version: '1.0.0' });
+  await urlClient.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}?token=${dunFullUrl.token}`)));
+  t.after(async () => { await urlClient.close().catch(() => {}); });
+  const dunTools = (await urlClient.listTools()).tools;
+  assert.deepEqual(dunTools.map(x => x.name).sort(), ['dispatch_followup', 'list_keyword_pool', 'list_ops_work', 'list_site_work', 'discover_keyword'].sort());
+  const dispatchTool = dunTools.find(x => x.name === 'dispatch_followup');
+  assert.deepEqual(dispatchTool.inputSchema.properties.action.enum, ['claim', 'release']);
+
+  const opsRes = await urlClient.callTool({ name: 'list_ops_work', arguments: {} });
+  assert.equal(opsRes.isError, undefined);
+  const opsData = JSON.parse(opsRes.content[0].text);
+  assert.deepEqual(opsData.alerts, []);
+  assert.deepEqual(opsData.entries, []);
+
+  // 未授予 tasks.report 时直接调用 dispatch_followup action=review 被拒且写入审计
+  await assertToolRejected(() => urlClient.callTool({
+    name: 'dispatch_followup',
+    arguments: { site: 'example.com', task_id: 'T-0001', action: 'review', op_key: 'badact1', evidence: 'none' },
+  }));
+
+  // 5c) 在线收回 tasks.claim 权限后，无需重发密钥，下次请求立即不露 dispatch_followup 且直接调用被拒
+  updateMcpTokenPolicy({
+    id: dunFullUrl.record.id,
+    capabilities: ['tasks.read', 'keywords.read'],
+    expectedRevision: 1,
+  }, env);
+  const afterDrop = (await urlClient.listTools()).tools.map(x => x.name).sort();
+  assert.deepEqual(afterDrop, ['list_keyword_pool', 'list_ops_work', 'list_site_work'].sort());
+
+  await assertToolRejected(() => urlClient.callTool({
+    name: 'discover_keyword',
+    arguments: { keyword: 'should fail', key: 'fail1', intent: 'x', source_url: 'https://example.com', evidence_summary: 'x' },
+  }));
+
+  const auditRows = listMcpToolAudit({ tokenId: dunFullUrl.record.id, limit: 20 }, env);
+  assert.ok(auditRows.some(r => r.toolName === 'list_ops_work' && r.outcome === 'ok'));
+  assert.ok(auditRows.some(r => r.toolName === 'dispatch_followup' && r.outcome === 'denied'));
+  assert.ok(auditRows.some(r => r.toolName === 'discover_keyword' && r.outcome === 'denied'));
+  for (const r of auditRows) {
+    assert.ok(!JSON.stringify(r).includes(dunFullUrl.token));
+  }
 });

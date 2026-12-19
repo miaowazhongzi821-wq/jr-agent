@@ -220,13 +220,33 @@ async function calendarView(ym) {
   return { ym, start, end, totals: monthTotals({ rows, entries, ym }), days: buildDays({ rows, entries, tasks: index.allTasks(), sop: sopDays(start, end), start, end }) };
 }
 
+async function loadRegisteredAgents() {
+  try {
+    const tokens = await import('../integrations/dot-mcp/mcp-tokens.mjs');
+    return tokens.listMcpAgents().map((a) => ({ key: a.key, label: a.label, builtin: Boolean(a.builtin) }));
+  } catch {
+    return [];
+  }
+}
+
+async function assertKnownCustomAssignee(assignee) {
+  if (typeof assignee !== 'string' || !assignee.trim()) return;
+  const { CUSTOM_AGENT_KEY_RE } = await import('../integrations/dot-mcp/mcp-policy.mjs');
+  if (CUSTOM_AGENT_KEY_RE.test(assignee.trim())) {
+    const agents = await loadRegisteredAgents();
+    if (!agents.some((a) => a.key === assignee.trim())) {
+      throw Object.assign(new Error('未知的自定义 Agent 负责人'), { status: 400 });
+    }
+  }
+}
+
 /** 页面上一件待办要的字段：在等什么、谁在做、缺什么、能不能交给 agent */
-function taskRow(t) {
+function taskRow(t, customLabels = null) {
   const full = index.tasks.get(t.id);
   if (!full) return t;
   const r = readiness(full);
   const cx = todoComplexity(full);
-  const dispatch = taskDispatch(full, { complexity: cx, readiness: r });
+  const dispatch = taskDispatch(full, { complexity: cx, readiness: r, customLabels });
   return {
     ...t,
     ready: dispatch.actionable,
@@ -261,11 +281,15 @@ function taskRow(t) {
   };
 }
 
-function todosView() {
+async function todosView(customLabels = null) {
   const today = localDate();
+  if (!customLabels) {
+    const agents = await loadRegisteredAgents();
+    customLabels = Object.fromEntries(agents.filter((a) => !a.builtin).map((a) => [a.key, a.label]));
+  }
   // proposed：agent 提的、等批的（你或 agent 都可批），单独一栏，不算进“没做完的待办”
   const groups = { proposed: [], overdue: [], today: [], upcoming: [], undated: [] };
-  for (const t of index.openTodos().map(taskRow)) {
+  for (const t of index.openTodos().map((row) => taskRow(row, customLabels))) {
     if (t.state === 'proposed') groups.proposed.push(t);
     else if (!t.due) groups.undated.push(t);
     else if (t.due < today) groups.overdue.push(t);
@@ -513,6 +537,8 @@ const routes = [
   ['GET', /^\/api\/overview$/, async () => {
     const today = localDate();
     const decisions = pendingDecisions();
+    const taskAgents = await loadRegisteredAgents();
+    const customLabels = Object.fromEntries(taskAgents.filter((a) => !a.builtin).map((a) => [a.key, a.label]));
     return {
       today,
       name: config().name,
@@ -521,7 +547,8 @@ const routes = [
       decisions: decisions.slice(0, 8),
       decisions_total: decisions.length,
       entries_total: index.all().length,
-      todos: todosView(),
+      todos: await todosView(customLabels),
+      taskAgents,
       lessons: lessonCounts(),
       focus: focusCounts(index),
       mail: await mailCounts(),
@@ -541,10 +568,12 @@ const routes = [
     if (!/^\d{4}-\d{2}$/.test(ym)) throw Object.assign(new Error('bad ym'), { status: 400 });
     return { ym, days: await monthActivity(ym) };
   }],
-  ['GET', /^\/api\/day$/, ({ q }) => {
+  ['GET', /^\/api\/day$/, async ({ q }) => {
     const date = q.get('date') || localDate();
     if (!isDate(date)) throw Object.assign(new Error('bad date'), { status: 400 });
-    const due = index.openTodos().filter((t) => t.due === date).map(taskRow);
+    const agents = await loadRegisteredAgents();
+    const customLabels = Object.fromEntries(agents.filter((a) => !a.builtin).map((a) => [a.key, a.label]));
+    const due = index.openTodos().filter((t) => t.due === date).map((row) => taskRow(row, customLabels));
     const doneTodos = index.allTasks()
       .filter((t) => t.status === 'done' && String(t.done_at || '').slice(0, 10) === date)
       .map((t) => ({ id: t.id, text: t.title, done_at: t.done_at, done_by: t.done_by || null, entry_id: t.sources.at(-1) || null }));
@@ -872,7 +901,7 @@ const routes = [
     return { ...t, readiness: readiness(t) };
   }],
   // 页面上动任务卡：勾掉 / 取消勾、确认“可能已完成”、说还没做完、不做了、补字段。都记成“我”做的
-  ['PATCH', /^\/api\/task\/(T-\d+)$/, ({ m, body }) => {
+  ['PATCH', /^\/api\/task\/(T-\d+)$/, async ({ m, body }) => {
     const id = m[1];
     let t;
     if (body.done === true) t = finishTask(id, { evidence: '在页面上勾掉的', by: '我', record: false });
@@ -882,7 +911,10 @@ const routes = [
     else if (body.approve) t = approveTask(id);
     else if (body.reject) t = rejectTask(id);
     else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我' });
-    else if (body.fields && typeof body.fields === 'object') t = setTask(id, body.fields);
+    else if (body.fields && typeof body.fields === 'object') {
+      await assertKnownCustomAssignee(body.fields.assignee);
+      t = setTask(id, body.fields);
+    }
     else throw Object.assign(new Error('不知道要改什么'), { status: 400 });
     syncFromDisk();
     return t;
@@ -1367,23 +1399,91 @@ const server = http.createServer(async (req, res) => {
         (fetchSite && fetchSite !== 'same-origin') || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''))) {
       return send(res, 403, {status:'error',reason:'settings_origin_denied'});
     }
+    let tokensModule = null;
     try {
-      const tokens = await import('../integrations/dot-mcp/mcp-tokens.mjs');
-      if (req.method === 'GET') return send(res, 200, {status:'ready', tokens: tokens.listMcpTokens()});
-      const body = await readJson(req, 4096);
-      if (body?.action === 'create') {
-        const {token, record} = tokens.createMcpToken(
-          {name: body.name, permission: body.permission, expiresDays: body.expiresDays});
-        return send(res, 200, {status:'created', token, record, tokens: tokens.listMcpTokens()});
+      tokensModule = await import('../integrations/dot-mcp/mcp-tokens.mjs');
+      const tokens = tokensModule;
+      const policy = await import('../integrations/dot-mcp/mcp-policy.mjs');
+      const { effectiveWorkspaceEnv } = await import('../integrations/dot-mcp/workspace-settings.mjs');
+      const env = effectiveWorkspaceEnv();
+      if (req.method === 'GET') {
+        const auditTokenId = url.searchParams.get('auditTokenId');
+        if (auditTokenId !== null && auditTokenId !== '') {
+          return send(res, 200, {
+            status: 'ready',
+            tokenId: auditTokenId,
+            entries: tokens.listMcpToolAudit({ tokenId: auditTokenId, limit: 20 }, env),
+          });
+        }
+        return send(res, 200, {
+          status: 'ready',
+          tokens: tokens.listMcpTokens(env),
+          agents: tokens.listMcpAgents(env),
+          catalog: policy.getPolicyCatalog(),
+        });
       }
-      if (body?.action === 'revoke') {
-        const record = tokens.revokeMcpToken(body.id);
-        return send(res, 200, {status:'revoked', record, tokens: tokens.listMcpTokens()});
+      const rawBody = await readJson(req, 4096);
+      if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+        return send(res, 400, { status: 'error', reason: 'invalid_mcp_token' });
       }
-      return send(res, 400, {status:'error',reason:'invalid_mcp_token'});
+      const { action, ...rest } = rawBody;
+      const assertExactKeys = (allowed) => {
+        for (const k of Object.keys(rest)) {
+          if (!allowed.has(k)) throw new tokens.McpTokenError('invalid_mcp_token', '请求包含不支持的字段');
+        }
+      };
+      if (action === 'create_agent') {
+        assertExactKeys(new Set(['label', 'roleSummary']));
+        const agent = tokens.createMcpAgent(rest, env);
+        return send(res, 200, { status: 'agent_created', agent, agents: tokens.listMcpAgents(env) });
+      }
+      if (action === 'create') {
+        const isPolicyMode = rest.agentKey !== undefined || rest.transport !== undefined || rest.capabilities !== undefined;
+        assertExactKeys(isPolicyMode
+          ? new Set(['name', 'agentKey', 'transport', 'capabilities', 'expiresDays'])
+          : new Set(['name', 'permission', 'expiresDays']));
+        const { token, record } = tokens.createMcpToken(rest, env);
+        return send(res, 200, {
+          status: 'created',
+          token,
+          record,
+          tokens: tokens.listMcpTokens(env),
+          agents: tokens.listMcpAgents(env),
+        });
+      }
+      if (action === 'update_policy') {
+        assertExactKeys(new Set(['id', 'capabilities', 'expectedRevision', 'agentKey']));
+        if (!Number.isInteger(rest.expectedRevision) || rest.expectedRevision < 0) {
+          throw new tokens.McpTokenError('invalid_mcp_token', '缺少有效的策略版本号');
+        }
+        const record = tokens.updateMcpTokenPolicy(rest, env);
+        return send(res, 200, {
+          status: 'updated',
+          record,
+          tokens: tokens.listMcpTokens(env),
+          agents: tokens.listMcpAgents(env),
+        });
+      }
+      if (action === 'revoke') {
+        assertExactKeys(new Set(['id']));
+        const record = tokens.revokeMcpToken(rest.id, env);
+        return send(res, 200, {
+          status: 'revoked',
+          record,
+          tokens: tokens.listMcpTokens(env),
+          agents: tokens.listMcpAgents(env),
+        });
+      }
+      return send(res, 400, { status: 'error', reason: 'invalid_mcp_token' });
     } catch (e) {
-      const reason = typeof e?.reason === 'string' ? e.reason : 'mcp_tokens_unavailable';
-      return send(res, reason === 'mcp_tokens_unavailable' ? 503 : 400, {status:'error',reason});
+      const isKnown = Boolean(tokensModule?.McpTokenError && e instanceof tokensModule.McpTokenError);
+      const reason = isKnown && typeof e.reason === 'string' ? e.reason : 'mcp_tokens_unavailable';
+      const safeMsg = isKnown && typeof e.message === 'string' && e.message !== reason ? e.message.slice(0, 120) : undefined;
+      return send(res, reason === 'mcp_tokens_unavailable' ? 503 : 400, {
+        status: 'error',
+        reason,
+        ...(safeMsg ? { message: safeMsg } : {}),
+      });
     }
   }
 

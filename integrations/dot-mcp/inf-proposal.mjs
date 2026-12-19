@@ -5,7 +5,9 @@ import { dirs } from '../../src/config.mjs';
 import { Index } from '../../src/store.mjs';
 import { projectNames, addProject } from '../../src/projects.mjs';
 import { proposeTask, taskDispatch, withFileLock } from '../../src/tasks.mjs';
-import { ASSIGNEES, WAIT_KINDS, normalizeCheckAt } from '../../src/task-dispatch.mjs';
+import { ASSIGNEES, WAIT_KINDS, normalizeCheckAt, isValidAssignee } from '../../src/task-dispatch.mjs';
+import { CUSTOM_AGENT_KEY_RE } from './mcp-policy.mjs';
+import { listMcpAgents } from './mcp-tokens.mjs';
 import { redact } from '../../src/redact.mjs';
 import { opsSites } from './ops-ledger.mjs';
 
@@ -112,9 +114,13 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   const detail = boundedText(input.detail, 'detail', 2000);
   const criteria = boundedText(input.acceptance, 'acceptance', 1000);
   const due = input.due === undefined || input.due === null || input.due === '' ? undefined : validDate(input.due);
-  const assignee = input.assignee && ASSIGNEES.includes(input.assignee) ? input.assignee : undefined;
+  const assignee = input.assignee && isValidAssignee(input.assignee) ? input.assignee : undefined;
   if (input.assignee !== undefined && input.assignee !== null && input.assignee !== '' && !assignee) {
-    throw new Error(`assignee must be one of ${ASSIGNEES.join(', ')}.`);
+    throw new Error(`assignee must be one of ${ASSIGNEES.join(', ')} or a registered agent key.`);
+  }
+  if (assignee && CUSTOM_AGENT_KEY_RE.test(assignee)) {
+    const known = listMcpAgents().some(a => a.key === assignee);
+    if (!known) throw new Error('Unknown custom agent assignee.');
   }
   const blockedBy = input.blocked_by === 'owner' ? 'owner' : undefined;
   if (input.blocked_by !== undefined && input.blocked_by !== null && input.blocked_by !== '' && !blockedBy) {
@@ -133,7 +139,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   const waitEvent = input.wait_event ? boundedText(input.wait_event, 'wait_event', 300) : undefined;
   const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
   const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
-  const trustedProposer = ['huangdou', 'landun', 'antigravity', 'dun'].includes(proposedBy) ? proposedBy : null;
+  const trustedProposer = isValidAssignee(proposedBy) && proposedBy !== 'owner' ? proposedBy : null;
 
   fs.mkdirSync(dirs.state, { recursive: true });
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {

@@ -23,6 +23,7 @@ const SAFE_KW_ERROR_CODES = new Set([
   'forbidden_role',
   'forbidden_stage_role',
   'self_review_forbidden',
+  'cross_stage_self_review_forbidden',
   'already_claimed',
   'claim_expired_or_missing',
   'claim_not_owned',
@@ -114,8 +115,8 @@ const makeSpec = (title, description, inputSchema, readOnlyHint) => ({
   annotations: { readOnlyHint, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 });
 
-function registerKeywordPoolReadTool(mcp, { env, listKeywordPool }) {
-  mcp.registerTool('list_keyword_pool', makeSpec(
+function registerKeywordPoolReadTool(register, { env, listKeywordPool }) {
+  register('list_keyword_pool', makeSpec(
     'List independent new keyword pool',
     'Read sanitized candidate new keywords across all stages (not bound to existing sites). Supports status, next_owner, q, limit, and offset pagination.',
     z.object({
@@ -129,8 +130,8 @@ function registerKeywordPoolReadTool(mcp, { env, listKeywordPool }) {
   ), wrapKeywordPoolTool((args) => listKeywordPool(args, { ...(env ? { env } : {}), ownerView: false })));
 }
 
-function registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword }) {
-  mcp.registerTool('discover_keyword', makeSpec(
+function registerKeywordPoolDiscoverTool(register, { env, actor, discoverKeyword }) {
+  register('discover_keyword', makeSpec(
     'Submit a newly discovered keyword to the independent pool',
     'Submit a newly discovered English keyword with public HTTPS source URL and user intent. Deduplicates by normalized keyword + region + lang; rejected keywords cannot be auto-revived without owner reopen.',
     z.object({
@@ -149,6 +150,87 @@ function registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword }) {
   ), wrapKeywordPoolTool((args) => discoverKeyword(args, actor, env ? { env } : undefined)));
 }
 
+function registerKeywordPoolReviewTools(register, { env, actor, handlers }) {
+  const { claimKeyword, appendKeywordEvidence, reviewKeyword } = handlers;
+  register('claim_keyword', makeSpec(
+    'Claim or release a keyword for your assigned stage',
+    'Claim a keyword at the current stage (single active lease with TTL; release requires active claim_id). Retrying an active claim returns the existing claim_id without extending TTL.',
+    z.object({
+      id: z.string().trim().min(1).max(64),
+      action: z.enum(['claim', 'release']).optional(),
+      claim_id: claimIdArg.optional(),
+      ttl_minutes: z.number().int().min(5).max(720).optional(),
+    }).strict(),
+    false,
+  ), wrapKeywordPoolTool((args) => claimKeyword(args, actor, env ? { env } : undefined)));
+
+  register('append_keyword_evidence', makeSpec(
+    'Append SERP, trend, or QA evidence to a claimed keyword',
+    'Append dated evidence with public HTTPS URL to a keyword you currently hold via active claim_id. Idempotent by key; fails on conflicting payload with the same key.',
+    z.object({
+      id: z.string().trim().min(1).max(64),
+      claim_id: claimIdArg,
+      key: extKeyArg,
+      kind: z.string().trim().min(1).max(32).optional(),
+      summary: z.string().trim().min(1).max(1500),
+      url: z.string().trim().min(1).max(500),
+      metrics: metricsSchema,
+    }).strict(),
+    false,
+  ), wrapKeywordPoolTool((args) => appendKeywordEvidence(args, actor, env ? { env } : undefined)));
+
+  register('review_keyword', makeSpec(
+    'Submit independent SEO or QA review on a claimed keyword',
+    'Submit an independent review verdict with your active claim_id. A_fresh requires new_pages_90d >= 6, rd_0_5_count >= 6, and fresh_low_rd_count >= 6 plus HTTPS evidence; B_aged requires niche_site_age_days >= 180 plus HTTPS evidence.',
+    z.object({
+      id: z.string().trim().min(1).max(64),
+      claim_id: claimIdArg,
+      key: extKeyArg,
+      verdict: z.enum(['pass_to_qa', 'to_owner', 'need_more_evidence', 'reject_candidate']),
+      seo_class: z.enum(['unknown', 'a_fresh', 'b_aged', 'crowded']).optional(),
+      reason: z.string().trim().min(1).max(1200),
+      evidence_url: z.string().trim().max(500).optional(),
+      metrics: metricsSchema,
+    }).strict(),
+    false,
+  ), wrapKeywordPoolTool((args) => reviewKeyword(args, actor, env ? { env } : undefined)));
+  return ['claim_keyword', 'append_keyword_evidence', 'review_keyword'];
+}
+
+/**
+ * 托管策略专用：按 capabilities 显式注册新词工具，使用服务端构造的受信独立 Agent 身份。
+ */
+export function registerManagedKeywordPoolTools(registerTool, { policy, env, handlers }) {
+  if (!policy || !Array.isArray(policy.capabilities)) return { registered: [], actor: null };
+  const capSet = new Set(policy.capabilities);
+  const allowDiscover = capSet.has('keywords.discover');
+  const allowSeoReview = capSet.has('keywords.review.seo');
+  const allowQaReview = capSet.has('keywords.review.qa');
+  const allowReview = allowSeoReview || allowQaReview;
+  const actor = {
+    managed: true,
+    agentKey: policy.agentKey,
+    tokenId: policy.tokenId || null,
+    name: policy.agentLabel,
+    allowDiscover,
+    allowSeoReview,
+    allowQaReview,
+  };
+  const registered = [];
+  if (capSet.has('keywords.read')) {
+    registerKeywordPoolReadTool(registerTool, { env, listKeywordPool: handlers.listKeywordPool });
+    registered.push('list_keyword_pool');
+  }
+  if (allowDiscover) {
+    registerKeywordPoolDiscoverTool(registerTool, { env, actor, discoverKeyword: handlers.discoverKeyword });
+    registered.push('discover_keyword');
+  }
+  if (allowReview) {
+    registered.push(...registerKeywordPoolReviewTools(registerTool, { env, actor, handlers }));
+  }
+  return { registered, actor };
+}
+
 /**
  * 仅供服务端校验通过后的 Dot 专用 URL 凭据（dun_url + 数据库 role='dun'）注册受限新词工具：
  * 固定仅开放 list_keyword_pool 与 discover_keyword，不依赖 DOT_MCP_ACTOR_MAP。
@@ -160,8 +242,9 @@ export function registerDotUrlKeywordPoolTools(mcp, { principal, env, handlers }
   const principalId = typeof principal.id === 'string' ? principal.id.trim() : '';
   if (!principalId) return { registered: [], actor: null };
   const actor = { id: principalId, role: 'dun' };
-  registerKeywordPoolReadTool(mcp, { env, listKeywordPool: handlers.listKeywordPool });
-  registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword: handlers.discoverKeyword });
+  const reg = (n, s, h) => mcp.registerTool(n, s, h);
+  registerKeywordPoolReadTool(reg, { env, listKeywordPool: handlers.listKeywordPool });
+  registerKeywordPoolDiscoverTool(reg, { env, actor, discoverKeyword: handlers.discoverKeyword });
   return { registered: ['list_keyword_pool', 'discover_keyword'], actor };
 }
 
@@ -191,64 +274,25 @@ export function registerKeywordPoolTools(mcp, {
     reviewKeyword,
   } = handlers;
 
-  registerKeywordPoolReadTool(mcp, { env, listKeywordPool });
+  const reg = (n, s, h) => mcp.registerTool(n, s, h);
+  registerKeywordPoolReadTool(reg, { env, listKeywordPool });
   registered.push('list_keyword_pool');
 
   const canMutate = (perm === 'contribute' || perm === 'write') && WRITE_ROLES.has(actor.role);
   if (!canMutate) return { registered, actor };
 
   if (actor.role === 'dun') {
-    registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword });
+    registerKeywordPoolDiscoverTool(reg, { env, actor, discoverKeyword });
     registered.push('discover_keyword');
     return { registered, actor };
   }
 
   if (actor.role === 'huangdou' || actor.role === 'landun') {
-    mcp.registerTool('claim_keyword', makeSpec(
-      'Claim or release a keyword for your assigned stage',
-      'Claim a keyword at your assigned stage (single active lease with TTL; release requires active claim_id). Retrying an active claim returns the existing claim_id without extending TTL.',
-      z.object({
-        id: z.string().trim().min(1).max(64),
-        action: z.enum(['claim', 'release']).optional(),
-        claim_id: claimIdArg.optional(),
-        ttl_minutes: z.number().int().min(5).max(720).optional(),
-      }).strict(),
-      false,
-    ), wrapKeywordPoolTool((args) => claimKeyword(args, actor, env ? { env } : undefined)));
-    registered.push('claim_keyword');
-
-    mcp.registerTool('append_keyword_evidence', makeSpec(
-      'Append SERP, trend, or QA evidence to a claimed keyword',
-      'Append dated evidence with public HTTPS URL to a keyword you currently hold via active claim_id. Idempotent by key; fails on conflicting payload with the same key.',
-      z.object({
-        id: z.string().trim().min(1).max(64),
-        claim_id: claimIdArg,
-        key: extKeyArg,
-        kind: z.string().trim().min(1).max(32).optional(),
-        summary: z.string().trim().min(1).max(1500),
-        url: z.string().trim().min(1).max(500),
-        metrics: metricsSchema,
-      }).strict(),
-      false,
-    ), wrapKeywordPoolTool((args) => appendKeywordEvidence(args, actor, env ? { env } : undefined)));
-    registered.push('append_keyword_evidence');
-
-    mcp.registerTool('review_keyword', makeSpec(
-      'Submit independent SEO or QA review on a claimed keyword',
-      'Submit an independent review verdict with your active claim_id. A_fresh requires new_pages_90d >= 6, rd_0_5_count >= 6, and fresh_low_rd_count >= 6 plus HTTPS evidence; B_aged requires niche_site_age_days >= 180 plus HTTPS evidence.',
-      z.object({
-        id: z.string().trim().min(1).max(64),
-        claim_id: claimIdArg,
-        key: extKeyArg,
-        verdict: z.enum(['pass_to_qa', 'to_owner', 'need_more_evidence', 'reject_candidate']),
-        seo_class: z.enum(['unknown', 'a_fresh', 'b_aged', 'crowded']).optional(),
-        reason: z.string().trim().min(1).max(1200),
-        evidence_url: z.string().trim().max(500).optional(),
-        metrics: metricsSchema,
-      }).strict(),
-      false,
-    ), wrapKeywordPoolTool((args) => reviewKeyword(args, actor, env ? { env } : undefined)));
-    registered.push('review_keyword');
+    registered.push(...registerKeywordPoolReviewTools(reg, {
+      env,
+      actor,
+      handlers: { claimKeyword, appendKeywordEvidence, reviewKeyword },
+    }));
   }
 
   return { registered, actor };

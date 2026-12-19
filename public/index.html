@@ -273,10 +273,10 @@
 <div class="save"><button type="submit">保存</button><p role="status" id="ws-status-schedule"></p></div>
 </form></section>
 <section id="ws-mcp" role="tabpanel" aria-labelledby="ws-tab-mcp" hidden><h2>外部 MCP 访问</h2>
-<h3>多把令牌（每个 agent 一把）</h3>
-<p class="hint">给每个 agent 单独生成一把：只读的只能看数据，可写的还能写台账、提待办。明文只在生成时显示一次，丢了就吊销重发；哪把泄露吊销哪把，不影响其他 agent。</p>
+<h3>多把令牌（身份、连接方式与业务权限独立配置）</h3>
+<p class="hint">先选所属 Agent，再选连接方式（Bearer 请求头 或 URL 链接）并勾选允许调用的业务能力。明文只在生成时显示一次，权限可随时在线调整，实时生效。</p>
 <div id="ws-mcp-tokens"></div>
-<div id="ws-tok-created" class="ws-mcp-guide" hidden>
+<div id="ws-tok-created" class="ws-mcp-guide" hidden tabindex="-1">
 <h3 id="ws-tok-created-title">新令牌已生成，只显示这一次</h3>
 <p id="ws-tok-created-hint" class="hint">复制后贴进那个 agent 的 MCP 配置，关掉这页就再也看不到明文。</p>
 <pre id="ws-tok-plain"></pre>
@@ -290,10 +290,30 @@
 </div>
 </div>
 <form id="ws-form-mcp-token">
-<div class="grid"><label>名称（给谁用）<input id="ws-tok-name" maxlength="60" placeholder="例如 Claude Code"></label>
-<label>权限<select id="ws-tok-permission"><option value="read">只读（看数据、待办）</option><option value="contribute">协作提议（Muse：可提待办、经验、增长观察）</option><option value="write">可写（还能写台账、审批）</option><option value="dun_url">Dot 专用链接（Dun：仅查词和提交新词，限时）</option></select></label>
-<label>有效天数（留空不过期）<input id="ws-tok-days" type="number" min="1" max="3650" placeholder="例如 90"></label></div>
-<p id="ws-tok-dot-hint" class="hint" hidden>Dot 专用链接模式：名称留空默认填 <code>Dun</code>；有效天数留空默认 <code>7</code> 天（仅允许 <code>1–30</code> 天）。该链接等同密码且仅可查询与提交新词（不可接单/看站点/写台账）；请直接复制到 Dot 的「服务器 URL」，身份验证选「无 / No Auth」（不支持 OAuth），切勿发进聊天。</p>
+<div class="ws-agent-row">
+<label>所属 Agent 身份<select id="ws-tok-agent"></select></label>
+<button id="ws-tok-add-agent-toggle" type="button">+ 新增 Agent</button>
+</div>
+<div id="ws-tok-agent-creator" class="ws-agent-creator" hidden>
+<div class="grid">
+<label>新 Agent 名称<input id="ws-new-agent-label" maxlength="24" placeholder="例如 研究助手"></label>
+<label>职责说明（可选）<input id="ws-new-agent-role" maxlength="40" placeholder="例如 竞品与外链分析"></label>
+</div>
+<div class="actions">
+<button id="ws-new-agent-save" type="button">创建 Agent</button>
+<button id="ws-new-agent-cancel" type="button">取消</button>
+<p id="ws-new-agent-status" role="status" class="hint"></p>
+</div>
+</div>
+<div role="radiogroup" aria-label="连接方式" class="ws-transport-group">
+<label class="ws-transport-option"><input type="radio" name="ws-tok-transport" id="ws-tok-transport-bearer" value="bearer" checked><span><strong>Bearer 请求头</strong><small>适合 Antigravity、黄豆儿、蓝墩儿等支持 Authorization 头的客户端</small></span></label>
+<label class="ws-transport-option"><input type="radio" name="ws-tok-transport" id="ws-tok-transport-url" value="url"><span><strong>URL 链接（Dot）</strong><small>适合 Dot 等不便配置请求头的客户端（认证选无 / No Auth，限时 1–30 天）</small></span></label>
+</div>
+<div class="grid"><label>令牌备注名称（留空默认 Agent 名）<input id="ws-tok-name" maxlength="60" placeholder="例如 Dun 主力"></label>
+<label id="ws-tok-days-label">有效天数（留空不过期）<input id="ws-tok-days" type="number" min="1" max="3650" placeholder="例如 90"></label></div>
+<p id="ws-tok-dot-hint" class="hint" hidden>URL 链接模式：有效天数留空默认 <code>7</code> 天（仅允许 <code>1–30</code> 天）。该 URL 等同密码且不支持 OAuth，请在 Dot 中将身份验证选为「无 / No Auth」，切勿发进聊天；其业务权限完全取决于下方勾选。</p>
+<div id="ws-tok-cap-box" class="ws-cap-panel"></div>
+<p class="hint">注：系统设置与令牌管理、修改或发布生产站点始终不开放给任何 MCP 客户端。</p>
 <div class="save"><button type="submit">生成令牌</button><p role="status" id="ws-status-mcp-token"></p></div>
 </form>
 <h3>主令牌（兼容旧接入）</h3>

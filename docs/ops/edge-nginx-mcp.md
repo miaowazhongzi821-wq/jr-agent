@@ -97,8 +97,14 @@ real_ip_header CF-Connecting-IP;
 - Cloudflare 会拦某些默认 User-Agent（如 Python-urllib，返回 403 / error 1010）。agent 客户端带正常 UA（如 `inf-agent-mcp-client/1.0`）即可；主流 MCP 客户端（Node fetch 等）不受影响。
 - 只支持 POST（无状态 JSON 响应），GET 返回 405，这是服务本身的行为。
 
-## 上线实测（2026-12-19）
+## 上线实测（2026-12-19，v1.0.27 基线）
 
 - 无令牌 POST `/mcp` → 401；错令牌 → 401。
 - 带令牌 `initialize` → 200，`tools/list` → 200，共 15 个工具。
 - `/healthz` 200、首页 302 到登录页，现有页面/登录不受影响。
+
+## v1.0.28 协议说明（待生产升级后验收）
+
+- 无令牌 POST `/mcp` → 401；错令牌 → 401；混用 `?token=` 与 `Authorization` 头 → 400。
+- `Bearer` 模式与 `URL` 模式（`/mcp?token=inf_dot.<43位>`）共用同一套业务能力模型（不再硬编码仅限 2 个工具），未主动编辑的旧 `dun_url` 令牌仍保持仅 2 个新词工具；URL 模式强制 1–30 天有效期并在响应头返回 `Cache-Control: no-store` 与 `Referrer-Policy: no-referrer`。
+- URL 链接在代理/CDN/客户端错误日志中仍有暴露风险，因此仅用于不支持自定义请求头的客户端（如 Dot），在客户端侧需选「无 / No Auth」（本服务不提供 OAuth）。

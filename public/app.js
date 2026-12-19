@@ -1912,8 +1912,15 @@ const TD_ASSIGNEES = [
   ['huangdou', '黄豆儿'],
   ['landun', '蓝墩儿'],
   ['antigravity', 'Antigravity'],
+  ['dun', 'Dun'],
   ['owner', '站长'],
 ];
+let tdCustomAssignees = [];
+const tdAssigneeList = () => {
+  const seen = new Set(TD_ASSIGNEES.map(([k]) => k));
+  const extra = tdCustomAssignees.filter(([k]) => k && !seen.has(k));
+  return [...TD_ASSIGNEES, ...extra];
+};
 const tdAssigneeKey = (x) => x.dispatch?.assignee || x.assignee || 'owner';
 const tdAssigneeLabel = (x) => x.dispatch?.assignee_label || x.assignee_label || '站长';
 const tdCat = (x) => TD_CATS.some(([k]) => k === x.category?.key) ? x.category : { key: 'devin', label: '手动阻塞', reason: '待核对派单信息' };
@@ -1947,7 +1954,7 @@ const tdEditForm = (x) => {
   const wk = d.wait_kind || x.wait_kind || 'none';
   return `<details class="td-edit-fold"><summary>编辑派单 / 等待 / 记录收到回复</summary>
     <form class="td-edit-grid" data-td-edit-form="${esc(x.id)}">
-      <label>负责人<select name="assignee">${TD_ASSIGNEES.slice(1).map(([k, n]) => `<option value="${k}"${ak === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label>负责人<select name="assignee">${tdAssigneeList().slice(1).map(([k, n]) => `<option value="${esc(k)}"${ak === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
       <label>等待类型<select name="wait_kind">
         <option value="none"${wk === 'none' ? ' selected' : ''}>无等待</option>
         <option value="data"${wk === 'data' ? ' selected' : ''}>等数据</option>
@@ -1993,6 +2000,9 @@ async function renderTodos() {
 
 function paintTodoPage(o = state.overview) {
   const t = o.todos;
+  tdCustomAssignees = Array.isArray(o.taskAgents)
+    ? o.taskAgents.filter((a) => a && !a.builtin && typeof a.key === 'string' && typeof a.label === 'string').map((a) => [a.key, a.label])
+    : [];
   const T = state.td;
   const all = [...t.overdue, ...t.today, ...t.upcoming, ...t.undated];
   const asks = t.proposed || [];
@@ -2083,9 +2093,9 @@ function paintTodoPage(o = state.overview) {
   }).join('');
   const seg = `<div class="seg" role="group" aria-label="看哪一类">${[['all', '全部'], ...TD_CATS.filter(([k]) => groups[k].length).map(([k, n]) => [k, `${n} ${groups[k].length}`])]
     .map(([k, n]) => `<button data-td-sec="${k}"${T.sec === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)}</button>`).join('')}</div>`;
-  const asgSeg = `<div class="seg" role="group" aria-label="按负责人筛选">${TD_ASSIGNEES.map(([k, n]) => {
+  const asgSeg = `<div class="seg" role="group" aria-label="按负责人筛选">${tdAssigneeList().map(([k, n]) => {
     const cnt = k === 'all' ? all.length + asks.length : [...asks, ...all].filter((x) => tdAssigneeKey(x) === k).length;
-    return `<button data-td-asg="${k}"${(T.asg || 'all') === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)} ${cnt}</button>`;
+    return `<button data-td-asg="${esc(k)}"${(T.asg || 'all') === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)} ${cnt}</button>`;
   }).join('')}</div>`;
   const pjChip = T.pj ? `<button type="button" class="od-fc" data-td-pj="${esc(T.pj)}">只看 ${esc(T.pj)}<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
   const whoChip = T.who ? `<button type="button" class="od-fc" data-td-who>只看${esc(PJ_WHO[T.who])}的<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';

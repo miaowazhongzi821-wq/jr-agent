@@ -20,9 +20,11 @@
 
 - **只读队列**：`list_ops_work` 新增 `task_queue`、`tasks_total`，支持可选参数 `assignee`、`actionable_only`、`task_limit`；`list_site_work` 返回共享结构化任务摘要（绝不泄露私有 `context` / `[dot-op:...]` / `repo`）。
 - **提议字段**：`propose_followup` 新增可选 `assignee`、`blocked_by`、`wait_kind`、`next_check_at`、`wait_event`、`next_action`（不传时兼容旧幂等摘要）。
-- **原子生命周期**：新增 `dispatch_followup`（仅对完成 `DOT_MCP_ACTOR_MAP` 独立 `principal.id` 映射的 Muse 角色 `huangdou` / `landun`（`contribute` 或 `write`）与技术角色 `antigravity`（仅 `write`）注册）：
+- **原子生命周期**：`dispatch_followup` 支持以下动作：
   - `action`: `claim` | `review` | `block` | `defer` | `release` | `signal_reply`
-  - **身份绑定**：服务端必须通过环境变量 `DOT_MCP_ACTOR_MAP`（JSON，如 `{"<token-uuid>":"huangdou"}`）将 `mcp-tokens.sqlite` 的独立 `principal.id` 精确绑定到 `huangdou` / `landun` / `antigravity`。旧主令牌、未映射令牌、`read`、`dun`、`owner` 以及仅有 `contribute` 权限的 `antigravity` 均不注册 `dispatch_followup`，且禁止通过显示名猜测或传 `actor` 替身越权。
+  - **身份绑定与授权（双模式兼容）**：
+    - **独立授权模式（v1.0.28 起推荐）**：令牌在后台直接绑定所属 Agent（内置 `huangdou` / `landun` / `antigravity` / `dun` 或后台新建自定义 Agent），按 `tasks.claim`（`claim`/`release`）与 `tasks.report`（`review`/`block`/`defer`/`signal_reply`）独立授予动作级权限，Bearer 与 URL 模式共用同一套权限模型。
+    - **旧版环境变量模式（向后兼容）**：未升级为独立授权的旧令牌仍受 `DOT_MCP_ACTOR_MAP`（JSON，如 `{"<token-uuid>":"huangdou"}`）绑定，仅对已映射的 `huangdou` / `landun`（`contribute`/`write`）与 `antigravity`（`write`）开放；旧主令牌、未映射令牌、`read`、未升级的 `dun` 与 `owner` 均不注册 `dispatch_followup`，且禁止通过显示名猜测或传 `actor` 替身越权。
   - **租约保护**：`claim` 返回 `claim_id`（历史仅保存不可逆指纹，同 `op_key` 同参数仅在当前本人同一代尚未过期的有效租约内返回原 `claim_id`，过期/释放/重领后拒绝）；后续 `review` / `block` / `defer` / `release` 必须带匹配且未过期的 `claim_id`，过期结果会被拒绝。
   - **不可自批/关单**：`review` 仅将任务置为待验收（`maybe_done`），仍需人工确认关闭；提议者与受让人不可互相或自行批复/打回。
 
@@ -45,3 +47,4 @@ JOT_DATA=/path/to/data node scripts/migrate-task-dispatch.mjs --plan /path/to/di
 - **黄豆儿**：关注 `huangdou` + `agent_execute` + `actionable=true` 队列，逐件领取执行。
 - **蓝墩儿**：关注 `landun` + `agent_execute` + `actionable=true` 队列，逐件领取执行。
 - **Antigravity**：按需只读巡检 `antigravity` 技术待办。
+- **Dun / 自定义独立 Agent**：显式指派给 `dun` 或后台新建自定义 `agent_*` 标识的待办才会进入其 `actionable` 队列；不自动抢占旧卡。可在任务中心按负责人筛选与指派。

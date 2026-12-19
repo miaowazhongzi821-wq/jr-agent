@@ -7,6 +7,7 @@ import { redact } from './redact.mjs';
 import { withFileLock } from './tasks.mjs';
 import { opsSites } from '../integrations/dot-mcp/ops-ledger.mjs';
 import { effectiveWorkspaceEnv } from '../integrations/dot-mcp/workspace-settings.mjs';
+import { isValidAgentKey } from '../integrations/dot-mcp/mcp-policy.mjs';
 
 export const KEYWORD_STATUSES = Object.freeze([
   'discovered',
@@ -448,6 +449,19 @@ function normalizeActor(actor) {
   if (!isPlainObject(actor)) {
     throw forbidden('必须显式提供有效的 actor { id, role }', 'forbidden_role');
   }
+  if (actor.managed === true && typeof actor.agentKey === 'string' && isValidAgentKey(actor.agentKey)) {
+    const name = cleanText(actor.name || actor.agentKey, 'actor.name', { required: true, max: 32 });
+    return {
+      id: actor.agentKey,
+      tokenId: typeof actor.tokenId === 'string' && actor.tokenId.trim() ? actor.tokenId.trim().slice(0, 64) : null,
+      role: 'agent',
+      name,
+      allowDiscover: Boolean(actor.allowDiscover),
+      allowSeoReview: Boolean(actor.allowSeoReview),
+      allowQaReview: Boolean(actor.allowQaReview),
+      allowReview: Boolean(actor.allowSeoReview || actor.allowQaReview),
+    };
+  }
   const roleRaw = typeof actor.role === 'string' ? actor.role.trim().toLowerCase() : '';
   if (!ACTOR_ROLE_SET.has(roleRaw)) {
     throw forbidden('无权执行该操作：actor.role 仅允许 dun、huangdou、landun 或 owner', 'forbidden_role');
@@ -455,9 +469,68 @@ function normalizeActor(actor) {
   const id = cleanText(actor.id, 'actor.id', { required: true, max: 64 });
   return {
     id,
+    tokenId: null,
     role: roleRaw,
     name: ROLE_DISPLAY[roleRaw],
+    allowDiscover: roleRaw === 'dun' || roleRaw === 'owner',
+    allowSeoReview: roleRaw === 'huangdou',
+    allowQaReview: roleRaw === 'landun',
+    allowReview: roleRaw === 'huangdou' || roleRaw === 'landun',
   };
+}
+
+function displayActorName(role, by) {
+  if (role === 'agent' && typeof by === 'string' && by.trim()) {
+    return by.trim().slice(0, 32);
+  }
+  return displayRoleName(role || by);
+}
+
+function resolveStageForActor(item, who) {
+  if (who.role === 'huangdou' || who.role === 'landun') {
+    const ok = who.role === 'huangdou'
+      ? item.next_owner === 'huangdou' && HUANGDOU_CLAIM_STATUSES.has(item.status)
+      : item.next_owner === 'landun' && LANDUN_CLAIM_STATUSES.has(item.status);
+    if (!ok) throw forbidden('当前阶段或角色无权操作该新词', 'forbidden_stage_role');
+    return who.role;
+  }
+  if (who.role === 'agent') {
+    if (item.next_owner === 'huangdou' && HUANGDOU_CLAIM_STATUSES.has(item.status)) {
+      if (!who.allowSeoReview) throw forbidden('当前策略未授予 SEO 阶段复核权限', 'forbidden_stage_role');
+      return 'huangdou';
+    }
+    if (item.next_owner === 'landun' && LANDUN_CLAIM_STATUSES.has(item.status)) {
+      if (!who.allowQaReview) throw forbidden('当前策略未授予产品 QA 阶段复核权限', 'forbidden_stage_role');
+      return 'landun';
+    }
+    throw forbidden('当前阶段无权领取或复核该新词', 'forbidden_stage_role');
+  }
+  throw forbidden('当前角色或阶段无权领取该新词', 'forbidden_stage_role');
+}
+
+function isSameActorIdentity(who, recordId, recordRole, recordAgentKey = null, recordTokenId = null) {
+  if (recordId && (recordId === who.id || (who.tokenId && recordId === who.tokenId))) return true;
+  if (who.tokenId && recordTokenId && recordTokenId === who.tokenId) return true;
+  if (recordAgentKey && (recordAgentKey === who.id || (who.role !== 'agent' && recordAgentKey === who.role))) return true;
+  if (who.role === 'agent' && recordRole && recordRole === who.id) return true;
+  return false;
+}
+
+function assertNotCrossStageSameAgent(item, who, stage, currentEpoch = item.reopen_epoch || 0) {
+  if (isSameActorIdentity(who, item.discovered_by_id, item.discovered_by_role, item.discovered_by_agent_key, item.discovered_by_token_id)) {
+    throw forbidden('禁止发现者自领自审自己发现的新词', 'self_review_forbidden');
+  }
+  const oppositeStage = stage === 'landun' ? 'huangdou' : (stage === 'huangdou' ? 'landun' : '');
+  if (oppositeStage) {
+    const sameRoundOtherStageByMe = (item.reviews || []).some((r) =>
+      (r.reopen_epoch || 0) === currentEpoch &&
+      isSameActorIdentity(who, r.by_id, r.by_role, r.by_agent_key, r.by_token_id) &&
+      (r.by_stage === oppositeStage || r.by_role === oppositeStage),
+    );
+    if (sameRoundOtherStageByMe) {
+      throw forbidden('同一 Agent 不能同时包办 SEO 复核与产品 QA 两个独立环节', 'cross_stage_self_review_forbidden');
+    }
+  }
 }
 
 /** Map internal role or display name to the fixed public role display name. */
@@ -636,7 +709,7 @@ function sanitizeClaim(claim, nowMs = Date.now()) {
   const active = isClaimActive(claim, nowMs) ? claim : null;
   if (!active) return null;
   return {
-    by: displayRoleName(active.by_role || active.by),
+    by: displayActorName(active.by_role, active.by),
     claimed_at: active.claimed_at,
     expires_at: active.expires_at,
   };
@@ -646,7 +719,7 @@ function sanitizeClaim(claim, nowMs = Date.now()) {
 function sanitizeEvidence(ev, currentEpoch = 0) {
   return {
     id: ev.id,
-    by: displayRoleName(ev.by_role || ev.by),
+    by: displayActorName(ev.by_role, ev.by),
     kind: ev.kind,
     summary: ev.summary,
     url: ev.url || '',
@@ -659,7 +732,7 @@ function sanitizeEvidence(ev, currentEpoch = 0) {
 /** Build sanitized review entry (no by_id, no key, no claim_id, no reopen_epoch). */
 function sanitizeReview(rev, currentEpoch = 0) {
   return {
-    by: displayRoleName(rev.by_role || rev.by),
+    by: displayActorName(rev.by_role, rev.by),
     verdict: rev.verdict,
     seo_class: rev.seo_class,
     reason: rev.reason,
@@ -699,7 +772,7 @@ function sanitizeItem(item, nowMs = Date.now()) {
     intent: item.intent,
     source_url: item.source_url,
     first_seen_at: item.first_seen_at,
-    discovered_by: displayRoleName(item.discovered_by_role || item.discovered_by),
+    discovered_by: displayActorName(item.discovered_by_role, item.discovered_by),
     status: item.status,
     next_owner: item.next_owner,
     seo_class: item.seo_class,
@@ -745,7 +818,14 @@ function assertMatchingActiveClaim(item, who, claimId, nowMs) {
   if (curClaim.by_id !== who.id) {
     throw forbidden('当前租约属于其他成员，无权操作', 'claim_not_owned');
   }
-  if (curClaim.by_role !== who.role || item.next_owner !== who.role) {
+  const claimStage = curClaim.by_stage || curClaim.by_role;
+  const stageAllowed = who.role === 'agent'
+    ? (claimStage === item.next_owner && (
+        (claimStage === 'huangdou' && who.allowSeoReview) ||
+        (claimStage === 'landun' && who.allowQaReview)
+      ))
+    : (curClaim.by_role === who.role && item.next_owner === who.role);
+  if (!stageAllowed) {
     throw forbidden('当前租约角色与操作阶段不匹配，无权操作', 'forbidden_stage_role');
   }
   if (curClaim.claim_id !== claimId) {
@@ -834,8 +914,8 @@ export function discoverKeyword(input, actor, { env = effectiveWorkspaceEnv() } 
   if (!isPlainObject(input)) throw badRequest('请求参数必须是对象');
   assertAllowedKeys(input, DISCOVER_ALLOWED_KEYS);
   const who = normalizeActor(actor);
-  if (who.role !== 'dun' && who.role !== 'owner') {
-    throw forbidden('仅 dun 或 owner 可提交新词发现', 'forbidden_role');
+  if (!who.allowDiscover) {
+    throw forbidden('仅 dun、owner 或已授权发现权限的 Agent 可提交新词发现', 'forbidden_role');
   }
 
   const { raw: keyword, normalized } = normalizeKeywordText(input.keyword);
@@ -898,6 +978,8 @@ export function discoverKeyword(input, actor, { env = effectiveWorkspaceEnv() } 
       discovered_by: who.name,
       discovered_by_role: who.role,
       discovered_by_id: who.id,
+      ...(who.role === 'agent' ? { discovered_by_agent_key: who.id } : {}),
+      ...(who.tokenId ? { discovered_by_token_id: who.tokenId } : {}),
       status: 'discovered',
       next_owner: 'huangdou',
       seo_class: 'unknown',
@@ -982,24 +1064,18 @@ export function claimKeyword(input, actor, { env = effectiveWorkspaceEnv() } = {
     if (TERMINAL_STATUSES.has(item.status)) {
       throw conflict('已终态归档的词不可再领取', 'terminal_status');
     }
-    const canHuangdou = who.role === 'huangdou' && item.next_owner === 'huangdou' && HUANGDOU_CLAIM_STATUSES.has(item.status);
-    const canLandun = who.role === 'landun' && item.next_owner === 'landun' && LANDUN_CLAIM_STATUSES.has(item.status);
-    if (!canHuangdou && !canLandun) {
-      throw forbidden('当前阶段或角色无权领取该新词', 'forbidden_stage_role');
-    }
-    if (item.discovered_by_id === who.id) {
-      throw forbidden('禁止发现者自领自审自己发现的新词', 'self_review_forbidden');
-    }
+    const stage = resolveStageForActor(item, who);
+    assertNotCrossStageSameAgent(item, who, stage);
 
     if (curClaim) {
       if (curClaim.by_id === who.id) {
-        if (curClaim.by_role !== who.role) {
-          throw forbidden('当前租约角色与操作者角色不匹配，无权续领', 'forbidden_stage_role');
+        if ((curClaim.by_stage || curClaim.by_role) !== stage) {
+          throw forbidden('当前租约角色与操作者阶段不匹配，无权续领', 'forbidden_stage_role');
         }
         return {
           item: sanitizeItem(item, nowMs),
           claim: {
-            by: displayRoleName(curClaim.by_role || curClaim.by),
+            by: displayActorName(curClaim.by_role, curClaim.by),
             claimed_at: curClaim.claimed_at,
             expires_at: curClaim.expires_at,
             claim_id: curClaim.claim_id,
@@ -1014,7 +1090,10 @@ export function claimKeyword(input, actor, { env = effectiveWorkspaceEnv() } = {
     const claimObj = {
       by: who.name,
       by_role: who.role,
+      by_stage: stage,
       by_id: who.id,
+      ...(who.role === 'agent' ? { by_agent_key: who.id } : {}),
+      ...(who.tokenId ? { by_token_id: who.tokenId } : {}),
       claim_id: `clm_${crypto.randomBytes(6).toString('hex')}`,
       claimed_at: new Date(nowMs).toISOString(),
       expires_at: new Date(nowMs + ttlMin * 60_000).toISOString(),
@@ -1130,8 +1209,8 @@ export function reviewKeyword(input, actor, { env = effectiveWorkspaceEnv() } = 
   if (!isPlainObject(input)) throw badRequest('请求参数必须是对象');
   assertAllowedKeys(input, REVIEW_ALLOWED_KEYS);
   const who = normalizeActor(actor);
-  if (who.role !== 'huangdou' && who.role !== 'landun') {
-    throw forbidden('仅 huangdou 或 landun 可提交复核结论', 'forbidden_role');
+  if (!who.allowReview) {
+    throw forbidden('仅 huangdou、landun 或已授权复核权限的 Agent 可提交复核结论', 'forbidden_role');
   }
 
   const id = cleanText(input.id, 'id', { required: true, max: 64 });
@@ -1160,22 +1239,25 @@ export function reviewKeyword(input, actor, { env = effectiveWorkspaceEnv() } = 
     const nowMs = Date.now();
     const currentEpoch = item.reopen_epoch || 0;
 
-    if (item.discovered_by_id === who.id) {
+    if (isSameActorIdentity(who, item.discovered_by_id, item.discovered_by_role, item.discovered_by_agent_key, item.discovered_by_token_id)) {
       throw forbidden('不能自审自己发现的新词', 'self_review_forbidden');
     }
-
-    const effectiveSeoClass = who.role === 'landun' ? item.seo_class : requestedSeoClass;
 
     const dup = (item.reviews || []).find((r) => r.key === key);
     if (dup) {
       if ((dup.reopen_epoch || 0) !== currentEpoch) {
         throw conflict('旧轮次复核 key 不能在重开后复用推进', 'stale_reopen_epoch');
       }
+      const dupStage = dup.by_stage || dup.by_role || who.role;
+      if ((dupStage === 'huangdou' && !who.allowSeoReview) || (dupStage === 'landun' && !who.allowQaReview)) {
+        throw forbidden('当前权限无权执行该阶段复核', 'forbidden_stage_role');
+      }
+      const dupSeoClass = dupStage === 'landun' ? dup.seo_class : requestedSeoClass;
       const same =
-        dup.by_id === who.id &&
+        isSameActorIdentity(who, dup.by_id, dup.by_role, dup.by_agent_key, dup.by_token_id) &&
         dup.claim_id === claimId &&
         dup.verdict === verdict &&
-        dup.seo_class === effectiveSeoClass &&
+        dup.seo_class === dupSeoClass &&
         dup.reason === reason &&
         (dup.evidence_url || '') === evidenceUrl &&
         sameMetrics(dup.metrics, metrics);
@@ -1183,16 +1265,21 @@ export function reviewKeyword(input, actor, { env = effectiveWorkspaceEnv() } = 
       throw conflict('相同复核 key 已存在且结论不一致', 'review_key_conflict');
     }
 
+    const stage = resolveStageForActor(item, who);
+    assertNotCrossStageSameAgent(item, who, stage, currentEpoch);
+
+    const effectiveSeoClass = stage === 'landun' ? item.seo_class : requestedSeoClass;
+
     assertMatchingActiveClaim(item, who, claimId, nowMs);
 
-    if (who.role === 'huangdou') {
+    if (stage === 'huangdou') {
       if (item.next_owner !== 'huangdou' || !HUANGDOU_CLAIM_STATUSES.has(item.status)) {
         throw forbidden('当前状态不允许 huangdou 提交复核', 'forbidden_stage_role');
       }
       if (!HUANGDOU_VERDICTS.has(verdict)) {
         throw forbidden('huangdou 不能直接跳过产品实测提交 to_owner，仅允许 pass_to_qa、need_more_evidence 或 reject_candidate', 'forbidden_verdict');
       }
-    } else if (who.role === 'landun') {
+    } else if (stage === 'landun') {
       if (item.next_owner !== 'landun' || !LANDUN_CLAIM_STATUSES.has(item.status)) {
         throw forbidden('当前状态不允许 landun 提交复核', 'forbidden_stage_role');
       }
@@ -1204,7 +1291,7 @@ export function reviewKeyword(input, actor, { env = effectiveWorkspaceEnv() } = 
       }
     }
 
-    if (who.role === 'huangdou' && (effectiveSeoClass === 'a_fresh' || effectiveSeoClass === 'b_aged')) {
+    if (stage === 'huangdou' && (effectiveSeoClass === 'a_fresh' || effectiveSeoClass === 'b_aged')) {
       const roundEvs = (item.evidence || []).filter(
         (e) => (e.reopen_epoch || 0) === currentEpoch && e.claim_id === claimId && e.by_id === who.id,
       );
@@ -1256,7 +1343,10 @@ export function reviewKeyword(input, actor, { env = effectiveWorkspaceEnv() } = 
       key,
       by: who.name,
       by_role: who.role,
+      by_stage: stage,
       by_id: who.id,
+      ...(who.role === 'agent' ? { by_agent_key: who.id } : {}),
+      ...(who.tokenId ? { by_token_id: who.tokenId } : {}),
       claim_id: claimId,
       reopen_epoch: currentEpoch,
       verdict,
@@ -1266,7 +1356,7 @@ export function reviewKeyword(input, actor, { env = effectiveWorkspaceEnv() } = 
       ...(evidenceUrl ? { evidence_url: evidenceUrl } : {}),
       created_at: now,
     };
-    const nextSeoClass = who.role === 'landun' ? item.seo_class : effectiveSeoClass;
+    const nextSeoClass = stage === 'landun' ? item.seo_class : effectiveSeoClass;
 
     const updated = {
       ...item,

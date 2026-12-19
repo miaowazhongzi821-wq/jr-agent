@@ -13,7 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { ASSIGNEES, WAIT_KINDS, buildDispatch, normalizeCheckAt } from './task-dispatch.mjs';
+import { ASSIGNEES, WAIT_KINDS, buildDispatch, normalizeCheckAt, isValidAssignee } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -120,9 +120,9 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     project: fields.project || null,
     kind: KINDS.includes(fields.kind) ? fields.kind : null,
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
-    assignee: ASSIGNEES.includes(fields.assignee) ? fields.assignee : null,
+    assignee: isValidAssignee(fields.assignee) ? fields.assignee : null,
     blocked_by: fields.blocked_by === 'owner' ? 'owner' : null,
-    ...(new Set(['huangdou', 'landun', 'antigravity', 'dun']).has(fields.proposed_by) ? { proposed_by: fields.proposed_by } : {}),
+    ...(isValidAssignee(fields.proposed_by) && fields.proposed_by !== 'owner' ? { proposed_by: fields.proposed_by } : {}),
     complexity: COMPLEXITIES.includes(fields.complexity) ? fields.complexity : null,
     status: fields.status || 'open',
     where: fields.where || null,
@@ -258,10 +258,10 @@ export const TODO_CATEGORIES = [
   ['maybe_done', '待验收'],
   ['devin', '手动阻塞'],
 ];
-export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null } = {}) {
+export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null, customLabels = null } = {}) {
   const cx = complexity || todoComplexity(t);
   const rd = r || readiness(t, { now });
-  return buildDispatch(t, { now, complexity: cx, readiness: rd });
+  return buildDispatch(t, { now, complexity: cx, readiness: rd, customLabels });
 }
 export function todoCategory(t, r = readiness(t), now = new Date()) {
   const d = buildDispatch(t, { now, complexity: todoComplexity(t), readiness: r });
@@ -468,7 +468,7 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         patch.executor = empty ? null : v;
         break;
       case 'assignee':
-        if (!empty && !ASSIGNEES.includes(v)) throw bad(`assignee 只能是 ${ASSIGNEES.join(' / ')}`);
+        if (!empty && !isValidAssignee(v)) throw bad(`assignee 只能是 ${ASSIGNEES.join(' / ')} 或已登记的自定义 Agent`);
         patch.assignee = empty ? null : v;
         break;
       case 'blocked_by':

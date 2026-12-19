@@ -272,6 +272,153 @@ test('registerKeywordPoolTools + InMemoryTransport end-to-end multi-role workflo
   await runMultiRoleAssertions({ dun, hd, ld, rd }, dir);
 });
 
+test('managed policy Dun URL + custom Agent: cross-stage anti-self-review without spoofing', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Requires POSIX 0600; run on Linux');
+    return;
+  }
+
+  const { createMcpAgent } = await import('./mcp-tokens.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inf-kw-managed-'));
+  const customAgent = createMcpAgent({ label: '独立研究员', roleSummary: '外链与复核' }, { JOT_DATA: dir });
+
+  const dunUrlTok = createMcpToken({
+    name: 'Dun 综合',
+    agentKey: 'dun',
+    transport: 'url',
+    capabilities: ['keywords.read', 'keywords.discover', 'keywords.review.seo', 'keywords.review.qa'],
+  }, { JOT_DATA: dir });
+  const dunBackupTok = createMcpToken({
+    name: 'Dun 第二把',
+    agentKey: 'dun',
+    transport: 'bearer',
+    capabilities: ['keywords.read', 'keywords.review.seo', 'keywords.review.qa'],
+  }, { JOT_DATA: dir });
+  const customTok = createMcpToken({
+    name: '研究员令牌',
+    agentKey: customAgent.key,
+    transport: 'bearer',
+    capabilities: ['keywords.read', 'keywords.discover', 'keywords.review.seo', 'keywords.review.qa'],
+  }, { JOT_DATA: dir });
+
+  const port = await freePort();
+  const child = await startMcpProcess({
+    JOT_DATA: dir,
+    DOT_MCP_PORT: String(port),
+    DOT_MCP_TOKEN: '',
+  });
+
+  const mcpUrl = `http://127.0.0.1:${port}/mcp`;
+  const clients = [];
+  t.after(async () => {
+    for (const c of clients) await c.close().catch(() => {});
+    await stopChild(child);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const dunClient = new Client({ name: 'dun-url', version: '1.0.0' });
+  await dunClient.connect(new StreamableHTTPClientTransport(new URL(`${mcpUrl}?token=${dunUrlTok.token}`)));
+  clients.push(dunClient);
+
+  const dunBackup = new Client({ name: 'dun-bearer', version: '1.0.0' });
+  await dunBackup.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), {
+    requestInit: { headers: { Authorization: `Bearer ${dunBackupTok.token}` } },
+  }));
+  clients.push(dunBackup);
+
+  const customClient = new Client({ name: 'custom-agent', version: '1.0.0' });
+  await customClient.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), {
+    requestInit: { headers: { Authorization: `Bearer ${customTok.token}` } },
+  }));
+  clients.push(customClient);
+
+  // 1) Dun 通过 URL 提交新词
+  const discRes = await dunClient.callTool({
+    name: 'discover_keyword',
+    arguments: {
+      keyword: 'cross stage test tool',
+      key: 'mng-disc-1',
+      category: 'tool',
+      intent: 'Test cross-stage review rules',
+      source_url: 'https://example.com/cross-stage-1',
+      evidence_summary: 'Discovered via URL transport',
+    },
+  });
+  assert.equal(discRes.isError, undefined, JSON.stringify(discRes));
+  const kwId = discRes.structuredContent.item.id;
+  assert.equal(discRes.structuredContent.item.discovered_by, 'Dun');
+
+  // 2) Dun 换另一把 token 也不能自审自己发现的词
+  const selfClaim = await dunBackup.callTool({
+    name: 'claim_keyword',
+    arguments: { id: kwId },
+  });
+  assert.equal(selfClaim.isError, true);
+  assert.match(selfClaim.content[0].text, /self_review_forbidden/);
+
+  // 3) 自定义 Agent 领取并完成 SEO 复核 (pass_to_qa)
+  const seoClaim = await customClient.callTool({ name: 'claim_keyword', arguments: { id: kwId } });
+  assert.equal(seoClaim.isError, undefined, JSON.stringify(seoClaim));
+  const seoCid = seoClaim.structuredContent.claim.claim_id;
+  const seoRev = await customClient.callTool({
+    name: 'review_keyword',
+    arguments: {
+      id: kwId,
+      claim_id: seoCid,
+      key: 'mng-seo-1',
+      verdict: 'pass_to_qa',
+      seo_class: 'a_fresh',
+      reason: 'A fresh SERP verified',
+      evidence_url: 'https://example.com/serp-proof',
+      metrics: { new_pages_90d: 7, rd_0_5_count: 8, fresh_low_rd_count: 7 },
+    },
+  });
+  assert.equal(seoRev.isError, undefined, JSON.stringify(seoRev));
+  assert.equal(seoRev.structuredContent.item.status, 'product_qa');
+  assert.equal(seoRev.structuredContent.item.reviews[0].by, '独立研究员');
+
+  // 4) 同一个自定义 Agent 不能包办产品 QA 环节
+  const sameAgentQa = await customClient.callTool({ name: 'claim_keyword', arguments: { id: kwId } });
+  assert.equal(sameAgentQa.isError, true);
+  assert.match(sameAgentQa.content[0].text, /cross_stage_self_review_forbidden/);
+
+  // 5) 自定义 Agent 提交的新词，Dun 可做 SEO 复核并推进，不能跳过限制
+  const customDisc = await customClient.callTool({
+    name: 'discover_keyword',
+    arguments: {
+      keyword: 'dun reviews custom kw',
+      key: 'mng-disc-2',
+      category: 'tool',
+      intent: 'Test Dun reviewing custom agent keyword',
+      source_url: 'https://example.com/cross-stage-2',
+      evidence_summary: 'Custom agent discovery',
+    },
+  });
+  assert.equal(customDisc.isError, undefined);
+  const kwId2 = customDisc.structuredContent.item.id;
+  const dunSeoClaim = await dunClient.callTool({ name: 'claim_keyword', arguments: { id: kwId2 } });
+  assert.equal(dunSeoClaim.isError, undefined, JSON.stringify(dunSeoClaim));
+  const dunSeoArgs = {
+    id: kwId2,
+    claim_id: dunSeoClaim.structuredContent.claim_id,
+    key: 'mng-dun-seo-1',
+    verdict: 'pass_to_qa',
+    seo_class: 'a_fresh',
+    reason: 'Dun SEO review verified fresh SERP',
+    evidence_url: 'https://example.com/dun-seo-proof',
+    metrics: { new_pages_90d: 6, rd_0_5_count: 7, fresh_low_rd_count: 6 },
+  };
+  const dunSeoRev = await dunClient.callTool({ name: 'review_keyword', arguments: dunSeoArgs });
+  assert.equal(dunSeoRev.isError, undefined, JSON.stringify(dunSeoRev));
+  assert.equal(dunSeoRev.structuredContent.item.status, 'product_qa');
+  const dunSeoReplay = await dunClient.callTool({ name: 'review_keyword', arguments: dunSeoArgs });
+  assert.equal(dunSeoReplay.isError, undefined);
+  assert.equal(dunSeoReplay.structuredContent.duplicate, true);
+  const dunCrossQa = await dunBackupClient.callTool({ name: 'claim_keyword', arguments: { id: kwId2 } });
+  assert.equal(dunCrossQa.isError, true);
+  assert.match(dunCrossQa.content[0].text, /cross_stage_self_review_forbidden/);
+});
+
 test('unmapped master token does not expose keyword pool tools via real MCP SDK', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inf-kw-master-'));
   const masterToken = `test_master_${randomBytes(18).toString('hex')}`;

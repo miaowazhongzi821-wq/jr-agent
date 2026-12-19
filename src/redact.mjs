@@ -45,6 +45,7 @@ const TOKEN_PATTERNS = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
   /\bBasic\s+[A-Za-z0-9+/]{16,}={0,2}/g,
   /\binf_dot\.[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, // Dot 专用 URL 令牌
+  /\binf_[A-Za-z0-9_-]{32,80}(?![A-Za-z0-9_-])/g, // inf MCP Bearer 令牌
   /(?<=\bhttps?:\/\/)[A-Za-z0-9]{24,}(?=@)/g, // 网址里只有用户名的密钥（Sentry DSN 这类）
 ];
 
