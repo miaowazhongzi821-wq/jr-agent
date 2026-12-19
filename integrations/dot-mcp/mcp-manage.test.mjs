@@ -47,12 +47,12 @@ test('轮换令牌保留地址；换地址不给新令牌被拒；删除生效',
   assert.equal(effectiveWorkspaceEnv(env).DOT_MCP_INTEGRATIONS_JSON, undefined);
 });
 
-test('连接清单含 GFS 主/wiki、inf 自身与集成，不带明文', t => {
+test('连接清单只含 inf 自身与集成（GFS 不在此重复），不带明文', t => {
   const env = envFor(t);
   saveWorkspaceSettings({ integrations:{ items:[
     { id:'x', label:'X', type:'other', url:'https://x.example.com/mcp', token:'dummy-x-credential' } ] } }, env);
   const list = listMcpConnections(effectiveWorkspaceEnv(env));
-  assert.deepEqual(list.map(c => c.key), ['gfs:main', 'gfs:wiki', 'self', 'integration:x']);
+  assert.deepEqual(list.map(c => c.key), ['self', 'integration:x']);
   assert.ok(list.every(c => c.tokenConfigured));
   assert.ok(!JSON.stringify(list).includes('credential'));
   assert.equal(readWorkspaceSettings(env).integrations[0].host, 'x.example.com');
@@ -62,8 +62,11 @@ test('连接测试：self 看令牌、未知 key 报错、401 报授权失败', 
   const env = envFor(t);
   assert.equal((await testMcpConnection('self', { env })).status, 'ok');
   assert.equal((await testMcpConnection('nope', { env })).reason, 'unknown_connection');
-  const denied = await testMcpConnection('gfs:wiki', { env },
+  saveWorkspaceSettings({ integrations:{ items:[
+    { id:'y', label:'Y', url:'https://y.example.com/mcp', token:'dummy-y-credential' } ] } }, env);
+  const denied = await testMcpConnection('integration:y', { env: effectiveWorkspaceEnv(env) },
     { fetch: async () => new Response('no', { status: 401 }) });
+  assert.equal((await testMcpConnection('gfs:wiki', { env })).reason, 'unknown_connection');
   assert.equal(denied.status, 'error');
   assert.equal(denied.reason, 'authorization_failed');
 });

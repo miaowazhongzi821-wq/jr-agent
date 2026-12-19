@@ -275,7 +275,7 @@
 <div class="save"><button type="submit">保存</button><p role="status" id="ws-status-mcp"></p></div>
 </form></section>
 <section id="ws-mcp-manage" role="tabpanel" aria-labelledby="ws-tab-mcp-manage" hidden><h2>MCP 管理</h2>
-<p class="hint">这里统一看已连接的 MCP：GFS 引擎、inf 自身 MCP 和你添加的集成。令牌保存后不显示原值，只能替换（轮换）或清除。</p>
+<p class="hint">这里管 inf 自身 MCP 的接入和你添加的外部集成。GFS 引擎在「GFS 连接」页管理。令牌保存后不显示原值，只能替换（轮换）或清除。</p>
 <div class="ws-mcp-guide">
 <h3>其他 agent 怎么接入 inf</h3>
 <ol>
@@ -299,7 +299,7 @@
 <form id="ws-form-mcp-manage">
 <label>名称<input id="ws-int-label" maxlength="60" placeholder="例如 哥飞工具箱"></label>
 <label>标识（英文小写）<input id="ws-int-id" pattern="[a-z][a-z0-9_-]{0,31}" placeholder="webcafe"></label>
-<label>类型<select id="ws-int-type"><option value="mcp">通用 MCP</option><option value="gfs">GFS 引擎</option><option value="other">其他</option></select></label>
+<label>类型<select id="ws-int-type"><option value="mcp">通用 MCP</option><option value="other">其他</option></select></label>
 <label>HTTPS MCP 地址<input id="ws-int-url" type="url" placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false"></label>
 <label>令牌<input id="ws-int-token" type="password" autocomplete="new-password" spellcheck="false"></label>
 <p class="hint">新集成请填全四项。轮换已有集成的令牌：填相同标识和新令牌，地址可留空；改地址必须同时给新令牌。</p>

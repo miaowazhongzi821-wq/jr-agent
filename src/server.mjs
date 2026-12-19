@@ -1309,7 +1309,7 @@ const server = http.createServer(async (req, res) => {
       const {readWorkspaceSettings,saveWorkspaceSettings} = await import('../integrations/dot-mcp/workspace-settings.mjs');
       const result = req.method === 'POST'
         ? saveWorkspaceSettings(await readJson(req, 64*1024)) : readWorkspaceSettings();
-      // MCP 管理清单（GFS 引擎/inf 自身/通用集成，不带令牌明文）
+      // MCP 管理清单（inf 自身/通用集成，不带令牌明文；GFS 在 GFS 连接页）
       let mcpConnections;
       try { mcpConnections = (await import('../integrations/dot-mcp/mcp-manage.mjs')).listMcpConnections(); } catch {}
       // 新接引擎/增删选中站：马上拉一轮搜索与 PVUV 归档，新站不用等 6 小时那轮

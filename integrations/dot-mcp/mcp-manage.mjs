@@ -1,10 +1,10 @@
-// MCP 管理：把已连接的 MCP（GFS 主引擎/额外引擎、inf 自身 MCP、通用集成）列成一张清单，
+// MCP 管理：只列 inf 自身 MCP 与通用外部集成（GFS 引擎在「GFS 连接」页管理，不在此重复），
 // 并提供连接测试（initialize + tools/list）。令牌只在服务端内存里用，任何输出都不带明文，
 // 地址只回主机名。存储在 workspace-settings 的 0600 sqlite 里（见 workspace-settings.mjs）。
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
-import { gfsInstances, publicGfsFetch } from './gfs-portfolio.mjs';
+import { publicGfsFetch } from './gfs-portfolio.mjs';
 
 const hostOf = url => { try { return new URL(url).host; } catch { return ''; } };
 const parseList = raw => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -12,10 +12,6 @@ const parseList = raw => { try { const v = JSON.parse(raw || '[]'); return Array
 /** 全部连接（不带令牌/完整地址）：key 供测试接口定位，kind 区分来源。 */
 export function listMcpConnections(env = effectiveWorkspaceEnv()) {
   const out = [];
-  for (const inst of gfsInstances(env)) {
-    out.push({ key: 'gfs:' + inst.id, label: 'GFS · ' + inst.label, kind: 'gfs',
-      host: hostOf(inst.url), tokenConfigured: !!(inst.token || inst.tokenFile) });
-  }
   out.push({ key: 'self', label: 'inf 自身 MCP（外部 agent 接入）', kind: 'self', host: '',
     tokenConfigured: typeof env.DOT_MCP_TOKEN === 'string' && env.DOT_MCP_TOKEN.length >= 32 });
   for (const x of parseList(env.DOT_MCP_INTEGRATIONS_JSON)) {
@@ -30,10 +26,6 @@ export function listMcpConnections(env = effectiveWorkspaceEnv()) {
 function resolveTarget(key, env) {
   if (key === 'self') return { self: true };
   if (typeof key !== 'string') return null;
-  if (key.startsWith('gfs:')) {
-    const inst = gfsInstances(env).find(x => x.id === key.slice(4));
-    return inst ? { url: inst.url, token: inst.token, tokenFile: inst.tokenFile } : null;
-  }
   if (key.startsWith('integration:')) {
     const x = parseList(env.DOT_MCP_INTEGRATIONS_JSON).find(y => y && y.id === key.slice(12));
     return x ? { url: x.url, token: x.token } : null;
