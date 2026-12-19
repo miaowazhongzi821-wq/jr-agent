@@ -115,7 +115,7 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     JOT_CONNECT_SYNC: '0',
     DOT_MCP_PORT: String(port),
     DOT_MCP_TOKEN: masterToken,
-    DOT_OPS_SITES_JSON: JSON.stringify([{ domain: 'example.com', label: 'Example Tool' }]),
+    DOT_OPS_SITES_JSON: JSON.stringify([{ engineId: 'eng_test1', siteId: 's_test1', domain: 'example.com', label: 'Example Tool' }]),
     DOT_MCP_ACTOR_MAP: actorMap,
   });
   t.after(() => {
@@ -171,7 +171,7 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     name: 'dispatch_followup',
     arguments: { site: 'example.com', task_id: hdTask.id, action: 'claim', op_key: 'hd-claim-1' },
   });
-  assert.equal(claimRes.isError, undefined);
+  assert.equal(claimRes.isError, undefined, JSON.stringify(claimRes));
   const claimId = claimRes.structuredContent.claim_id;
   assert.match(claimId, /^clm_[a-f0-9]{12}$/);
 
@@ -184,7 +184,7 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     name: 'dispatch_followup',
     arguments: { site: 'example.com', task_id: hdTask.id, action: 'review', op_key: 'hd-rev-1', claim_id: claimId, evidence: '已完成索引核查，待站长验收' },
   });
-  assert.equal(revRes.isError, undefined);
+  assert.equal(revRes.isError, undefined, JSON.stringify(revRes));
   assert.equal(revRes.structuredContent.task.dispatch_state, 'maybe_done');
   assert.equal(revRes.structuredContent.claim_id, null);
 });
