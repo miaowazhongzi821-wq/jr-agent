@@ -76,6 +76,7 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   const { addProject } = await import('../../src/projects.mjs');
   const { createTask } = await import('../../src/tasks.mjs');
   ensureDirs();
+  addProject({ name: 'IRMAA Calc' });
   addProject({ name: 'Example Tool' });
 
   const hdTask = createTask({
