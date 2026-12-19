@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { get as httpGet } from 'node:http';
 import { resolve, join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -106,13 +107,77 @@ function config(env) {
   const exchange = env.JOT_UPDATE_EXCHANGE ?? '/run/jot-update';
   const stateDir = env.JOT_UPDATE_HOST_STATE ?? '/var/lib/jot-update';
   const project = env.JOT_UPDATE_COMPOSE_PROJECT;
+  const relaySocket = env.JR_RELAY_SOCKET ? String(env.JR_RELAY_SOCKET) : '';
+  const relayHost = env.JR_RELAY_HOST ? String(env.JR_RELAY_HOST).trim() : 'localhost';
   let files;
   try { files = JSON.parse(env.JOT_UPDATE_COMPOSE_FILES_JSON ?? 'null'); } catch {}
   if (![exchange,stateDir].every(x => typeof x==='string' && isAbsolute(x)) ||
       (resolve(exchange) === resolve(stateDir) || resolve(stateDir).startsWith(resolve(exchange) + '/')) ||
       !match(project,/^[a-z0-9][a-z0-9_-]{0,62}$/) || !Array.isArray(files) || !files.length || files.length>8 ||
       files.some(f => typeof f !== 'string' || !isAbsolute(f) || /[\r\n\0]/.test(f))) fail('invalid_host_configuration');
-  return {exchange,stateDir,project,files};
+  if (relaySocket && (!isAbsolute(relaySocket) || /[\r\n\0]/.test(relaySocket))) fail('invalid_host_configuration');
+  if (relaySocket && (!relayHost || relayHost.length > 253 || /[\s\r\n\0/]/.test(relayHost))) fail('invalid_host_configuration');
+  return {exchange,stateDir,project,files,relaySocket:relaySocket||null,relayHost};
+}
+function checkSameFiles(paths, files, stateDir, persistentOverride) {
+  if (typeof paths !== 'string') return false;
+  const actual = paths.split(',');
+  const suffix = actual.length === files.length + 1 ? actual.pop() : null;
+  return actual.length === files.length && actual.every((p,i)=>p===files[i]) &&
+    (!suffix || suffix === persistentOverride ||
+      (suffix.startsWith(stateDir+'/backup-') && /\/(?:candidate|previous)\.compose\.json$/.test(suffix)));
+}
+function probeRelaySocket(socketPath, hostHeader) {
+  return new Promise((resolveProbe, rejectProbe) => {
+    const req = httpGet({
+      socketPath,
+      path: '/healthz',
+      headers: { Host: hostHeader || 'localhost', Accept: 'application/json' },
+      timeout: 5000,
+    }, res => {
+      const chunks = [];
+      let bytes = 0;
+      res.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > 4096) { req.destroy(); rejectProbe(new UpdateError('relay_health_failed')); }
+        else chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (res.statusCode !== 200) return rejectProbe(new UpdateError('relay_health_failed'));
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (parsed?.ok !== true) return rejectProbe(new UpdateError('relay_health_failed'));
+          resolveProbe({ ok: true, status: 200 });
+        } catch {
+          rejectProbe(new UpdateError('relay_health_failed'));
+        }
+      });
+      res.on('error', () => rejectProbe(new UpdateError('relay_health_failed')));
+    });
+    req.on('timeout', () => { req.destroy(); rejectProbe(new UpdateError('relay_health_failed')); });
+    req.on('error', () => rejectProbe(new UpdateError('relay_health_failed')));
+  });
+}
+async function verifyRelay(run, base, project, uiId, relaySocket, relayHost, probeRelay = probeRelaySocket) {
+  const id = (await run([...base,'ps','--status','running','-q','ui-relay'],15000)).trim();
+  if (!match(id,/^[0-9a-f]{12,64}$/)) fail('relay_missing');
+  const inspect = JSON.parse(await run(['inspect',id],15000));
+  if (!Array.isArray(inspect) || inspect.length !== 1) fail('relay_missing');
+  const relay = inspect[0];
+  if (relay?.Config?.Labels?.['com.docker.compose.project'] !== project ||
+      relay.Config.Labels['com.docker.compose.service'] !== 'ui-relay' ||
+      relay?.State?.Running !== true ||
+      relay.State.Health?.Status !== 'healthy' ||
+      relay.HostConfig?.NetworkMode !== 'container:' + uiId) {
+    fail('relay_wrong_namespace');
+  }
+  try {
+    const res = await probeRelay(relaySocket, relayHost);
+    if (!res || res.ok !== true) fail('relay_health_failed');
+  } catch {
+    fail('relay_health_failed');
+  }
+  return { id: relay.Id, files: relay.Config.Labels['com.docker.compose.project.config_files'], health: relay.State.Health.Status };
 }
 function liveService(item, project, service) {
   const mounts = item?.Mounts?.filter(m => m.Destination === '/var/lib/jr-agent');
@@ -150,8 +215,82 @@ async function imageMeta(run, ref, digestExpected) {
 function overrides(serviceToImage) {
   return { services: Object.fromEntries(Object.entries(serviceToImage).map(([name,image]) => [name,{image}])) };
 }
-export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globalThis.fetch } = {}) {
-  const {exchange,stateDir,project,files} = config(env);
+export async function inspectInstallation({ env=process.env, run=runDocker, fetcher=globalThis.fetch, probeRelay=probeRelaySocket } = {}) {
+  const {exchange,stateDir,project,files,relaySocket,relayHost} = config(env);
+  const persistentOverride = join(stateDir,'current-image.compose.json');
+  const base = ['compose','--project-name',project,'--profile','mcp',...files.flatMap(f=>['--file',f])];
+  let receiptState = null;
+  let receiptMessage = null;
+  let hasLock = false;
+  let hasRequest = false;
+  try {
+    const r = JSON.parse(await fs.readFile(join(stateDir,'terminal-receipt.json'),'utf8'));
+    receiptState = typeof r?.state === 'string' ? r.state : null;
+    receiptMessage = typeof r?.message === 'string' ? r.message : null;
+  } catch {}
+  try { await fs.lstat(join(stateDir,'lock')); hasLock = true; } catch {}
+  try { await fs.lstat(join(exchange,'requests','request.json')); hasRequest = true; } catch {}
+  try {
+    const installed = await identify(run,base,project);
+    const services = Object.keys(installed);
+    if (relaySocket && !installed.mcp) fail('mcp_not_running');
+    if (Object.values(installed).some(x=>!checkSameFiles(x.files,files,stateDir,persistentOverride))) fail('unsafe_compose_config');
+    let relayInfo = null;
+    if (relaySocket) {
+      relayInfo = await verifyRelay(run,base,project,installed.ui.id,relaySocket,relayHost,probeRelay);
+      if (!checkSameFiles(relayInfo.files,files,stateDir,persistentOverride)) fail('unsafe_compose_config');
+    }
+    const oldMeta = await Promise.all(services.map(service=>imageMeta(run,installed[service].image)));
+    if (oldMeta.some((img,i)=>img.id!==installed[services[i]].image)) fail('unsafe_image_metadata');
+    if (oldMeta.some(img => img.format !== String(schema) &&
+        !(env.JOT_UPDATE_ALLOW_UNLABELED_BASELINE === '1' && img.format == null && img.version == null))) {
+      fail('installed_data_format_unverified');
+    }
+    if (new Set(oldMeta.map(x=>x.version ?? null)).size!==1) fail('mixed_installed_versions');
+    const current = match(oldMeta[0].version,versionPattern) ? oldMeta[0].version : 'local';
+    if (current==='local' && oldMeta[0].version!=null && oldMeta[0].version!=='local') fail('installed_version_unverified');
+    const writersSet = new Set((await run(['ps','--filter','volume='+installed.ui.volume,'--no-trunc','--quiet'],15000)).split(/\s+/).filter(Boolean));
+    const writersOk = writersSet.size === services.length && services.every(s=>writersSet.has(installed[s].id));
+    let latest = null;
+    let discoverError = null;
+    try { latest = await discover(fetcher); } catch (e) { discoverError = safe(e); }
+    const ord = v => v.slice(1).split('.').reduce((x,c)=>x*1000000n+BigInt(c),0n);
+    const available = latest ? (current==='local' || ord(latest.version) > ord(current)) : false;
+    return {
+      ok: writersOk && !discoverError,
+      relayMode: Boolean(relaySocket),
+      relayOk: relaySocket ? Boolean(relayInfo) : null,
+      current,
+      latest,
+      available,
+      writersCount: writersSet.size,
+      writersOk,
+      hasLock,
+      hasRequest,
+      receiptState,
+      receiptMessage,
+      error: !writersOk ? 'other_volume_writers_running' : discoverError,
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      relayMode: Boolean(relaySocket),
+      relayOk: relaySocket ? false : null,
+      current: null,
+      latest: null,
+      available: false,
+      writersCount: null,
+      writersOk: false,
+      hasLock,
+      hasRequest,
+      receiptState,
+      receiptMessage,
+      error: safe(e),
+    };
+  }
+}
+export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globalThis.fetch, probeRelay=probeRelaySocket } = {}) {
+  const {exchange,stateDir,project,files,relaySocket,relayHost} = config(env);
   await privateDir(stateDir);
   const statusDir = join(exchange,'status');
   const requestFile = join(exchange,'requests','request.json');
@@ -184,15 +323,12 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
     if (!receipt) await status('checking');
     const installed = await identify(run,base,project);
     const services = Object.keys(installed);
-    const sameFiles = paths => {
-      if (typeof paths !== 'string') return false;
-      const actual = paths.split(',');
-      const suffix = actual.length === files.length + 1 ? actual.pop() : null;
-      return actual.length === files.length && actual.every((p,i)=>p===files[i]) &&
-        (!suffix || suffix === persistentOverride ||
-          (suffix.startsWith(stateDir+'/backup-') && /\/(?:candidate|previous)\.compose\.json$/.test(suffix)));
-    };
-    if (Object.values(installed).some(x=>!sameFiles(x.files))) fail('unsafe_compose_config');
+    if (relaySocket && !installed.mcp) fail('mcp_not_running');
+    if (Object.values(installed).some(x=>!checkSameFiles(x.files,files,stateDir,persistentOverride))) fail('unsafe_compose_config');
+    if (relaySocket) {
+      const relayInfo = await verifyRelay(run,base,project,installed.ui.id,relaySocket,relayHost,probeRelay);
+      if (!checkSameFiles(relayInfo.files,files,stateDir,persistentOverride)) fail('unsafe_compose_config');
+    }
     const oldMeta = await Promise.all(services.map(service=>imageMeta(run,installed[service].image)));
     if (oldMeta.some((img,i)=>img.id!==installed[services[i]].image)) fail('unsafe_image_metadata');
     if (oldMeta.some(img => img.format !== String(schema) &&
@@ -242,17 +378,26 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
     await atomic(oldOverride,overrides(Object.fromEntries(services.map(s=>[s,installed[s].image]))),0o600);
     await atomic(nextOverride,overrides(Object.fromEntries(services.map(s=>[s,candidate]))),0o600);
     // Keep the exact deployment configuration and data. No down, rm, volume restore or prune.
-    const launch = override=>run([...base,'--file',override,'up','-d','--no-build','--no-deps','--pull','never','--wait','--wait-timeout','120',...services],135000);
+    const launch = async override => {
+      await run([...base,'--file',override,'up','-d','--no-build','--no-deps','--pull','never','--wait','--wait-timeout','120',...services],135000);
+      if (relaySocket) {
+        await run([...base,'--file',override,'up','-d','--no-build','--no-deps','--pull','never','--force-recreate','--wait','--wait-timeout','65','ui-relay'],80000);
+        const active = await identify(run,base,project);
+        await verifyRelay(run,base,project,active.ui.id,relaySocket,relayHost,probeRelay);
+      }
+    };
     const check = async expected=>{
       const rows=await identify(run,base,project);
       for(const service of services) if (rows[service]?.image!==expected[service] || rows[service].volume!==installed[service].volume || rows[service].health!=='healthy') fail('service_verification_failed');
+      if (relaySocket) await verifyRelay(run,base,project,rows.ui.id,relaySocket,relayHost,probeRelay);
     };
     const writers = async () => new Set((await run(['ps','--filter','volume='+installed.ui.volume,'--no-trunc','--quiet'],15000)).split(/\s+/).filter(Boolean));
     const before = await writers();
     if (before.size !== services.length || services.some(s=>!before.has(installed[s].id))) fail('other_volume_writers_running');
     const previousVersion = current;
     try {
-      await run([...base,'stop','--timeout','25',...services],45000);
+      const stopTargets = relaySocket ? ['ui-relay',...services] : services;
+      await run([...base,'stop','--timeout','25',...stopTargets],45000);
       if ((await writers()).size) fail('other_volume_writers_running');
       await run(['cp',installed.ui.id+':/var/lib/jr-agent/.',snapshotDir],180000);
       await fs.writeFile(join(backup,'snapshot-complete'),new Date().toISOString()+'\n',{flag:'wx',mode:0o600});
@@ -274,7 +419,18 @@ export async function hostUpdate({ env=process.env, run=runDocker, fetcher=globa
   finally { await fs.rmdir(lock).catch(() => {}); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  hostUpdate().then(result=> {
-    if (result.state==='failed' || result.state==='rolled_back') process.exitCode=1;
-  }).catch(e=>{ console.error(safe(e)); process.exitCode=1; });
+  const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === '--check-only') {
+    inspectInstallation().then(result => {
+      console.log(JSON.stringify(result));
+      if (!result.ok) process.exitCode = 1;
+    }).catch(e => { console.error(safe(e)); process.exitCode = 1; });
+  } else if (args.length === 0) {
+    hostUpdate().then(result => {
+      if (result.state==='failed' || result.state==='rolled_back') process.exitCode=1;
+    }).catch(e => { console.error(safe(e)); process.exitCode=1; });
+  } else {
+    console.error('invalid_arguments');
+    process.exitCode = 2;
+  }
 }
