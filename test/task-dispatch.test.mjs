@@ -219,8 +219,10 @@ test('边界回归：租约不泄漏、scopeGuard 锁内拒绝、signal_reply �
   const t = createTask({
     title: '核查 example.com 索引',
     project: 'Alpha Calc',
+    executor: 'agent',
     assignee: 'huangdou',
     wait_kind: 'none',
+    where: 'https://example.com/',
     done_when: '核查完成',
   }, { now });
 
@@ -248,8 +250,10 @@ test('边界回归：租约不泄漏、scopeGuard 锁内拒绝、signal_reply �
   const tr = createTask({
     title: '跟进外链回信',
     project: 'Alpha Calc',
+    executor: 'agent',
     assignee: 'landun',
     wait_kind: 'reply',
+    where: 'https://example.com/',
     next_check_at: '2026-12-19T09:50:00+08:00',
   }, { now });
   const cr = dispatchTask(tr.id, 'claim', { actor: 'landun', opKey: 'op-lr-1', hours: 1, now });

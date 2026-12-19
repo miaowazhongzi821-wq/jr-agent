@@ -91,7 +91,7 @@ function validateTarget(t, item) {
     return `站点/项目不匹配（期望含 "${scopeHint}"，实际 "${scope.trim()}"）`;
   }
   if (t.assignee || t.wait_kind || t.next_check_at || t.wait_until || t.wait_event || t.next_action || t.reply_at || t.blocked_by || t.blocked_reason) {
-    return `已有派单或等待字段（assignee=${t.assignee || ''} wait_kind=${t.wait_kind || ''} next_check_at=${t.next_check_at || ''}）`;
+    return `已有派单字段（assignee=${t.assignee || ''} wait_kind=${t.wait_kind || ''} next_check_at=${t.next_check_at || ''}）`;
   }
   return null;
 }
