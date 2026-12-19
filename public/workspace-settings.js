@@ -222,6 +222,11 @@ $('copy-token').addEventListener('click',async () => {
   try { await navigator.clipboard.writeText(secret); say('mcp-notice','待保存的新令牌已复制。请只粘贴到可信的客户端配置中。'); }
   catch { $('mcp-secret').focus(); $('mcp-secret').select(); say('mcp-notice','剪贴板不可用，请在令牌框中手动复制。'); }
 });
+$('mcp-copy-config')?.addEventListener('click',async () => {
+  const text = $('mcp-config')?.textContent || '';
+  try { await navigator.clipboard.writeText(text); say('mcp-copy-status','已复制，把令牌占位换成你保存的令牌。'); }
+  catch { say('mcp-copy-status','剪贴板不可用，请手动选中配置复制。'); }
+});
 $('add-site').addEventListener('click',() => {
   const domain = trim('domain').toLowerCase();
   const s = {engineId:trim('engine'),siteId:trim('site'),domain,label:trim('label')};
