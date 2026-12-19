@@ -277,15 +277,23 @@
 <p class="hint">给每个 agent 单独生成一把：只读的只能看数据，可写的还能写台账、提待办。明文只在生成时显示一次，丢了就吊销重发；哪把泄露吊销哪把，不影响其他 agent。</p>
 <div id="ws-mcp-tokens"></div>
 <div id="ws-tok-created" class="ws-mcp-guide" hidden>
-<h3>新令牌已生成，只显示这一次</h3>
-<p class="hint">复制后贴进那个 agent 的 MCP 配置，关掉这页就再也看不到明文。</p>
+<h3 id="ws-tok-created-title">新令牌已生成，只显示这一次</h3>
+<p id="ws-tok-created-hint" class="hint">复制后贴进那个 agent 的 MCP 配置，关掉这页就再也看不到明文。</p>
 <pre id="ws-tok-plain"></pre>
-<div class="actions"><button id="ws-tok-copy" type="button">复制令牌</button><button id="ws-tok-copy-config" type="button">复制完整配置</button><p id="ws-tok-copy-status" role="status" class="hint"></p></div>
+<div class="actions">
+<button id="ws-tok-copy" type="button">复制令牌</button>
+<button id="ws-tok-copy-config" type="button">复制完整配置</button>
+<button id="ws-tok-copy-dot-url" type="button" hidden>复制 Dot 服务器 URL</button>
+<button id="ws-tok-toggle-dot-url" type="button" hidden>显示链接</button>
+<button id="ws-tok-clear" type="button">清除</button>
+<p id="ws-tok-copy-status" role="status" class="hint"></p>
+</div>
 </div>
 <form id="ws-form-mcp-token">
 <div class="grid"><label>名称（给谁用）<input id="ws-tok-name" maxlength="60" placeholder="例如 Claude Code"></label>
-<label>权限<select id="ws-tok-permission"><option value="read">只读（看数据、待办）</option><option value="contribute">协作提议（Muse：可提待办、经验、增长观察）</option><option value="write">可写（还能写台账、审批）</option></select></label>
+<label>权限<select id="ws-tok-permission"><option value="read">只读（看数据、待办）</option><option value="contribute">协作提议（Muse：可提待办、经验、增长观察）</option><option value="write">可写（还能写台账、审批）</option><option value="dun_url">Dot 专用链接（Dun：仅查词和提交新词，限时）</option></select></label>
 <label>有效天数（留空不过期）<input id="ws-tok-days" type="number" min="1" max="3650" placeholder="例如 90"></label></div>
+<p id="ws-tok-dot-hint" class="hint" hidden>Dot 专用链接模式：名称留空默认填 <code>Dun</code>；有效天数留空默认 <code>7</code> 天（仅允许 <code>1–30</code> 天）。该链接等同密码且仅可查询与提交新词（不可接单/看站点/写台账）；请直接复制到 Dot 的「服务器 URL」，身份验证选「无 / No Auth」（不支持 OAuth），切勿发进聊天。</p>
 <div class="save"><button type="submit">生成令牌</button><p role="status" id="ws-status-mcp-token"></p></div>
 </form>
 <h3>主令牌（兼容旧接入）</h3>

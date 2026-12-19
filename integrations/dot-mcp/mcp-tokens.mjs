@@ -49,7 +49,10 @@ function withDb(env, write, cb) {
         created_at TEXT NOT NULL, expires_at TEXT, last_used_at TEXT, revoked_at TEXT) STRICT;
       CREATE TABLE IF NOT EXISTS mcp_token_scopes(
         token_id TEXT PRIMARY KEY,
-        scope TEXT NOT NULL CHECK(scope IN ('contribute'))) STRICT`);
+        scope TEXT NOT NULL CHECK(scope IN ('contribute'))) STRICT;
+      CREATE TABLE IF NOT EXISTS mcp_dot_url_grants(
+        token_id TEXT PRIMARY KEY,
+        role TEXT NOT NULL CHECK(role = 'dun')) STRICT`);
     }
     return cb(db);
   } finally { db.close(); }
@@ -58,6 +61,10 @@ function withDb(env, write, cb) {
 const hasTable = (db, name) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
 const effectivePermission = (db, row) => {
   if (row.permission !== 'read') return row.permission;
+  if (hasTable(db, 'mcp_dot_url_grants')) {
+    const grant = db.prepare('SELECT role FROM mcp_dot_url_grants WHERE token_id=?').get(row.id);
+    if (grant?.role === 'dun') return 'dun_url';
+  }
   if (!hasTable(db, 'mcp_token_scopes')) return 'read';
   const hit = db.prepare('SELECT scope FROM mcp_token_scopes WHERE token_id=?').get(row.id);
   return hit?.scope === 'contribute' ? 'contribute' : 'read';
@@ -86,14 +93,18 @@ export function createMcpToken(input, env = process.env, now = Date.now()) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 60 || /[\x00-\x1f\x7f]/.test(name)) invalid();
   const permission = input.permission === undefined ? 'read' : input.permission;
-  if (!['read', 'contribute', 'write'].includes(permission)) invalid();
+  if (!['read', 'contribute', 'write', 'dun_url'].includes(permission)) invalid();
   let expiresAt = null;
-  if (input.expiresDays !== undefined && input.expiresDays !== null && input.expiresDays !== '') {
+  if (permission === 'dun_url') {
+    const days = (input.expiresDays === undefined || input.expiresDays === null || input.expiresDays === '') ? 7 : input.expiresDays;
+    if (!Number.isInteger(days) || days < 1 || days > 30) invalid();
+    expiresAt = iso(now + days * 86400000);
+  } else if (input.expiresDays !== undefined && input.expiresDays !== null && input.expiresDays !== '') {
     if (!Number.isInteger(input.expiresDays) || input.expiresDays < 1 || input.expiresDays > 3650) invalid();
     expiresAt = iso(now + input.expiresDays * 86400000);
   }
-  const token = 'inf_' + randomBytes(32).toString('base64url');
-  const basePermission = permission === 'contribute' ? 'read' : permission;
+  const token = (permission === 'dun_url' ? 'inf_dot.' : 'inf_') + randomBytes(32).toString('base64url');
+  const basePermission = (permission === 'contribute' || permission === 'dun_url') ? 'read' : permission;
   const row = {
     id: randomUUID(), name, token_hash: hashOf(token), prefix: token.slice(0, 12),
     permission: basePermission, created_at: iso(now), expires_at: expiresAt, last_used_at: null, revoked_at: null,
@@ -108,6 +119,8 @@ export function createMcpToken(input, env = process.env, now = Date.now()) {
         row.permission, row.created_at, row.expires_at, null);
       if (permission === 'contribute') {
         db.prepare('INSERT INTO mcp_token_scopes(token_id,scope) VALUES(?,?)').run(row.id, 'contribute');
+      } else if (permission === 'dun_url') {
+        db.prepare('INSERT INTO mcp_dot_url_grants(token_id,role) VALUES(?,?)').run(row.id, 'dun');
       }
       db.exec('COMMIT');
     } catch (e) {
@@ -132,12 +145,11 @@ export function revokeMcpToken(id, env = process.env, now = Date.now()) {
   });
 }
 
-/**
- * 按明文验一把令牌：命中且未吊销/未过期返回 {id,name,permission}，否则 null。
- * 查的是 sha256 哈希（令牌本身 256 位随机），最后使用时间最多每分钟写一次。
- */
-export function authenticateMcpToken(token, env = process.env, now = Date.now()) {
-  if (typeof token !== 'string' || !/^inf_[A-Za-z0-9_-]{32,80}$/.test(token)) return null;
+function authenticateTokenByMode(token, mode, env = process.env, now = Date.now()) {
+  const formatRe = mode === 'dot_url'
+    ? /^inf_dot\.[A-Za-z0-9_-]{43}$/
+    : /^inf_[A-Za-z0-9_-]{32,80}$/;
+  if (typeof token !== 'string' || !formatRe.test(token)) return null;
   // 还没生成过令牌时不建库，免得公网乱试的请求在数据卷里留文件
   if (typeof env.JOT_DATA !== 'string' || !isAbsolute(env.JOT_DATA) ||
       !existsSync(join(env.JOT_DATA, 'mcp-tokens.sqlite'))) return null;
@@ -145,12 +157,38 @@ export function authenticateMcpToken(token, env = process.env, now = Date.now())
     return withDb(env, true, db => {
       const row = db.prepare('SELECT * FROM mcp_tokens WHERE token_hash=?').get(hashOf(token));
       if (!row || statusOf(row, now) !== 'active') return null;
+      const perm = effectivePermission(db, row);
+      if (mode === 'dot_url') {
+        if (!row.expires_at || !Number.isFinite(Date.parse(row.expires_at))) return null;
+        if (perm !== 'dun_url' || !hasTable(db, 'mcp_dot_url_grants')) return null;
+        const grant = db.prepare('SELECT role FROM mcp_dot_url_grants WHERE token_id=?').get(row.id);
+        if (grant?.role !== 'dun') return null;
+      } else if (perm === 'dun_url') {
+        return null;
+      }
       if (!row.last_used_at || now - Date.parse(row.last_used_at) > 60000) {
         db.prepare('UPDATE mcp_tokens SET last_used_at=? WHERE id=?').run(iso(now), row.id);
       }
-      return { id: row.id, name: row.name, permission: effectivePermission(db, row) };
+      return mode === 'dot_url'
+        ? { id: row.id, name: row.name, permission: 'dun_url', dotUrlRole: 'dun' }
+        : { id: row.id, name: row.name, permission: perm };
     });
   } catch { return null; }
+}
+
+/**
+ * 按明文验一把 Bearer 令牌：命中且未吊销/未过期返回 {id,name,permission}，否则 null。
+ * 拒绝 Dot 专用 URL 令牌走 Bearer。
+ */
+export function authenticateMcpToken(token, env = process.env, now = Date.now()) {
+  return authenticateTokenByMode(token, 'bearer', env, now);
+}
+
+/**
+ * 按明文验一把 Dot 专用 URL 令牌：仅接受 inf_dot.<43位base64url>、有有效期限且有 mcp_dot_url_grants(dun) 授权。
+ */
+export function authenticateDotUrlToken(token, env = process.env, now = Date.now()) {
+  return authenticateTokenByMode(token, 'dot_url', env, now);
 }
 
 /** 还能用的令牌数（MCP 管理清单判断「令牌已配置」用）。 */

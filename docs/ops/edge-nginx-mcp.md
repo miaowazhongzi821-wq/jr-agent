@@ -3,7 +3,10 @@
 2026-12-19 上线。其他 agent 通过域名直连 inf MCP，不再需要 SSH 隧道。
 
 - 公网端点：`https://sea.heimaomi.com/mcp`（Streamable HTTP，只 POST）
-- 鉴权：`Authorization: Bearer <令牌>`，由 MCP 服务本身校验（`integrations/dot-mcp/server.mjs`，常量时间比较）；无令牌/错令牌返回 401。令牌在「设置 → MCP 访问」页设置/轮换，页面不回显原值。
+- 鉴权：
+  - **常规模式**：`Authorization: Bearer <令牌>`，由 MCP 服务本身校验（`integrations/dot-mcp/server.mjs`，常量时间比较）；无令牌/错令牌返回 401。令牌在「设置 → MCP 访问」页设置/轮换，页面不回显原值。
+  - **Dot 专用 URL 令牌模式（`dun_url`）**：针对无法设置自定义请求头的客户端，在「设置 → MCP 访问 → 多把令牌」选择 `Dot 专用链接（Dun）` 生成以 `inf_dot.` 开头的限时令牌（默认 7 天、最长 30 天），接入地址为 `https://sea.heimaomi.com/mcp?token=<inf_dot.令牌>`；边缘 nginx 无 URI 的 `proxy_pass http://127.0.0.1:18876;` 会原样转发 query，服务端立即剥离并仅以固定 `dun` 角色注册 `list_keyword_pool` 与 `discover_keyword`（不支持普通 Bearer/主令牌走 query，也不支持 `dun_url` 令牌走 Bearer 或混用）。
+  - **URL 令牌风险与客户端要求**：URL 查询参数可能留在客户端历史、CDN 或代理错误日志中（边缘主配置已设 `access_log off`），因此必须使用短期可吊销 `dun_url` 专用链接并定期轮换；在 Dot 添加自定义 MCP 时，身份验证应选择「无 / No Auth」（不支持 OAuth 自动发现，如客户端强制仅支持 OAuth 则仍不兼容）。
 - MCP 服务仍只监听 VPS `127.0.0.1:18876`，且只认 `Host: 127.0.0.1:18876`、拒绝带 `Origin` 的请求（防 DNS rebinding）。边缘 nginx 改写 Host、清 Origin 后转发，所以服务代码不用改、本地隧道方式也继续可用。
 
 ## 部署位置

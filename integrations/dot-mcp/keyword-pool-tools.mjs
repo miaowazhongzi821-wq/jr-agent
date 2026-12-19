@@ -114,6 +114,57 @@ const makeSpec = (title, description, inputSchema, readOnlyHint) => ({
   annotations: { readOnlyHint, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 });
 
+function registerKeywordPoolReadTool(mcp, { env, listKeywordPool }) {
+  mcp.registerTool('list_keyword_pool', makeSpec(
+    'List independent new keyword pool',
+    'Read sanitized candidate new keywords across all stages (not bound to existing sites). Supports status, next_owner, q, limit, and offset pagination.',
+    z.object({
+      status: z.enum(['discovered', 'seo_review', 'product_qa', 'owner_review', 'needs_evidence', 'approved_new', 'attached_site', 'rejected']).optional(),
+      next_owner: z.enum(['dun', 'huangdou', 'landun', 'owner']).optional(),
+      q: z.string().trim().max(120).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).max(10000).optional(),
+    }).strict(),
+    true,
+  ), wrapKeywordPoolTool((args) => listKeywordPool(args, { ...(env ? { env } : {}), ownerView: false })));
+}
+
+function registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword }) {
+  mcp.registerTool('discover_keyword', makeSpec(
+    'Submit a newly discovered keyword to the independent pool',
+    'Submit a newly discovered English keyword with public HTTPS source URL and user intent. Deduplicates by normalized keyword + region + lang; rejected keywords cannot be auto-revived without owner reopen.',
+    z.object({
+      keyword: z.string().trim().min(1).max(140),
+      key: extKeyArg,
+      category: z.enum(['game', 'tool', 'meme', 'wiki', 'saas', 'other']).optional(),
+      region: z.string().regex(/^[a-z]{2,3}$/i).optional(),
+      lang: z.string().regex(/^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/i).optional(),
+      intent: z.string().trim().min(1).max(500),
+      source_url: z.string().trim().min(1).max(500),
+      first_seen_at: z.string().trim().min(10).max(32).optional(),
+      evidence_summary: z.string().trim().min(1).max(1200),
+      metrics: metricsSchema,
+    }).strict(),
+    false,
+  ), wrapKeywordPoolTool((args) => discoverKeyword(args, actor, env ? { env } : undefined)));
+}
+
+/**
+ * 仅供服务端校验通过后的 Dot 专用 URL 凭据（dun_url + 数据库 role='dun'）注册受限新词工具：
+ * 固定仅开放 list_keyword_pool 与 discover_keyword，不依赖 DOT_MCP_ACTOR_MAP。
+ */
+export function registerDotUrlKeywordPoolTools(mcp, { principal, env, handlers }) {
+  if (!principal || principal.permission !== 'dun_url' || principal.dotUrlRole !== 'dun') {
+    return { registered: [], actor: null };
+  }
+  const principalId = typeof principal.id === 'string' ? principal.id.trim() : '';
+  if (!principalId) return { registered: [], actor: null };
+  const actor = { id: principalId, role: 'dun' };
+  registerKeywordPoolReadTool(mcp, { env, listKeywordPool: handlers.listKeywordPool });
+  registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword: handlers.discoverKeyword });
+  return { registered: ['list_keyword_pool', 'discover_keyword'], actor };
+}
+
 /**
  * 按认证身份和权限向 McpServer 注册新词情报池工具：
  * - 未在 DOT_MCP_ACTOR_MAP 显式映射者：不注册任何池工具；
@@ -140,41 +191,14 @@ export function registerKeywordPoolTools(mcp, {
     reviewKeyword,
   } = handlers;
 
-  mcp.registerTool('list_keyword_pool', makeSpec(
-    'List independent new keyword pool',
-    'Read sanitized candidate new keywords across all stages (not bound to existing sites). Supports status, next_owner, q, limit, and offset pagination.',
-    z.object({
-      status: z.enum(['discovered', 'seo_review', 'product_qa', 'owner_review', 'needs_evidence', 'approved_new', 'attached_site', 'rejected']).optional(),
-      next_owner: z.enum(['dun', 'huangdou', 'landun', 'owner']).optional(),
-      q: z.string().trim().max(120).optional(),
-      limit: z.number().int().min(1).max(200).optional(),
-      offset: z.number().int().min(0).max(10000).optional(),
-    }).strict(),
-    true,
-  ), wrapKeywordPoolTool((args) => listKeywordPool(args, { ...(env ? { env } : {}), ownerView: false })));
+  registerKeywordPoolReadTool(mcp, { env, listKeywordPool });
   registered.push('list_keyword_pool');
 
   const canMutate = (perm === 'contribute' || perm === 'write') && WRITE_ROLES.has(actor.role);
   if (!canMutate) return { registered, actor };
 
   if (actor.role === 'dun') {
-    mcp.registerTool('discover_keyword', makeSpec(
-      'Submit a newly discovered keyword to the independent pool',
-      'Submit a newly discovered English keyword with public HTTPS source URL and user intent. Deduplicates by normalized keyword + region + lang; rejected keywords cannot be auto-revived without owner reopen.',
-      z.object({
-        keyword: z.string().trim().min(1).max(140),
-        key: extKeyArg,
-        category: z.enum(['game', 'tool', 'meme', 'wiki', 'saas', 'other']).optional(),
-        region: z.string().regex(/^[a-z]{2,3}$/i).optional(),
-        lang: z.string().regex(/^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/i).optional(),
-        intent: z.string().trim().min(1).max(500),
-        source_url: z.string().trim().min(1).max(500),
-        first_seen_at: z.string().trim().min(10).max(32).optional(),
-        evidence_summary: z.string().trim().min(1).max(1200),
-        metrics: metricsSchema,
-      }).strict(),
-      false,
-    ), wrapKeywordPoolTool((args) => discoverKeyword(args, actor, env ? { env } : undefined)));
+    registerKeywordPoolDiscoverTool(mcp, { env, actor, discoverKeyword });
     registered.push('discover_keyword');
     return { registered, actor };
   }

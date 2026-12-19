@@ -163,7 +163,7 @@ function renderTokens(list) {
     const info = el('span'); info.className = 'ws-conn-info';
     const state = t.status === 'revoked' ? '已吊销' : t.status === 'expired' ? '已过期' : '可用';
     info.append(el('strong',str(t.name)),
-      el('small',str(t.prefix) + '… · ' + (t.permission === 'write' ? '可写' : t.permission === 'contribute' ? '协作提议（Muse）' : '只读') + ' · ' + state),
+      el('small',str(t.prefix) + '… · ' + (t.permission === 'write' ? '可写' : t.permission === 'contribute' ? '协作提议（Muse）' : t.permission === 'dun_url' ? 'Dot 专用链接（Dun）' : '只读') + ' · ' + state),
       el('small','创建 ' + tokDate(t.createdAt) + ' · 到期 ' + (t.expiresAt ? tokDate(t.expiresAt) : '不过期')
         + ' · 最后使用 ' + (t.lastUsedAt ? tokDate(t.lastUsedAt) : '还没用过')));
     row.append(info);
@@ -175,6 +175,7 @@ function renderTokens(list) {
         try {
           const r = await call('/api/workspace/mcp-tokens',{method:'POST',
             headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'revoke',id:str(t.id)})});
+          if (createdRecordId && str(t.id) === createdRecordId) clearCreatedToken();
           renderTokens(r.tokens);
           say('status-mcp-token','已吊销。');
         } catch { say('status-mcp-token','吊销失败，请重试。'); revoke.disabled = false; }
@@ -189,34 +190,100 @@ async function loadTokens() {
   catch { const box = $('mcp-tokens'); if (box) { const p = el('p','令牌列表暂时读不到，刷新重试。'); p.className='hint'; box.replaceChildren(p); } }
 }
 let createdToken = '';
+let createdPermission = '';
+let createdRecordId = '';
+let dotUrlRevealed = false;
+let creatingToken = false;
+const dotServerUrlOf = token => 'https://sea.heimaomi.com/mcp?token=' + encodeURIComponent(token);
+function clearCreatedToken() {
+  createdToken = '';
+  createdPermission = '';
+  createdRecordId = '';
+  dotUrlRevealed = false;
+  if ($('tok-plain')) $('tok-plain').textContent = '';
+  if ($('tok-created')) $('tok-created').hidden = true;
+  if ($('tok-copy-status')) say('tok-copy-status', '');
+}
+function renderCreatedToken() {
+  const isDotUrl = createdPermission === 'dun_url';
+  if ($('tok-created-title')) $('tok-created-title').textContent = isDotUrl ? 'Dot 专用链接已生成，仅本次可复制' : '新令牌已生成，只显示这一次';
+  if ($('tok-created-hint')) $('tok-created-hint').textContent = isDotUrl
+    ? '该 URL 等同密码，默认已遮罩。请点击下方「复制 Dot 服务器 URL」贴到 Dot 的「服务器 URL」，身份验证选「无 / No Auth」（不支持 OAuth），用完或离开页面会自动清除。'
+    : '复制后贴进那个 agent 的 MCP 配置，关掉这页就再也看不到明文。';
+  if ($('tok-copy')) $('tok-copy').hidden = isDotUrl;
+  if ($('tok-copy-config')) $('tok-copy-config').hidden = isDotUrl;
+  if ($('tok-copy-dot-url')) $('tok-copy-dot-url').hidden = !isDotUrl;
+  if ($('tok-toggle-dot-url')) {
+    $('tok-toggle-dot-url').hidden = !isDotUrl;
+    $('tok-toggle-dot-url').textContent = dotUrlRevealed ? '隐藏链接' : '显示链接';
+  }
+  if ($('tok-plain')) {
+    if (!createdToken) $('tok-plain').textContent = '';
+    else if (isDotUrl) $('tok-plain').textContent = dotUrlRevealed ? dotServerUrlOf(createdToken) : 'https://sea.heimaomi.com/mcp?token=••••••••（点击“复制 Dot 服务器 URL”使用）';
+    else $('tok-plain').textContent = createdToken;
+  }
+  if ($('tok-created')) $('tok-created').hidden = !createdToken;
+}
+function syncTokPermUi() {
+  const isDotUrl = $('tok-permission')?.value === 'dun_url';
+  if ($('tok-dot-hint')) $('tok-dot-hint').hidden = !isDotUrl;
+  if ($('tok-name')) $('tok-name').placeholder = isDotUrl ? '留空默认 Dun' : '例如 Claude Code';
+  if ($('tok-days')) {
+    $('tok-days').max = isDotUrl ? '30' : '3650';
+    $('tok-days').placeholder = isDotUrl ? '默认 7（1–30 天）' : '例如 90';
+  }
+}
+$('tok-permission')?.addEventListener('change', syncTokPermUi);
+syncTokPermUi();
 $('form-mcp-token')?.addEventListener('submit', async e => {
   e.preventDefault();
-  const name = trim('tok-name'), permission = $('tok-permission').value, days = trim('tok-days');
+  if (creatingToken) return;
+  const permission = $('tok-permission').value;
+  const isDotUrl = permission === 'dun_url';
+  const name = trim('tok-name') || (isDotUrl ? 'Dun' : '');
+  const days = trim('tok-days');
   if (!name) { say('status-mcp-token','请填名称（给谁用）。'); return; }
-  if (days && (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > 3650)) {
-    say('status-mcp-token','有效天数填 1–3650 的整数，或留空不过期。'); return;
+  const maxDays = isDotUrl ? 30 : 3650;
+  if (days && (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > maxDays)) {
+    say('status-mcp-token', isDotUrl ? 'Dot 专用链接有效天数仅允许 1–30 的整数，留空默认 7 天。' : '有效天数填 1–3650 的整数，或留空不过期。'); return;
   }
+  clearCreatedToken();
+  creatingToken = true;
+  const submitBtn = $('form-mcp-token')?.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   say('status-mcp-token','正在生成…');
   try {
     const r = await call('/api/workspace/mcp-tokens',{method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'create',name,permission,...(days ? {expiresDays:Number(days)} : {})})});
+      body:JSON.stringify({action:'create',name,permission,...(days ? {expiresDays:Number(days)} : (isDotUrl ? {expiresDays:7} : {}))})});
     createdToken = str(r.token);
-    $('tok-plain').textContent = createdToken;
-    $('tok-created').hidden = false;
+    createdPermission = str(r.record?.permission) || permission;
+    createdRecordId = str(r.record?.id);
+    dotUrlRevealed = false;
+    renderCreatedToken();
     $('tok-name').value = ''; $('tok-days').value = '';
     renderTokens(r.tokens);
-    say('status-mcp-token','已生成，马上复制上面的明文。');
+    say('status-mcp-token', createdPermission === 'dun_url' ? 'Dot 专用链接已生成，仅限本次复制，切勿发进聊天。' : '已生成，马上复制上面的明文。');
   } catch { say('status-mcp-token','生成失败，请重试。'); }
+  finally { creatingToken = false; if (submitBtn) submitBtn.disabled = false; }
 });
 const copyText = async (text, ok) => {
   try { await navigator.clipboard.writeText(text); say('tok-copy-status',ok); }
-  catch { say('tok-copy-status','剪贴板不可用，请手动选中复制。'); }
+  catch { say('tok-copy-status','剪贴板不可用，请手动点击“显示链接”后复制。'); }
 };
-$('tok-copy')?.addEventListener('click', () => copyText(createdToken,'令牌已复制。'));
-$('tok-copy-config')?.addEventListener('click', () => copyText(JSON.stringify(
+$('tok-copy')?.addEventListener('click', () => createdToken && copyText(createdToken,'令牌已复制。'));
+$('tok-copy-config')?.addEventListener('click', () => createdToken && copyText(JSON.stringify(
   {mcpServers:{'inf-agent':{url:'https://sea.heimaomi.com/mcp',
     headers:{Authorization:'Bearer ' + createdToken}}}}, null, 2),'完整配置已复制，贴进 agent 的 MCP 配置即可。'));
+$('tok-copy-dot-url')?.addEventListener('click', () => createdToken && copyText(dotServerUrlOf(createdToken), 'Dot 服务器 URL 已复制，请贴到 Dot 的服务器 URL（认证选无）。'));
+$('tok-toggle-dot-url')?.addEventListener('click', () => {
+  if (!createdToken || createdPermission !== 'dun_url') return;
+  dotUrlRevealed = !dotUrlRevealed;
+  renderCreatedToken();
+});
+$('tok-clear')?.addEventListener('click', clearCreatedToken);
+window.addEventListener('pagehide', clearCreatedToken);
+window.addEventListener('hashchange', clearCreatedToken);
 for (const module of modules) {
   $('form-'+module)?.addEventListener('input', () => {
     panel.querySelector('#ws-tab-'+module)?.classList.add('dirty');

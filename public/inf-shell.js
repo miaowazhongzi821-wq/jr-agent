@@ -12,7 +12,8 @@
   const PERM_LABEL = {
     read: '只读',
     contribute: '协作提议（Muse）',
-    write: '可写'
+    write: '可写',
+    dun_url: 'Dot 专用链接（Dun）'
   };
 
   function fmtTime(iso) {

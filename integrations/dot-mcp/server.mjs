@@ -5,10 +5,10 @@ import { readArchiveSnapshot, listOpportunities, readSiteSeries, listAlerts, com
 import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
 import { readOpsDashboard, recordOpsEntry, opsSites } from './ops-ledger.mjs';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
-import { authenticateMcpToken } from './mcp-tokens.mjs';
+import { authenticateMcpToken, authenticateDotUrlToken } from './mcp-tokens.mjs';
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import { proposeInfTask, resolveOpsSite } from './inf-proposal.mjs';
-import { registerKeywordPoolTools, resolveKeywordPoolActor } from './keyword-pool-tools.mjs';
+import { registerKeywordPoolTools, registerDotUrlKeywordPoolTools, resolveKeywordPoolActor } from './keyword-pool-tools.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -159,6 +159,14 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   });
   const trustedActorRole = dispatchActor?.role || poolActor?.role || null;
   const mcp = new McpServer({ name: 'jr-agent-irmaa-pilot', version: '0.1.0' });
+  if (principalObj?.permission === 'dun_url' && principalObj?.dotUrlRole === 'dun') {
+    registerDotUrlKeywordPoolTools(mcp, {
+      principal: principalObj,
+      env: effectiveWorkspaceEnv(),
+      handlers: { listKeywordPool, discoverKeyword },
+    });
+    return mcp;
+  }
   mcp.registerTool('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
     z.object({}).strict(), true), wrap(gfsRead(readGfsPortfolio)));
@@ -504,9 +512,16 @@ function auth(req) {
   const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
   return authenticateMcpToken(presented);
 }
-function reject(res, status, error) {
-  if (!res.headersSent) res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
-  res.end(JSON.stringify({error}));
+function reject(res, status, error, headers = {}) {
+  if (!res.headersSent) {
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      ...headers,
+    });
+  }
+  res.end(JSON.stringify({ error }));
 }
 async function body(req) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')) throw Object.assign(new Error(),{status:415});
@@ -518,14 +533,32 @@ async function body(req) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); }
   catch { throw Object.assign(new Error(),{status:400}); }
 }
+const DOT_URL_TARGET_RE = /^\/mcp\?token=(inf_dot\.[A-Za-z0-9_-]{43})$/;
 const httpServer=http.createServer({requestTimeout:10000,headersTimeout:5000},async(req,res)=>{
   if (!allowedHosts.has(req.headers.host) || req.headers.origin) return reject(res,403,'Host or origin denied');
-  if (req.url!=='/mcp') return reject(res,404,'Not found');
-  const principal = auth(req);
-  if (!principal) return reject(res,401,'Unauthorized');
-  if (req.method!=='POST') {res.setHeader('Allow','POST');return reject(res,405,'Method not supported');}
+  const rawUrl = typeof req.url === 'string' ? req.url : '';
+  let principal = null;
+  if (rawUrl === '/mcp') {
+    principal = auth(req);
+    if (!principal) return reject(res,401,'Unauthorized');
+    if (req.method!=='POST') {res.setHeader('Allow','POST');return reject(res,405,'Method not supported');}
+  } else if (rawUrl.startsWith('/mcp?')) {
+    if (typeof req.headers.authorization === 'string' && req.headers.authorization.trim()) {
+      return reject(res,400,'Mixed query token and Authorization header are not allowed');
+    }
+    const m = rawUrl.match(DOT_URL_TARGET_RE);
+    if (!m) return reject(res,400,'Invalid token query parameter');
+    req.url = '/mcp';
+    if (req.method!=='POST') {res.setHeader('Allow','POST');return reject(res,405,'Method not supported');}
+    principal = authenticateDotUrlToken(m[1]);
+    if (!principal) return reject(res,401,'Unauthorized');
+  } else {
+    return reject(res,404,'Not found');
+  }
   let msg;
   try { msg=await body(req); } catch(e) {return reject(res,e.status||400,'Invalid request body');}
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   const mcp=buildServer(principal);
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.once('close',()=>{void mcp.close().catch(()=>{});});
