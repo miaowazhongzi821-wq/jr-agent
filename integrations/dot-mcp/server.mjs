@@ -78,8 +78,16 @@ const summary = t => {
   return {
     id: t.id, title: clean(t.title), status: t.status, due: t.due || null,
     site_domain: t.site_ref?.domain || null,
-    assignee: d.assignee, assignee_label: d.assignee_label, blocked_by: d.blocked_by,
+    proposer: d.proposer, proposer_label: d.proposer_label,
+    assignee: d.assignee, assignee_label: d.assignee_label,
+    owner_assignee: d.owner_assignee, owner_assignee_label: d.owner_assignee_label,
+    review_policy: d.review_policy,
+    reviewer: d.reviewer, reviewer_label: d.reviewer_label,
+    review_id: d.review_id,
+    review_evidence: d.review_evidence ? clean(d.review_evidence) : null,
+    blocked_by: d.blocked_by,
     tag: d.tag, tag_label: d.tag_label, actionable: d.actionable, dispatch_state: d.state,
+    state_label: d.state_label, allowed_actions: d.allowed_actions, next_actor: d.next_actor,
     wait_kind: d.wait_kind, wait_event: d.wait_event ? clean(d.wait_event) : null,
     next_check_at: d.next_check_at, next_check_bj: d.next_check_bj,
     next_action: d.next_action ? clean(d.next_action) : null,
@@ -535,7 +543,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   }));
   if (isManaged ? hasCap('tasks.propose') : canContribute) {
   registerToolGuarded('propose_followup', spec('Propose an IRMAA follow-up for review',
-    'Create only a proposed task awaiting review (the user or an agent can approve/reject it). Never starts an automation, and never replaces an already scheduled follow-up.',
+    'Create a follow-up task. Regular operational tasks proposed by trusted agents open directly; release/change tasks stay proposed for approval.',
     z.object({
       site: siteArg,
       key: extKeyArg,
@@ -545,13 +553,15 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       due: dateArg.optional(),
       assignee: assigneeArg.optional(),
       blocked_by: z.literal('owner').optional(),
+      review_policy: z.enum(['direct', 'release']).optional(),
+      reviewer: assigneeArg.optional(),
       wait_kind: z.enum(['none', 'data', 'reply', 'observe', 'manual']).optional(),
       next_check_at: z.string().trim().max(40).optional(),
       wait_event: z.string().trim().max(300).optional(),
       next_action: z.string().trim().max(300).optional(),
     }).strict(), false), wrap(v => proposeInfTask(v, principalName, { proposedBy: trustedActorRole })));
   registerToolGuarded('note_followup', spec('Note progress on an existing IRMAA follow-up',
-    'Append a note with an optional same-site release record link. Does not change task status or create reminders.',
+    'Append a sanitized evidence or progress note on any authorized-site task (collaborative across agents). Does not change task status or create reminders.',
     z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,
       release_entry_id:z.string().regex(/^\d{8}-\d{6}-[0-9a-f]{4}$/).optional()}).strict(),false),
     wrap(v=>lock(()=>{
@@ -568,18 +578,12 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       let duplicate=false;
       const t=updateTask(v.task_id, t=>{
         if (!projectMatches(t.project,resolved)) throw new Error('The requested task is outside this integration.');
-        if (isManaged) {
-          const assignee = taskDispatch(t).assignee;
-          if (t.proposed_by !== trustedActorRole && assignee !== trustedActorRole) {
-            throw new Error('Managed agent can only note progress on tasks it proposed or is assigned to.');
-          }
-        }
         if (matchesKey(t.context,mark)) {
           if (!t.context.includes(mark)) throw new Error('Operation key already used with a different note.');
           duplicate=true;return false;
         }
         if (t.status==='dropped') throw new Error('The follow-up was cancelled.');
-        t.context=[t.context,`Dot 补充：${msg}\n${mark}`].filter(Boolean).join('\n\n');
+        t.context=[t.context,`${principalName} 补充：${msg}\n${mark}`].filter(Boolean).join('\n\n');
         if (v.release_entry_id) t.sources=[...new Set([...(t.sources||[]),v.release_entry_id])];
       },{by:principalName,what:'MCP added a progress note'});
       return {site:resolved.domain,task:summary(t),duplicate};
@@ -587,14 +591,15 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   }
   if (dispatchActor) {
   const allowedDispatchActions = !isManaged
-    ? ['claim', 'review', 'block', 'defer', 'release', 'signal_reply']
+    ? ['claim', 'complete', 'review', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']
     : [
-        ...(hasCap('tasks.claim') ? ['claim', 'release'] : []),
-        ...(hasCap('tasks.report') ? ['review', 'block', 'defer', 'signal_reply'] : []),
+        ...(hasCap('tasks.claim') ? ['claim', 'release', 'handoff'] : []),
+        ...(hasCap('tasks.report') ? ['complete', 'review', 'block', 'defer', 'schedule', 'signal_reply'] : []),
+        ...(hasCap('tasks.approve') ? ['accept', 'return'] : []),
       ];
   if (allowedDispatchActions.length > 0) {
   registerToolGuarded('dispatch_followup', spec('Atomic agent task lifecycle',
-    'Claim, submit for review with evidence, block, defer with next_check_at, release, or signal reply on an allowlisted task. Bound strictly to authenticated agent identity. Never approves or closes tasks.',
+    'Claim, complete (direct close for regular tasks, review queue for release/change tasks), accept/return independent review, schedule missing check times, handoff, block, defer, release, or signal reply. Bound strictly to authenticated agent identity.',
     z.object({
       site: siteArg,
       task_id: taskIdArg,
@@ -602,6 +607,9 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       op_key: opKey,
       hours: z.number().min(0.25).max(12).optional(),
       claim_id: z.string().regex(/^clm_[a-f0-9]{12}$/).optional(),
+      review_id: z.string().regex(/^rev_[a-f0-9]{12}$/).optional(),
+      to_assignee: z.string().trim().min(1).max(40).optional(),
+      reviewer: z.string().trim().min(1).max(40).optional(),
       evidence: z.string().trim().max(900).optional(),
       reason: z.string().trim().max(500).optional(),
       wait_kind: z.enum(['none', 'data', 'reply', 'observe', 'manual']).optional(),
@@ -617,6 +625,9 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         opKey: v.op_key,
         hours: v.hours ?? 2,
         claimId: v.claim_id || null,
+        reviewId: v.review_id || null,
+        toAssignee: v.to_assignee || null,
+        reviewer: v.reviewer || null,
         evidence: v.evidence ? safe(v.evidence) : null,
         reason: v.reason ? safe(v.reason) : null,
         waitKind: v.wait_kind || null,

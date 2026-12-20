@@ -1,5 +1,6 @@
 // 统一任务派单规则：页面、CLI、MCP 共用同一份判定，不靠各自正则猜或让模型自行口头判断“可执行”。
 // 全部展示与无时区日期默认按 Asia/Shanghai（UTC+8）解释；读操作只做纯计算，绝不写卡或滚动未来日期。
+import crypto from 'node:crypto';
 import { localDate } from './config.mjs';
 import { isValidAgentKey } from '../integrations/dot-mcp/mcp-policy.mjs';
 
@@ -12,6 +13,26 @@ export const ASSIGNEE_CN = {
   owner: '站长',
 };
 export const AGENT_ASSIGNEES = new Set(['huangdou', 'landun', 'antigravity', 'dun']);
+export const REVIEW_POLICIES = ['direct', 'release'];
+export const DEFAULT_REVIEWER = {
+  huangdou: 'landun',
+  landun: 'huangdou',
+  dun: 'landun',
+  antigravity: 'dun',
+};
+export const STATE_LABELS = {
+  ready: '可执行',
+  claimed: '执行中',
+  waiting_data: '等数据',
+  waiting_reply: '等回复',
+  observing: '观察',
+  proposed: '待审批',
+  maybe_done: '待验收',
+  blocked: '阻塞',
+  manual: '阻塞',
+  done: '已完成',
+  dropped: '已取消',
+};
 export const isValidAssignee = (v) => ASSIGNEES.includes(v) || isValidAgentKey(v);
 export const isAgentAssignee = (v) => AGENT_ASSIGNEES.has(v) || isValidAgentKey(v);
 export const assigneeDisplayName = (v, customLabels = null) => {
@@ -21,13 +42,19 @@ export const assigneeDisplayName = (v, customLabels = null) => {
   }
   return isValidAgentKey(v) ? v : ASSIGNEE_CN.owner;
 };
+export const defaultReviewerFor = (executor) => DEFAULT_REVIEWER[executor] || 'landun';
+export const computeReviewId = (maybeDone) => {
+  if (!maybeDone || typeof maybeDone !== 'object') return null;
+  const seed = `${maybeDone.at || ''}|${maybeDone.by || ''}|${maybeDone.evidence || ''}`;
+  return `rev_${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 12)}`;
+};
 export const WAIT_KINDS = ['none', 'data', 'reply', 'observe', 'manual'];
 export const WAIT_KIND_CN = {
   none: '无等待',
   data: '等数据',
   reply: '等回复',
   observe: '观察',
-  manual: '手动阻塞',
+  manual: '阻塞',
 };
 export const DISPATCH_TAG_EXECUTE = 'agent_execute';
 export const DISPATCH_TAG_EXECUTE_CN = '见单即办';
@@ -42,11 +69,15 @@ const DEFAULT_SHIFT_TIME = {
   owner: '09:00:00+08:00',
 };
 
+// 先剔除否定式约束（如“不付款”“无需登录”“禁止充值”），再检测是否确需站长本人介入
+const NEGATED_CONSTRAINT_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需)?\s*(?:付款|付费|买链|充值|收费|互链|登录|扫码|授权|改站|发布|删站|迁移生产)/g;
 const HARD_OWNER_RE = /本人(验证|登录|操作|确认|拍板)|扫码登录|人机验证|CAPTCHA|2FA|二次验证|Google\s*登录|账号密码|付款|付费|买链|充[值费]|授权(?!范围)|OAuth|密钥|Token|Cookie|删站|迁移生产|不可逆/i;
-const SIMPLE_SIGNAL_RE = /内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow|目录|外链|QA|验收/i;
+const RELEASE_POLICY_RE = /(发布|上线|改站|改代码|改配置|部署|推送|提示位置\s*QA|线上验收|v\d+.*(?:验收|QA|发布))/i;
+const SIMPLE_SIGNAL_RE = /内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow|目录|外链|QA|验收|经验|门槛|转录/i;
 const COMPLEX_TECH_RE = /代码|开发|重构|Bug|修复脚本|架构|数据库|迁移|部署|服务器|Docker|容器|MCP|API|索引(异常|消失|归零)|归零|降权|处罚|暴跌/i;
-const LANDUN_RE = /外链|pitch|目录|反链|Product\s*Hunt|QA|验收|货币切换|体验测试|评论|Reddit|回复|邀约|回信|投稿/i;
-const HUANGDOU_RE = /GSC|Bing|PVUV|SEO|曝光|点击|CTR|排名|收录|索引|词|长尾|观察|复测|视频|YouTube|Pinterest|竞品|内容缺口|机会/i;
+const DUN_RE = /新词演练|新需求|病毒趋势|同行外链候选|独立候选研究|竞品发现/i;
+const LANDUN_RE = /外链|pitch|目录|反链|Product\s*Hunt|QA|验收|货币切换|体验测试|评论|Reddit|回复|邀约|回信|投稿|IndieShelf|AIToolIndex|GlobalToolsBox/i;
+const HUANGDOU_RE = /GSC|Bing|PVUV|SEO|曝光|点击|CTR|排名|收录|索引|词|长尾|观察|复测|视频|YouTube|Pinterest|竞品|内容缺口|机会|爬虫/i;
 const DATA_RE = /数据|GSC|Bing|曝光|点击|索引|收录|流量|样本|归档|采集|排名|CTR/i;
 const REPLY_RE = /对方|回复|回信|pitch|审核中|等审核|第三方|外联|投稿|申请.*(批|过)|AdSense.*(审核|过审)/i;
 const OBSERVE_RE = /保护期|观察期|只观察|等数据复测|复测|刚改过|改完.*看数据|14\s*天.*不动|不动.*14\s*天/i;
@@ -100,25 +131,50 @@ export function formatBjTime(raw) {
 }
 
 export function isHardOwnerTask(t) {
-  const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
+  const raw = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
+  const text = raw.replace(NEGATED_CONSTRAINT_RE, '');
   if (t?.kind === 'decide') return true;
   if (t?.owner_required === true) return true;
   if (HARD_OWNER_RE.test(text)) return true;
   return false;
 }
 
+export function resolveReviewPolicy(t) {
+  if (t?.review_policy === 'direct' || t?.review_policy === 'release') {
+    return t.review_policy;
+  }
+  const text = `${t?.title || ''} ${t?.done_when || ''}`;
+  if (RELEASE_POLICY_RE.test(text) && !/不改站|仅整理|只读/.test(text)) {
+    return 'release';
+  }
+  return 'direct';
+}
+
+export function resolveProposer(t, customLabels = null) {
+  const raw = t?.proposed_by || (Array.isArray(t?.log) && t.log[0]?.by) || null;
+  if (!raw) return { key: null, label: '未知' };
+  const s = String(raw).trim();
+  if (s === '我' || s === 'owner') return { key: 'owner', label: '站长' };
+  if (isValidAssignee(s)) return { key: s, label: assigneeDisplayName(s, customLabels) };
+  if (/^huangdou|黄豆/i.test(s)) return { key: 'huangdou', label: '黄豆儿' };
+  if (/^landun|蓝墩/i.test(s)) return { key: 'landun', label: '蓝墩儿' };
+  if (/^dun$/i.test(s)) return { key: 'dun', label: 'Dun' };
+  if (/^antigravity|agy/i.test(s)) return { key: 'antigravity', label: 'Antigravity' };
+  return { key: null, label: s.slice(0, 20) };
+}
+
 export function isSimpleTask(t, complexity) {
   if (t?.complexity === 'simple' || complexity?.key === 'simple') return true;
   const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.done_when || ''}`;
-  return SIMPLE_SIGNAL_RE.test(text) && !HARD_OWNER_RE.test(text);
+  return SIMPLE_SIGNAL_RE.test(text) && !isHardOwnerTask(t);
 }
 
 /**
  * 推导责任人：
- * 1. 卡上显式写了有效 assignee 时优先遵守（硬人工且不是等回复/观察阻塞时仍尊重显式字段，除非仅标简单人工需纠偏）。
+ * 1. 卡上显式写了有效 assignee 时优先遵守。
  * 2. 硬人工/拍板/本人登录授权 -> owner。
- * 3. 旧卡 executor=human 但明确标了简单且非硬人工 -> 路由给对应 agent（不让“简单·agent可做”滞留在手动处理）。
- * 4. 根据内容与项目自动路由 landun / huangdou / antigravity；无明确信号且为旧 human 卡 -> owner。
+ * 3. 旧卡 executor=human 但明确标了简单且非硬人工 -> 路由给对应 agent。
+ * 4. 根据内容与项目自动路由 dun / landun / huangdou / antigravity；无明确信号且为旧 human 卡 -> owner。
  */
 export function resolveAssignee(t, complexity) {
   if (isValidAssignee(t?.assignee)) {
@@ -128,6 +184,7 @@ export function resolveAssignee(t, complexity) {
   if (isHardOwnerTask(t)) return { key: 'owner', explicit: false };
   const simple = isSimpleTask(t, complexity);
   if (t?.executor === 'human' && !simple) return { key: 'owner', explicit: false };
+  if (DUN_RE.test(text) && !LANDUN_RE.test(text)) return { key: 'dun', explicit: false };
   if (LANDUN_RE.test(text)) return { key: 'landun', explicit: false };
   if (COMPLEX_TECH_RE.test(text) && !HUANGDOU_RE.test(text)) return { key: 'antigravity', explicit: false };
   if (HUANGDOU_RE.test(text)) return { key: 'huangdou', explicit: false };
@@ -301,7 +358,31 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   }
 
   const tag = actionable && isAgentAssignee(assignee) ? DISPATCH_TAG_EXECUTE : null;
-  const nextAction = defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue });
+  const proposer = resolveProposer(t, customLabels);
+  const reviewPolicy = resolveReviewPolicy(t);
+  const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
+  const rawReviewer = isValidAssignee(t?.reviewer) && t.reviewer !== (maybeBy || assignee)
+    ? t.reviewer
+    : defaultReviewerFor(maybeBy || assignee);
+  const reviewer = state === 'maybe_done' ? rawReviewer : (isValidAssignee(t?.reviewer) ? t.reviewer : defaultReviewerFor(assignee));
+  const reviewerLabel = assigneeDisplayName(reviewer, customLabels);
+  const effectiveAssignee = state === 'maybe_done' ? reviewer : assignee;
+  const effectiveAssigneeLabel = state === 'maybe_done' ? reviewerLabel : assigneeLabel;
+  const reviewId = state === 'maybe_done' ? (t?.review_id || computeReviewId(t.maybe_done)) : null;
+
+  const needsSchedule = (state === 'waiting_data' || state === 'observing' || state === 'waiting_reply')
+    && (wait.invalidCheckAt || (wait.kind !== 'reply' && !wait.nextCheckAt));
+  const allowedActions = (() => {
+    if (state === 'ready') return ['claim'];
+    if (state === 'claimed') return ['complete', 'review', 'block', 'defer', 'release', 'handoff'];
+    if (state === 'maybe_done') return ['accept', 'return'];
+    if (needsSchedule && isAgentAssignee(assignee)) return ['schedule'];
+    if (state === 'waiting_reply' && isAgentAssignee(assignee) && !replyReceived) return ['signal_reply', 'schedule'];
+    return [];
+  })();
+  const nextAction = state === 'maybe_done'
+    ? `等待 ${reviewerLabel} 独立验收`
+    : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue });
 
   // 统一归组 key（给任务中心 UI 和计数用，确保无矛盾）
   const groupKey = (() => {
@@ -316,15 +397,27 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   })();
 
   return {
-    assignee,
-    assignee_label: assigneeLabel,
+    proposer: proposer.key,
+    proposer_label: proposer.label,
+    assignee: effectiveAssignee,
+    assignee_label: effectiveAssigneeLabel,
+    owner_assignee: assignee,
+    owner_assignee_label: assigneeLabel,
     assignee_explicit: assigneeExplicit,
+    review_policy: reviewPolicy,
+    reviewer: isAgentAssignee(reviewer) ? reviewer : null,
+    reviewer_label: isAgentAssignee(reviewer) ? reviewerLabel : null,
+    review_id: reviewId,
+    review_evidence: state === 'maybe_done' ? cleanText(t?.maybe_done?.evidence, 900) : null,
     blocked_by: t?.blocked_by || (assignee === 'owner' ? 'owner' : null),
     tag,
     tag_label: tag ? DISPATCH_TAG_EXECUTE_CN : null,
     actionable,
     state,
+    state_label: STATE_LABELS[state] || '待处理',
     group_key: groupKey,
+    allowed_actions: allowedActions,
+    next_actor: effectiveAssignee,
     wait_kind: wait.kind,
     wait_kind_label: WAIT_KIND_CN[wait.kind],
     wait_event: wait.event,
@@ -338,18 +431,18 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     claim_until: claimedActive ? (t.claim_until || null) : null,
     claim_until_bj: claimedActive ? formatBjTime(t.claim_until) : null,
     claim_id: claimedActive ? (t.claim_id || null) : null,
-    reason,
+    reason: state === 'maybe_done' ? `待 ${reviewerLabel} 验收` : reason,
     time_zone: DISPATCH_TIME_ZONE,
   };
 }
 
 export const DISPATCH_GROUPS = [
-  ['ready', '可执行', 'good', '见单即办：已指派给对应 Agent，且无等待/阻塞', 'var(--cc3)'],
+  ['ready', '可执行', 'good', '已指派给对应 Agent，且无等待/阻塞', 'var(--cc3)'],
   ['claimed', '执行中', '', 'Agent 已领取且租期未到，勿重复领取', 'var(--cc1)'],
   ['data', '等数据', '', '未到数据检查时间，到点由指定 Agent 复核', 'var(--cc7)'],
   ['external', '等回复', '', '等待外部回复/审核，收到回复或到复查时刻后跟进', 'var(--cc4)'],
   ['observe', '观察', '', '刚改过处于观察期，到点再复测', 'var(--ink-4)'],
   ['proposed', '待审批', 'now', '新提议任务，批准后才会进入可执行队列', 'var(--now)'],
-  ['maybe_done', '待验收', 'now', 'Agent 已提交完成证据，等人工确认关闭', 'var(--now)'],
-  ['devin', '手动阻塞', 'now', '确需站长本人操作/登录/拍板或待补信息', 'var(--now)'],
+  ['maybe_done', '待验收', 'now', '发布/修改已提交证据，等另一位独立验收', 'var(--now)'],
+  ['devin', '阻塞', 'now', '确需站长本人操作/授权或待补信息', 'var(--now)'],
 ];

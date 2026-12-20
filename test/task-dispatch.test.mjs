@@ -279,6 +279,105 @@ test('边界回归：租约不泄漏、scopeGuard 锁内拒绝、signal_reply �
   assert.equal(readTask(tOpen.id).assignee, null);
 });
 
+test('v5 闭环：否定词不误判人工、普通直接结单、发布禁自验、schedule/handoff 与三元组字段', async () => {
+  const { createTask, readTask, taskDispatch, dispatchTask } = await import('../src/tasks.mjs');
+  const now = new Date('2026-12-20T06:00:00Z'); // 北京时间 14:00
+
+  // 1. “不付款、不互链、不加badge”不再误判为站长手动阻塞
+  const tFree = createTask({
+    title: '同行外链候选:IndieShelf免费收录',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    done_when: '核查免费收录；不付款、不互链、不加badge',
+  }, { by: 'landun', now });
+  const dFree = taskDispatch(tFree, { now });
+  assert.equal(dFree.assignee, 'landun');
+  assert.equal(dFree.actionable, true);
+  assert.equal(dFree.state_label, '可执行');
+  assert.equal(dFree.proposer_label, '蓝墩儿');
+
+  // 2. 普通任务 complete 直接关单，无需人工验收
+  const c1 = dispatchTask(tFree.id, 'claim', { actor: 'landun', opKey: 'v5-claim-1', now });
+  const done1 = dispatchTask(tFree.id, 'complete', {
+    actor: 'landun', opKey: 'v5-done-1', claimId: c1.dispatch.claim_id,
+    evidence: '已核实免费提交入口且无互链要求', now,
+  });
+  assert.equal(done1.task.status, 'done');
+  assert.equal(done1.task.done_by, 'landun');
+
+  // 3. 发布/修改任务 complete 转待验收，禁自验，独立复核人可 accept 或 return
+  const tRel = createTask({
+    title: '货币切换仅换符号的提示位置 QA',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    review_policy: 'release',
+    done_when: '核查四币种与窄屏不遮挡',
+  }, { by: 'landun', now });
+  const c2 = dispatchTask(tRel.id, 'claim', { actor: 'landun', opKey: 'v5-claim-2', now });
+  const rev2 = dispatchTask(tRel.id, 'complete', {
+    actor: 'landun', opKey: 'v5-comp-2', claimId: c2.dispatch.claim_id,
+    evidence: '桌面与移动端初检通过', now,
+  });
+  assert.equal(rev2.dispatch.state, 'maybe_done');
+  assert.equal(rev2.dispatch.assignee, 'huangdou');
+  assert.ok(rev2.dispatch.review_id?.startsWith('rev_'));
+
+  assert.throws(() => dispatchTask(tRel.id, 'accept', {
+    actor: 'landun', opKey: 'v5-self-acc', reviewId: rev2.dispatch.review_id, evidence: '自验', now,
+  }), /不能自己验收/);
+
+  const ret2 = dispatchTask(tRel.id, 'return', {
+    actor: 'huangdou', opKey: 'v5-ret-2', reviewId: rev2.dispatch.review_id, reason: '缺少四币种与窄屏截图证据', now,
+  });
+  assert.equal(ret2.dispatch.state, 'ready');
+  assert.equal(ret2.dispatch.assignee, 'landun');
+
+  const c3 = dispatchTask(tRel.id, 'claim', { actor: 'landun', opKey: 'v5-claim-3', now });
+  const rev3 = dispatchTask(tRel.id, 'complete', {
+    actor: 'landun', opKey: 'v5-comp-3', claimId: c3.dispatch.claim_id,
+    evidence: '已补齐四币种与 390px 截图证据', now,
+  });
+  const acc3 = dispatchTask(tRel.id, 'accept', {
+    actor: 'huangdou', opKey: 'v5-acc-3', reviewId: rev3.dispatch.review_id,
+    evidence: '独立复核四币种与窄屏全部通过', now,
+  });
+  assert.equal(acc3.task.status, 'done');
+  assert.equal(acc3.task.reviewed_by, 'huangdou');
+
+  // 4. schedule 补齐缺失检查时间；handoff 持租约移交
+  const tWait = createTask({
+    title: 'Bing零曝光核查',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    wait_kind: 'data',
+  }, { by: 'huangdou', now });
+  const sch = dispatchTask(tWait.id, 'schedule', {
+    actor: 'huangdou', opKey: 'v5-sch-1', nextCheckAt: '2026-12-25T19:35:00+08:00',
+    waitEvent: 'Bing 归档更新后核查', now,
+  });
+  assert.equal(sch.dispatch.next_check_bj, '2026-12-25 19:35');
+
+  const tMove = createTask({
+    title: '技术代码修复任务',
+    project: 'Alpha Calc',
+    kind: 'do',
+    executor: 'agent',
+    assignee: 'huangdou',
+  }, { by: 'huangdou', now });
+  const cm = dispatchTask(tMove.id, 'claim', { actor: 'huangdou', opKey: 'v5-move-c', now });
+  const hm = dispatchTask(tMove.id, 'handoff', {
+    actor: 'huangdou', opKey: 'v5-move-h', claimId: cm.dispatch.claim_id,
+    toAssignee: 'antigravity', reason: '涉及后端代码修改，交 Antigravity', now,
+  });
+  assert.equal(hm.dispatch.assignee, 'antigravity');
+  assert.equal(readTask(tMove.id).assignee, 'antigravity');
+});
+
 test.after(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });

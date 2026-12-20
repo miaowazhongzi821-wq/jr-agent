@@ -194,6 +194,46 @@ function setCheckedCaps(container, caps) {
   }
 }
 
+function allBusinessCaps() {
+  const presets = rows(tokenCatalog.presets);
+  const allPreset = presets.find(p => p.id === 'all_business');
+  if (allPreset && Array.isArray(allPreset.capabilities) && allPreset.capabilities.length) {
+    return [...new Set(allPreset.capabilities.filter(Boolean))];
+  }
+  if (Array.isArray(tokenCatalog.allCapabilities) && tokenCatalog.allCapabilities.length) {
+    return [...new Set(tokenCatalog.allCapabilities.filter(Boolean))];
+  }
+  const keys = [];
+  for (const group of rows(tokenCatalog.groups)) {
+    for (const item of rows(group.items)) {
+      if (item.key) keys.push(item.key);
+    }
+  }
+  return [...new Set(keys)];
+}
+
+function readonlyCaps() {
+  const ro = rows(tokenCatalog.presets).find(p => p.id === 'readonly');
+  if (ro && Array.isArray(ro.capabilities)) return [...new Set(ro.capabilities.filter(Boolean))];
+  return [];
+}
+
+function describeCapsSelection(selectedCaps) {
+  const all = allBusinessCaps();
+  const total = all.length;
+  const selectedSet = new Set(Array.isArray(selectedCaps) ? selectedCaps.filter(Boolean) : []);
+  const count = selectedSet.size;
+  if (!total) return count ? `已选 ${count} 项` : '未勾选权限';
+  if (count === 0) return `未勾选权限（0/${total} 项）`;
+  const allMatch = all.every(k => selectedSet.has(k)) && count === total;
+  if (allMatch) return `全部业务权限（${count}/${total} 项）`;
+  const ro = readonlyCaps();
+  if (ro.length && ro.length === count && ro.every(k => selectedSet.has(k))) {
+    return `只读（${count}/${total} 项）`;
+  }
+  return `自定义（${count}/${total} 项）`;
+}
+
 function renderCapMatrix(container, selectedCaps = []) {
   if (!container) return;
   container.replaceChildren();
@@ -205,16 +245,52 @@ function renderCapMatrix(container, selectedCaps = []) {
     container.append(p);
     return;
   }
-  const presetRow = el('div');
-  presetRow.className = 'ws-preset-row';
-  for (const preset of presets) {
-    const btn = el('button', preset.label);
-    btn.type = 'button';
-    btn.dataset.preset = preset.id;
-    btn.addEventListener('click', () => setCheckedCaps(container, preset.capabilities));
-    presetRow.append(btn);
+
+  const summaryLine = el('p', '');
+  summaryLine.className = 'hint';
+  const updateSummary = () => {
+    summaryLine.textContent = '当前权限：' + describeCapsSelection(getCheckedCaps(container));
+  };
+
+  const quickRow = el('div');
+  quickRow.className = 'ws-preset-row';
+  const btnAll = el('button', '设为全部业务权限');
+  btnAll.type = 'button';
+  btnAll.dataset.preset = 'all_business';
+  btnAll.addEventListener('click', () => {
+    setCheckedCaps(container, allBusinessCaps());
+    updateSummary();
+  });
+  const btnReadonly = el('button', '设为只读');
+  btnReadonly.type = 'button';
+  btnReadonly.dataset.preset = 'readonly';
+  btnReadonly.addEventListener('click', () => {
+    setCheckedCaps(container, readonlyCaps());
+    updateSummary();
+  });
+  quickRow.append(btnAll, btnReadonly);
+
+  const details = document.createElement('details');
+  details.open = false;
+  const detailsSummary = el('summary', '高级：自定义细化权限（一般不用改）');
+  details.append(detailsSummary);
+
+  const extraPresets = presets.filter(p => p.id !== 'all_business' && p.id !== 'readonly');
+  if (extraPresets.length) {
+    const presetRow = el('div');
+    presetRow.className = 'ws-preset-row';
+    for (const preset of extraPresets) {
+      const btn = el('button', preset.label);
+      btn.type = 'button';
+      btn.dataset.preset = preset.id;
+      btn.addEventListener('click', () => {
+        setCheckedCaps(container, preset.capabilities);
+        updateSummary();
+      });
+      presetRow.append(btn);
+    }
+    details.append(presetRow);
   }
-  container.append(presetRow);
 
   const selectedSet = new Set(Array.isArray(selectedCaps) ? selectedCaps : []);
   for (const group of groups) {
@@ -230,6 +306,7 @@ function renderCapMatrix(container, selectedCaps = []) {
       input.type = 'checkbox';
       input.dataset.cap = item.key;
       input.checked = selectedSet.has(item.key);
+      input.addEventListener('change', updateSummary);
       const span = document.createElement('span');
       const title = el('strong', item.label);
       if (item.risk === 'high') title.className = 'ws-cap-risk';
@@ -244,8 +321,11 @@ function renderCapMatrix(container, selectedCaps = []) {
       grid.append(lbl);
     }
     grp.append(grid);
-    container.append(grp);
+    details.append(grp);
   }
+
+  container.append(summaryLine, quickRow, details);
+  updateSummary();
 }
 
 function renderAgentSelect(selectEl, selectedKey = '') {
@@ -269,7 +349,7 @@ function confirmHighRiskIfNeeded(caps) {
   const high = new Set(Array.isArray(tokenCatalog.highRiskCapabilities) ? tokenCatalog.highRiskCapabilities : []);
   const hit = caps.filter(c => high.has(c));
   if (!hit.length) return true;
-  return confirm('你勾选了高风险权限（审批任务或写入台账/发布记录），确认授予吗？');
+  return confirm('当前权限包含审批任务与发布台账记录权限，确认授予吗？（站点生产发布与高危动作仍保留审批/互验边界）');
 }
 
 function renderAuditBox(container, entries) {
@@ -460,8 +540,8 @@ async function loadTokens() {
     if (data.catalog) tokenCatalog = data.catalog;
     tokenAgents = rows(data.agents);
     renderAgentSelect($('tok-agent'));
-    const readonlyPreset = rows(tokenCatalog.presets).find(p => p.id === 'readonly');
-    renderCapMatrix($('tok-cap-box'), readonlyPreset ? readonlyPreset.capabilities : []);
+    const defaultCaps = allBusinessCaps();
+    renderCapMatrix($('tok-cap-box'), defaultCaps);
     renderTokens(data.tokens);
   }
   catch { const box = $('mcp-tokens'); if (box) { const p = el('p','令牌列表暂时读不到，刷新重试。'); p.className='hint'; box.replaceChildren(p); } }

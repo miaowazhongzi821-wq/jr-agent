@@ -274,7 +274,7 @@
 </form></section>
 <section id="ws-mcp" role="tabpanel" aria-labelledby="ws-tab-mcp" hidden><h2>外部 MCP 访问</h2>
 <h3>多把令牌（身份、连接方式与业务权限独立配置）</h3>
-<p class="hint">先选所属 Agent，再选连接方式（Bearer 请求头 或 URL 链接）并勾选允许调用的业务能力。明文只在生成时显示一次，权限可随时在线调整，实时生效。</p>
+<p class="hint">默认授予全部业务权限，可随时吊销或编辑；站点生产发布与高危动作仍保留审批/互验边界。先选所属 Agent，再选连接方式（Bearer 请求头 或 URL 链接）即可生成，明文只在生成时显示一次。</p>
 <div id="ws-mcp-tokens"></div>
 <div id="ws-tok-created" class="ws-mcp-guide" hidden tabindex="-1">
 <h3 id="ws-tok-created-title">新令牌已生成，只显示这一次</h3>
@@ -311,7 +311,7 @@
 </div>
 <div class="grid"><label>令牌备注名称（留空默认 Agent 名）<input id="ws-tok-name" maxlength="60" placeholder="例如 Dun 主力"></label>
 <label id="ws-tok-days-label">有效天数（留空不过期）<input id="ws-tok-days" type="number" min="1" max="3650" placeholder="例如 90"></label></div>
-<p id="ws-tok-dot-hint" class="hint" hidden>URL 链接模式：有效天数留空默认 <code>7</code> 天（仅允许 <code>1–30</code> 天）。该 URL 等同密码且不支持 OAuth，请在 Dot 中将身份验证选为「无 / No Auth」，切勿发进聊天；其业务权限完全取决于下方勾选。</p>
+<p id="ws-tok-dot-hint" class="hint" hidden>URL 链接模式：有效天数留空默认 <code>7</code> 天（仅允许 <code>1–30</code> 天）。该 URL 等同密码且不支持 OAuth，请在 Dot 中将身份验证选为「无 / No Auth」，切勿发进聊天；其业务权限取决于下方所选权限（可一键设为只读或展开高级自定义）。</p>
 <div id="ws-tok-cap-box" class="ws-cap-panel"></div>
 <p class="hint">注：系统设置与令牌管理、修改或发布生产站点始终不开放给任何 MCP 客户端。</p>
 <div class="save"><button type="submit">生成令牌</button><p role="status" id="ws-status-mcp-token"></p></div>

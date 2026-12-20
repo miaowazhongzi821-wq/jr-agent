@@ -13,7 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { ASSIGNEES, WAIT_KINDS, buildDispatch, normalizeCheckAt, isValidAssignee } from './task-dispatch.mjs';
+import { ASSIGNEES, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, normalizeCheckAt, isValidAssignee, isAgentAssignee, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'proposed_by', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -122,6 +122,8 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
     assignee: isValidAssignee(fields.assignee) ? fields.assignee : null,
     blocked_by: fields.blocked_by === 'owner' ? 'owner' : null,
+    review_policy: REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null,
+    reviewer: isValidAssignee(fields.reviewer) && fields.reviewer !== 'owner' ? fields.reviewer : null,
     ...(isValidAssignee(fields.proposed_by) && fields.proposed_by !== 'owner' ? { proposed_by: fields.proposed_by } : {}),
     complexity: COMPLEXITIES.includes(fields.complexity) ? fields.complexity : null,
     status: fields.status || 'open',
@@ -475,6 +477,14 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && v !== 'owner') throw bad('blocked_by 只能是 owner 或空');
         patch.blocked_by = empty ? null : 'owner';
         break;
+      case 'review_policy':
+        if (!empty && !REVIEW_POLICIES.includes(v)) throw bad(`review_policy 只能是 ${REVIEW_POLICIES.join(' / ')}`);
+        patch.review_policy = empty ? null : v;
+        break;
+      case 'reviewer':
+        if (!empty && (!isValidAssignee(v) || v === 'owner')) throw bad('reviewer 必须是有效的 Agent 标识');
+        patch.reviewer = empty ? null : v;
+        break;
       case 'wait_kind':
         if (!empty && !WAIT_KINDS.includes(v)) throw bad(`wait_kind 只能是 ${WAIT_KINDS.join(' / ')}`);
         patch.wait_kind = empty ? null : v;
@@ -573,14 +583,17 @@ function recordDispatchOp(t, opKey, payloadHash, { at = null, claimDigest: cidDi
 }
 
 /**
- * 面向多 Agent MCP 的原子派单状态机（带文件锁、租约 claim_id 校验、幂等 key、不递归加锁）。
- * action: claim | review | block | defer | release | signal_reply
+ * 面向多 Agent MCP 的原子派单状态机（带文件锁、租约 claim_id / review_id 校验、幂等 key、不递归加锁）。
+ * action: claim | complete | review | accept | return | block | defer | schedule | handoff | release | signal_reply
  */
 export function dispatchTask(id, action, {
   actor,
   opKey,
   hours = 2,
   claimId = null,
+  reviewId = null,
+  toAssignee = null,
+  reviewer = null,
   evidence = null,
   reason = null,
   waitKind = null,
@@ -592,14 +605,27 @@ export function dispatchTask(id, action, {
   now = new Date(),
 } = {}) {
   const act = String(action || '').trim();
-  const validActions = new Set(['claim', 'review', 'block', 'defer', 'release', 'signal_reply']);
+  const validActions = new Set(['claim', 'complete', 'review', 'accept', 'return', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']);
   if (!validActions.has(act)) throw bad(`不支持的派单动作：${act}`);
   const who = line(actor, 40);
   if (!who) throw bad('缺少执行身份 actor');
   const key = line(opKey, 80);
   if (!key || !/^[a-zA-Z0-9_-]{4,80}$/.test(key)) throw bad('op_key 格式无效（4-80 位字母数字 _ -）');
 
-  const payload = { act, who, hours: act === 'claim' ? Number(hours) : null, claimId: claimId || null, evidence: evidence || null, reason: reason || null, waitKind: waitKind || null, nextCheckAt: nextCheckAt || null, waitEvent: waitEvent || null, nextAction: nextAction || null };
+  const payload = {
+    act, who,
+    hours: act === 'claim' ? Number(hours) : null,
+    claimId: claimId || null,
+    reviewId: reviewId || null,
+    toAssignee: toAssignee || null,
+    reviewer: reviewer || null,
+    evidence: evidence || null,
+    reason: reason || null,
+    waitKind: waitKind || null,
+    nextCheckAt: nextCheckAt || null,
+    waitEvent: waitEvent || null,
+    nextAction: nextAction || null,
+  };
   const payloadHash = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
   let duplicate = false;
   let reviewEntryId = null;
@@ -616,7 +642,7 @@ export function dispatchTask(id, action, {
     if (hit) {
       if (hit.hash !== payloadHash) throw bad('同一个 op_key 已被不同参数使用', 409);
       if (act === 'claim') {
-        if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权领取`, 403);
+        if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权领取`, 403);
         if (d.state !== 'claimed' || t.claimed_by !== who || !t.claim_id || !hit.claim_digest || claimDigest(t.claim_id) !== hit.claim_digest) {
           throw bad('原领取租约已失效或已被后续领取替换，请使用新的 op_key 重新领取', 409);
         }
@@ -627,7 +653,7 @@ export function dispatchTask(id, action, {
     }
 
     if (act === 'claim') {
-      if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权领取`, 403);
+      if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权领取`, 403);
       if (d.state === 'claimed') {
         if (t.claimed_by === who && t.claim_id) throw bad('你已持有该任务租约，请勿重复领取；如需新操作请使用当前 claim_id', 409);
         throw bad(`任务已被 ${t.claimed_by || '其他 agent'} 领取，${d.claim_until_bj || '到期'} 前不可抢占`, 409);
@@ -644,8 +670,78 @@ export function dispatchTask(id, action, {
       return;
     }
 
+    if (act === 'schedule') {
+      if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权排期`, 403);
+      if (!['waiting_data', 'observing', 'waiting_reply'].includes(d.state)) {
+        throw bad(`只有等待数据/观察/回复的任务才可执行 schedule，当前为 ${d.state}`, 409);
+      }
+      const norm = normalizeCheckAt(nextCheckAt, { assignee: d.owner_assignee });
+      if (!norm) throw bad('schedule 需要合法的 next_check_at');
+      if (Date.parse(norm) <= now.getTime()) throw bad('schedule 的 next_check_at 必须是未来时间');
+      t.next_check_at = norm;
+      if (waitEvent) t.wait_event = line(waitEvent, 300);
+      if (nextAction) t.next_action = line(nextAction, 300);
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'accept' || act === 'return') {
+      if (d.state !== 'maybe_done' || !t.maybe_done) {
+        throw bad(`只有待验收（maybe_done）的任务才可执行 ${act}`, 409);
+      }
+      const executorWho = t.maybe_done.by || d.owner_assignee;
+      if (!isAdmin && executorWho === who) {
+        throw bad('不能自己验收或退回自己提交的任务', 403);
+      }
+      const curRevId = t.review_id || computeReviewId(t.maybe_done);
+      if (reviewId && curRevId && reviewId !== curRevId) {
+        throw bad('review_id 不匹配或验收单已刷新，拒绝过期结果', 409);
+      }
+      if (!isAdmin && d.reviewer && d.reviewer !== who) {
+        throw bad(`该验收单指派给 ${d.reviewer}，${who} 无权执行 ${act}`, 403);
+      }
+      if (act === 'accept') {
+        const ev = line(evidence, 900);
+        if (!ev || ev.length < 4) throw bad('accept 需要提供至少 4 字独立验收证据 evidence');
+        t.status = 'done';
+        t.done_at = localIso(now);
+        t.done_by = who;
+        t.evidence = `${t.maybe_done.evidence} | 独立验收(${who}): ${ev}`.slice(0, 1200);
+        t.review_decision = 'approve';
+        t.reviewed_by = who;
+        t.reviewed_at = localIso(now);
+        t.review_reason = ev.slice(0, 500);
+        delete t.maybe_done;
+        delete t.review_id;
+        delete t.claimed_by;
+        delete t.claim_until;
+        delete t.claim_id;
+        recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+        return;
+      }
+      // return
+      const why = line(reason || evidence, 500);
+      if (!why || why.length < 4) throw bad('return 需要提供至少 4 字退回理由 reason');
+      t.status = 'open';
+      t.review_decision = 'reject';
+      t.reviewed_by = who;
+      t.reviewed_at = localIso(now);
+      t.review_reason = why;
+      t.next_action = `验收退回（${who}）：${why}`.slice(0, 300);
+      if (executorWho && isAgentAssignee(executorWho)) t.assignee = executorWho;
+      delete t.maybe_done;
+      delete t.review_id;
+      delete t.wait_kind;
+      delete t.next_check_at;
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
     if (act === 'signal_reply') {
-      if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权记录回复`, 403);
+      if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权记录回复`, 403);
       if (d.wait_kind !== 'reply') {
         throw bad(`只有等待回复（wait_kind=reply）的任务才可执行 signal_reply，当前为 ${d.wait_kind}`, 409);
       }
@@ -664,12 +760,29 @@ export function dispatchTask(id, action, {
 
     // 其余动作必须验证当前有效租约与受让人（非管理员或已过期一律拒绝）
     if (d.state !== 'claimed') throw bad('任务当前未被有效领取（或租约已过期），请先 claim', 409);
-    if (!isAdmin && d.assignee !== who) throw bad(`该任务指派给 ${d.assignee}，${who} 无权执行 ${act}`, 403);
+    if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权执行 ${act}`, 403);
     if (!isAdmin && t.claimed_by !== who) throw bad(`只有当前领取者 ${t.claimed_by} 可执行 ${act}`, 403);
     if (!claimId || t.claim_id !== claimId) throw bad('claim_id 不匹配或租约已刷新，拒绝过期结果', 409);
 
     if (act === 'release') {
       t.status = 'open';
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'handoff') {
+      const target = line(toAssignee, 40);
+      if (!target || !isValidAssignee(target) || target === who) {
+        throw bad('handoff 需要提供另一位有效的目标负责人 to_assignee');
+      }
+      const why = line(reason, 400);
+      if (!why) throw bad('handoff 需要说明移交理由 reason');
+      t.status = 'open';
+      t.assignee = target;
+      t.next_action = `由 ${who} 移交：${why}`.slice(0, 300);
       delete t.claimed_by;
       delete t.claim_until;
       delete t.claim_id;
@@ -693,7 +806,7 @@ export function dispatchTask(id, action, {
 
     if (act === 'defer') {
       const wk = WAIT_KINDS.includes(waitKind) && waitKind !== 'none' ? waitKind : 'data';
-      const norm = normalizeCheckAt(nextCheckAt, { assignee: d.assignee });
+      const norm = normalizeCheckAt(nextCheckAt, { assignee: d.owner_assignee });
       if (!norm) throw bad('defer 需要合法的 next_check_at');
       t.status = 'open';
       t.wait_kind = wk;
@@ -710,14 +823,32 @@ export function dispatchTask(id, action, {
       return;
     }
 
-    if (act === 'review') {
+    if (act === 'complete' || act === 'review') {
       const ev = line(evidence, 900);
-      if (!ev || ev.length < 4) throw bad('review 需要提供至少 4 字证据 evidence');
-      t.status = 'open';
-      t.maybe_done = { evidence: ev, at: localIso(now), by: who };
+      if (!ev || ev.length < 4) throw bad(`${act} 需要提供至少 4 字证据 evidence`);
+      const policy = resolveReviewPolicy(t);
+      const mustReview = act === 'review' || policy === 'release';
       delete t.claimed_by;
       delete t.claim_until;
       delete t.claim_id;
+      if (!mustReview) {
+        t.status = 'done';
+        t.done_at = localIso(now);
+        t.done_by = who;
+        t.evidence = ev;
+        delete t.maybe_done;
+        delete t.review_id;
+        recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+        return;
+      }
+      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who)
+        ? reviewer
+        : defaultReviewerFor(who);
+      t.status = 'open';
+      t.review_policy = 'release';
+      t.reviewer = nextReviewer;
+      t.maybe_done = { evidence: ev, at: localIso(now), by: who };
+      t.review_id = computeReviewId(t.maybe_done);
       recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
       reviewEntryId = 'pending';
     }
@@ -725,7 +856,7 @@ export function dispatchTask(id, action, {
 
   if (reviewEntryId === 'pending' && !duplicate) {
     const out = addEntry({
-      text: `${task.id} 做好了，等人工验收：${task.title}\n证据：${line(evidence, 900)}`,
+      text: `${task.id} 已提交证据，等独立验收：${task.title}\n证据：${line(evidence, 900)}`,
       source: ['codex', 'claude', 'grok'].includes(who) ? who : 'cli',
       key: `task-dispatch-review:${task.id}:${key}`,
       preset: { title: `交验收 ${task.id} ${task.title}`.slice(0, 60), type: '记录', project: task.project, summary: null },
@@ -752,17 +883,20 @@ export function dispatchTask(id, action, {
  * agent 直接提一张卡（不经记录整理），状态是“等批”：页面待办最上面一栏，用户或 agent 批准才变成没开始、能领，
  * 打回（点“不做”）就关掉。字段规矩和 jot task set 一样，复用 setTask 的校验
  */
-export function proposeTask(fields, { by = 'cli', proposedBy = null, now = new Date() } = {}) {
+export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = false, now = new Date() } = {}) {
   const title = line(fields.title, 60);
   if (!title) throw bad('要写标题：--title "……"');
+  const rp = REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null;
+  const shouldOpen = Boolean(autoOpen && rp !== 'release' && fields.kind !== 'decide' && fields.blocked_by !== 'owner');
   const card = createTask({
     title,
-    status: 'proposed',
+    status: shouldOpen ? 'open' : 'proposed',
     context: String(fields.context || '').trim().slice(0, 4000),
+    ...(rp ? { review_policy: rp } : {}),
     ...(proposedBy ? { proposed_by: proposedBy } : {}),
-  }, { by, what: '提出来，等批', now });
+  }, { by, what: shouldOpen ? '新建并直接派单' : '提出来，等批', now });
   const rest = {};
-  for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
+  for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
   try {
     return setTask(card.id, rest, { by, now });

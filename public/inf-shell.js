@@ -13,6 +13,8 @@
     read: '只读',
     contribute: '协作提议（Muse）',
     write: '可写',
+    all_business: '全部业务权限',
+    full: '全部业务权限',
     dun_url: 'Dot 专用链接（Dun）',
     custom: '独立授权',
   };
@@ -152,7 +154,7 @@
   async function mountTeam(root) {
     if (!root) return;
     root.innerHTML = `<div class="inf-team-page">
-      <div class="page-head"><div class="ph-title"><h1>AI 团队</h1></div><p class="lede">管理 Muse 与其他 Agent 的最小权限令牌、职责分工与接入提示词。外部云电脑定时任务不在本服务内运行。</p></div>
+      <div class="page-head"><div class="ph-title"><h1>AI 团队</h1></div><p class="lede">管理 Muse 与其他 Agent 的令牌、职责分工与接入提示词。新令牌默认授予全部业务权限，可随时吊销或编辑；站点生产发布与高危动作仍保留审批/互验边界。</p></div>
       <div class="inf-team-grid">
         <div class="inf-shell-card">
           <h3><span>Muse 1 · SEO 增长运营</span><span class="inf-shell-badge">contribute</span></h3>

@@ -236,20 +236,30 @@ function dueLabel(due) {
   return `<span class="due ${cls}">${due < t ? '过期 ' : ''}${esc(rel || shortDay(due))}</span>`;
 }
 
-// 待办就是任务卡（T-0042）：后面的小字说它现在在等什么、谁在做、能不能交给 agent、还缺什么
+// 待办任务标签统一简化为「提出 / 负责 / 状态」三元组
+const tdNormalizeStateLabel = (label, fallback = '待处理') => {
+  const s = String(label || '').trim();
+  if (!s) return fallback;
+  return s === '手动阻塞' ? '阻塞' : s;
+};
+const tdDisplayTitle = (x) => {
+  const raw = String(x?.title || x?.text || '').trim();
+  const stripped = raw.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
+  return stripped || raw;
+};
+const tdProposerLabel = (x) => String(x?.dispatch?.proposer_label || x?.proposer_label || '未知').trim() || '未知';
+const tdAssigneeLabel = (x) => String(x?.dispatch?.assignee_label || x?.assignee_label || '站长').trim() || '站长';
+const tdStateLabel = (x) => {
+  const catFallback = (typeof tdCat === 'function' ? tdCat(x)?.label : '') || '待处理';
+  return tdNormalizeStateLabel(x?.dispatch?.state_label || x?.category?.label || catFallback, catFallback);
+};
 function taskChips(t) {
-  if (t.done) return '';
-  if (t.state === 'proposed') return '<span class="tchip ask" title="你或 agent 都可批">等批</span>';
-  const c = [];
-  if (t.review_decision === 'approve' && t.reviewed_by) c.push(`<span class="tchip ok" title="${esc([t.review_reason, t.reviewed_at && String(t.reviewed_at).slice(0, 10)].filter(Boolean).join(' · '))}">${esc(t.reviewed_by === '我' ? '你' : t.reviewed_by)}批的</span>`);
-  if (t.maybe_done) c.push(`<span class="tchip maybe" title="${esc(t.maybe_done.evidence)}">可能已完成</span>`);
-  if (t.state === 'claimed') c.push(`<span class="tchip run">${esc(t.claimed_by || 'agent')} 在做</span>`);
-  else if (t.state === 'blocked') c.push(`<span class="tchip bad" title="${esc(t.blocked_reason || '')}">卡住了</span>`);
-  else if (t.state === 'waiting') c.push(`<span class="tchip">${t.wait_for ? `等：${esc(t.wait_for)}` : t.wait_until ? `等到 ${esc(shortDay(t.wait_until))}` : '在等'}</span>`);
-  if (t.executor === 'human' || t.kind === 'decide') c.push('<span class="tchip">我来做</span>');
-  else if (t.ready) c.push('<span class="tchip ok" title="字段齐了，别的 agent 用 jot tasks --ready 能看到">agent 可接</span>');
-  else if (t.missing?.length) c.push(`<span class="tchip miss" title="补上这些，别的 agent 才能直接接">缺${esc(t.missing.join('、'))}</span>`);
-  return c.join('');
+  if (!t || t.done) return '';
+  const proposer = tdProposerLabel(t);
+  const assignee = tdAssigneeLabel(t);
+  const catKey = t.category?.key || (t.state === 'proposed' ? 'proposed' : t.maybe_done ? 'maybe_done' : t.state === 'claimed' ? 'claimed' : t.state === 'blocked' ? 'devin' : t.ready ? 'ready' : 'devin');
+  const stateLabel = tdStateLabel(t);
+  return `<span class="td-triad-inline"><span class="tchip td-chip-proposer">提出: ${esc(proposer)}</span><span class="tchip td-chip-assignee">负责: ${esc(assignee)}</span><span class="tchip cat-${esc(catKey)} td-chip-state">状态: ${esc(stateLabel)}</span></span>`;
 }
 
 function todoLine(t) {
@@ -1898,14 +1908,14 @@ const tdWho = (x) => {
 };
 // 列表按统一派单状态分组（服务端 buildDispatch 判定）：不再把待审批/已领取混进可执行
 const TD_CATS = [
-  ['ready', '可执行', 'good', '见单即办：已指派给对应 Agent，且无等待/阻塞', 'var(--cc3)'],
-  ['claimed', '执行中', '', 'Agent 已领取且租期未到，勿重复领取', 'var(--cc1)'],
-  ['data', '等数据', '', '等搜索/流量数据到位，到点由指定 Agent 复核', 'var(--cc7)'],
-  ['external', '等回复', '', '等对方回复或审核结果，收到回复或到复查时刻后跟进', 'var(--cc4)'],
-  ['observe', '观察', '', '刚改过处于观察期，到点再复测', 'var(--ink-4)'],
-  ['proposed', '待审批', 'now', '新提议任务，批准后才会进入可执行队列', 'var(--now)'],
-  ['maybe_done', '待验收', 'now', 'Agent 已提交完成证据，等人工确认关闭', 'var(--now)'],
-  ['devin', '手动阻塞', 'now', '确需站长本人操作/登录/拍板或待补信息', 'var(--now)'],
+  ['ready', '可执行', 'good', '已指派，无等待或阻塞', 'var(--cc3)'],
+  ['claimed', '执行中', '', '负责人处理中', 'var(--cc1)'],
+  ['data', '等数据', '', '等待搜索/流量数据到位', 'var(--cc7)'],
+  ['external', '等回复', '', '等待对方回复或审核结果', 'var(--cc4)'],
+  ['observe', '观察', '', '刚调整，观察期到点复测', 'var(--ink-4)'],
+  ['proposed', '待审批', 'now', '待批准后进入可执行队列', 'var(--now)'],
+  ['maybe_done', '待验收', 'now', '已提交完成证据，待确认关闭', 'var(--now)'],
+  ['devin', '阻塞', 'now', '需本人操作、拍板或补信息', 'var(--now)'],
 ];
 const TD_ASSIGNEES = [
   ['all', '全部负责人'],
@@ -1922,22 +1932,37 @@ const tdAssigneeList = () => {
   return [...TD_ASSIGNEES, ...extra];
 };
 const tdAssigneeKey = (x) => x.dispatch?.assignee || x.assignee || 'owner';
-const tdAssigneeLabel = (x) => x.dispatch?.assignee_label || x.assignee_label || '站长';
-const tdCat = (x) => TD_CATS.some(([k]) => k === x.category?.key) ? x.category : { key: 'devin', label: '手动阻塞', reason: '待核对派单信息' };
-const tdCatChip = (x) => { const c = tdCat(x); return `<span class="tchip cat-${c.key}">${esc(c.label)}</span>`; };
-const tdAssigneeChip = (x) => `<span class="tchip assignee-pill">负责：${esc(tdAssigneeLabel(x))}</span>`;
-const tdExecTag = (x) => (x.dispatch?.tag === 'agent_execute' || x.tag === 'agent_execute') ? `<span class="tchip tag-exec">见单即办</span>` : '';
-const tdCxChip = (x) => (x.complexity && x.dispatch?.assignee !== 'owner') ? `<span class="tchip cx-${esc(x.complexity.key)}" title="${esc(x.complexity.reason || '')}">${esc(x.complexity.label)}</span>` : '';
-const tdWhy = (x) => {
+const tdCat = (x) => {
+  const hit = TD_CATS.find(([k]) => k === x.category?.key);
+  if (hit) {
+    return { ...x.category, label: tdNormalizeStateLabel(x.category?.label || hit[1], hit[1]) };
+  }
+  return { key: 'devin', label: '阻塞', reason: '' };
+};
+const tdTriad = (x) => {
   const c = tdCat(x);
-  const parts = [];
+  const proposer = tdProposerLabel(x);
+  const assignee = tdAssigneeLabel(x);
+  const stateLabel = tdNormalizeStateLabel(x.dispatch?.state_label || c.label, c.label);
+  return `<div class="td-triad" aria-label="任务三元组">
+    <span class="tchip td-chip-proposer">提出: ${esc(proposer)}</span>
+    <span class="tchip td-chip-assignee">负责: ${esc(assignee)}</span>
+    <span class="tchip cat-${esc(c.key)} td-chip-state">状态: ${esc(stateLabel)}</span>
+  </div>`;
+};
+const tdWhy = (x) => {
   const nextAt = x.dispatch?.next_check_bj || x.next_check_bj;
-  const waitEv = x.dispatch?.wait_event || x.wait_event;
-  const nextAct = x.dispatch?.next_action || x.next_action;
-  if (nextAt) parts.push(`<b>检查时间：</b>${esc(nextAt)}（北京时间）`);
-  if (waitEv) parts.push(`<b>等待事件：</b>${esc(waitEv)}`);
-  if (nextAct) parts.push(`<b>下一步：</b>${esc(nextAct)}`);
-  return `${c.reason ? `<div class="td-why"><b>${c.key === 'ready' ? '派单说明' : '状态原因'}：</b>${esc(c.reason)}</div>` : ''}${parts.length ? `<div class="td-dispatch-line">${parts.join(' · ')}</div>` : ''}`;
+  const waitEv = String(x.dispatch?.wait_event || x.wait_event || '').trim();
+  const nextAct = String(x.dispatch?.next_action || x.next_action || '').trim();
+  let line = '';
+  if (nextAt) {
+    line = `检查: ${esc(nextAt)}${waitEv ? ` · ${esc(waitEv)}` : ''}`;
+  } else if (nextAct) {
+    line = `下一步: ${esc(nextAct)}`;
+  } else if (waitEv) {
+    line = `等待: ${esc(waitEv)}`;
+  }
+  return line ? `<div class="td-dispatch-line">${line}</div>` : '';
 };
 const tdIsoToBjInput = (iso) => {
   if (!iso) return '';
@@ -1960,7 +1985,7 @@ const tdEditForm = (x) => {
         <option value="data"${wk === 'data' ? ' selected' : ''}>等数据</option>
         <option value="reply"${wk === 'reply' ? ' selected' : ''}>等回复</option>
         <option value="observe"${wk === 'observe' ? ' selected' : ''}>观察</option>
-        <option value="manual"${wk === 'manual' ? ' selected' : ''}>手动阻塞</option>
+        <option value="manual"${wk === 'manual' ? ' selected' : ''}>阻塞</option>
       </select></label>
       <label>下次检查（北京时间）<input type="datetime-local" name="next_check_at" value="${esc(tdIsoToBjInput(d.next_check_at || x.next_check_at))}"></label>
       <label>阻塞人<select name="blocked_by"><option value=""${!d.blocked_by ? ' selected' : ''}>无</option><option value="owner"${d.blocked_by === 'owner' ? ' selected' : ''}>站长本人</option></select></label>
@@ -2011,22 +2036,27 @@ function paintTodoPage(o = state.overview) {
   [...asks, ...all].forEach((x) => groups[tdCat(x).key].push(x));
   const pjOf = (x) => x.project || '没归项目';
   const inPj = (list) => list.filter((x) => (!T.pj || pjOf(x) === T.pj) && (!T.who || tdWho(x) === T.who) && (!T.asg || T.asg === 'all' || tdAssigneeKey(x) === T.asg));
+  const inScopeNoAsg = (list) => list.filter((x) => (!T.pj || pjOf(x) === T.pj) && (!T.who || tdWho(x) === T.who));
+  const filteredGroups = Object.fromEntries(TD_CATS.map(([k]) => [k, inPj(groups[k])]));
+  const filteredAll = inPj([...asks, ...all]);
+  const filteredOverdue = inPj(t.overdue);
+  const scopeForAsg = inScopeNoAsg([...asks, ...all]);
 
-  // 指标格：一类一格，点一格只看那一类；第一格是全部
+  // 指标格：一类一格，点一格只看那一类；第一格是全部（随负责人/项目筛选联动）
   const tile = (sec, x) => ({ ...x, act: `data-td-sec="${sec}"`, on: T.sec === sec });
   const tiles = kbTiles([
-    tile('all', { label: '没做完', value: kbN(all.length + asks.length), unit: '件', sub: TD_CATS.map(([k, name]) => `${name} <b>${groups[k].length}</b>`).join(' · ') }),
+    tile('all', { label: '没做完', value: kbN(filteredAll.length), unit: '件', sub: TD_CATS.map(([k, name]) => `${name} <b>${filteredGroups[k].length}</b>`).join(' · ') }),
     ...TD_CATS.map(([k, name, cls, desc]) => tile(k, {
-      label: name, value: kbN(groups[k].length), unit: '件',
-      tone: groups[k].length ? (cls || '') : 'dim', sub: desc,
+      label: name, value: kbN(filteredGroups[k].length), unit: '件',
+      tone: filteredGroups[k].length ? (cls || '') : 'dim', sub: desc,
     })),
   ], { hero: true });
 
-  // 图：还没做完的是哪几周记下的，一周一根，按五类（为什么没做）叠，和卡片同一套词
+  // 图：还没做完的是哪几周记下的，一周一根，按状态分色，和卡片同一套词
   const weeks = kbLastWeeks(12);
   const byWeek = new Map(weeks.map((w) => [w, Object.fromEntries(TD_CATS.map(([k]) => [k, 0]))]));
   let older = 0;
-  inPj([...asks, ...all]).forEach((x) => {
+  filteredAll.forEach((x) => {
     const w = byWeek.get(kbWeekOf(x.captured));
     if (w) w[tdCat(x).key] += 1; else older += 1;
   });
@@ -2037,7 +2067,7 @@ function paintTodoPage(o = state.overview) {
   })), 3);
   const chart = kbPanel({
     title: '还没做完的，是哪几周记下的',
-    sub: `${T.pj ? `只看 ${esc(T.pj)} · ` : ''}${T.who ? `${PJ_WHO[T.who]}的 · ` : ''}一周一根，按为什么没做分色${older ? ` · 更早的还有 ${older} 件` : ''}`,
+    sub: `${T.pj ? `只看 ${esc(T.pj)} · ` : ''}${T.who ? `${PJ_WHO[T.who]}的 · ` : ''}一周一根，按状态分色${older ? ` · 更早的还有 ${older} 件` : ''}`,
     body: `${kbLegend(TD_CATS.map(([, name, , , c]) => ({ name, c })))}${kbBars({ cols, height: cols.length <= 4 ? 104 : cols.length <= 8 ? 150 : 190 })}`,
     cls: `kb-chart${cols.length <= 4 ? ' sparse' : ''}`, // 稀疏时图卡收窄、右栏补满，不留大片空白
   });
@@ -2054,36 +2084,42 @@ function paintTodoPage(o = state.overview) {
   const side = kbPanel({ title: '各项目', sub: '没做完的件数，点一个只看它', body: kbRank(rank, { more: 8 }) });
 
   // 列表：一组一个面板
-  const card = (x) => `<div class="tcard" id="td-${esc(x.id)}">
+  const card = (x) => `<div class="tcard td-row" id="td-${esc(x.id)}">
       <input class="check" type="checkbox" data-task="${esc(x.id)}" aria-label="完成">
-      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdAssigneeChip(x)}${tdExecTag(x)}${tdCatChip(x)}${tdCxChip(x)}${taskChips(x)}</div>
+      <div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>
+      ${tdTriad(x)}
       ${tdWhy(x)}
-      <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)} · ${x.project ? `${esc(x.project)}：` : ''}${esc(x.entry_title || '')}</a>
-      ${x.site_ref ? `<a class="meta gfs-project-private" href="#/site/${encodeURIComponent(x.site_ref.domain)}${x.site_ref.engineId ? '?' + new URLSearchParams({gfsEngine:x.site_ref.engineId,gfsSite:x.site_ref.siteId}).toString() : ''}">${esc(x.site_ref.domain)}${x.site_ref.engineLabel ? ' · ' + esc(x.site_ref.engineLabel) : ''}</a>` : ''}
-      ${x.missing?.length && x.executor !== 'human' ? `<button class="text-btn tfill" data-task-fill="${esc(x.id)}" data-missing="${esc(x.missing.join('、'))}">补一句</button>` : ''}</div>
+      <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.entry_title ? `：${esc(x.entry_title)}` : ''}</a>
+      ${x.site_ref ? `<a class="meta gfs-project-private" href="#/site/${encodeURIComponent(x.site_ref.domain)}${x.site_ref.engineId ? '?' + new URLSearchParams({gfsEngine:x.site_ref.engineId,gfsSite:x.site_ref.siteId}).toString() : ''}">${esc(x.site_ref.domain)}${x.site_ref.engineLabel ? ' · ' + esc(x.site_ref.engineLabel) : ''}</a>` : ''}</div>
       ${tdEditForm(x)}</div>
     </div>`;
-  const maybeCard = (x) => `<div class="tcard" id="td-${esc(x.id)}">
-      <div><div class="txt">${esc(x.text)}${tdAssigneeChip(x)}${tdCatChip(x)}${tdCxChip(x)}</div>
+  const maybeCard = (x) => {
+    const evidence = String(x.maybe_done?.evidence || x.dispatch?.review_evidence || '').trim();
+    return `<div class="tcard td-row" id="td-${esc(x.id)}">
+      <div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>
+      ${tdTriad(x)}
       ${tdWhy(x)}
-      <div class="tquote">“${esc(x.maybe_done.evidence)}”</div>
-      <a class="meta" href="#/entry/${esc(x.maybe_done.entry_id || x.entry_id)}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}</a></div>
+      ${evidence ? `<div class="tquote">${esc(evidence)}</div>` : ''}
+      <div class="td-meta"><a class="meta" href="#/entry/${esc(x.maybe_done?.entry_id || x.entry_id || '')}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}</a></div>
+      ${tdEditForm(x)}</div>
       <div class="tacts"><button class="btn small" data-task-confirm="${esc(x.id)}">确认做完了</button><button class="text-btn" data-task-dismiss="${esc(x.id)}">还没做完</button></div>
     </div>`;
+  };
   // agent 提的：标题和完成标准露在外面，做什么、花多少、为什么收起来
-  const askCard = (x) => `<div class="tcard" id="td-${esc(x.id)}">
-      <div><div class="txt">${esc(x.text)}${dueLabel(x.due)}${tdAssigneeChip(x)}${tdCatChip(x)}${tdCxChip(x)}</div>
+  const askCard = (x) => `<div class="tcard td-row" id="td-${esc(x.id)}">
+      <div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>
+      ${tdTriad(x)}
       ${tdWhy(x)}
       ${x.done_when ? `<div class="td-dw">完成标准：${esc(x.done_when)}</div>` : ''}
       ${x.context ? `<details class="kb-fold"><summary>做什么、花多少、为什么</summary><div class="tctx">${esc(x.context)}</div></details>` : ''}
-      <a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.by ? ` · ${esc(SOURCE[x.by] || x.by)} 提的` : ''}</a>
+      <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.by ? ` · ${esc(SOURCE[x.by] || x.by)} 提的` : ''}</a></div>
       ${tdEditForm(x)}</div>
       <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
     </div>`;
   const draw = (x) => (x.state === 'proposed' ? askCard(x) : x.maybe_done ? maybeCard(x) : card(x));
   const want = T.sec === 'all' ? TD_CATS : TD_CATS.filter(([k]) => k === T.sec);
   const list = want.map(([k, name, cls, desc]) => {
-    const items = inPj(groups[k]);
+    const items = filteredGroups[k];
     if (!items.length) return '';
     const shown = Math.max(T.more[k] || TD_PAGE, T.task ? items.findIndex(item => item.id === T.task) + 1 : 0);
     const left = items.length - shown;
@@ -2091,17 +2127,17 @@ function paintTodoPage(o = state.overview) {
       <div class="kb-list td-list">${items.slice(0, shown).map(draw).join('')}
       ${left > 0 ? `<button type="button" class="kb-more" data-td-more="${k}">再看 ${Math.min(left, TD_PAGE)} 件 · 还有 ${left} 件</button>` : ''}</div>`;
   }).join('');
-  const seg = `<div class="seg" role="group" aria-label="看哪一类">${[['all', '全部'], ...TD_CATS.filter(([k]) => groups[k].length).map(([k, n]) => [k, `${n} ${groups[k].length}`])]
+  const seg = `<div class="seg" role="group" aria-label="看哪一类">${[['all', `全部 ${filteredAll.length}`], ...TD_CATS.filter(([k]) => filteredGroups[k].length).map(([k, n]) => [k, `${n} ${filteredGroups[k].length}`])]
     .map(([k, n]) => `<button data-td-sec="${k}"${T.sec === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)}</button>`).join('')}</div>`;
   const asgSeg = `<div class="seg" role="group" aria-label="按负责人筛选">${tdAssigneeList().map(([k, n]) => {
-    const cnt = k === 'all' ? all.length + asks.length : [...asks, ...all].filter((x) => tdAssigneeKey(x) === k).length;
+    const cnt = k === 'all' ? scopeForAsg.length : scopeForAsg.filter((x) => tdAssigneeKey(x) === k).length;
     return `<button data-td-asg="${esc(k)}"${(T.asg || 'all') === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)} ${cnt}</button>`;
   }).join('')}</div>`;
   const pjChip = T.pj ? `<button type="button" class="od-fc" data-td-pj="${esc(T.pj)}">只看 ${esc(T.pj)}<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
   const whoChip = T.who ? `<button type="button" class="od-fc" data-td-who>只看${esc(PJ_WHO[T.who])}的<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
 
-  const lede = !all.length && !asks.length ? '都做完了。'
-    : `<b>${kbN(all.length + asks.length)}</b> 件没做完 · 可执行 <b>${groups.ready.length}</b> · 执行中 <b>${groups.claimed.length}</b> · 等数据 <b>${groups.data.length}</b> · 等回复 <b>${groups.external.length}</b> · 观察 <b>${groups.observe.length}</b> · 待审批 <b>${groups.proposed.length}</b> · 待验收 <b>${groups.maybe_done.length}</b> · 手动阻塞 <b>${groups.devin.length}</b>${t.overdue.length ? `，其中 <b class="over">${t.overdue.length}</b> 件已过期` : ''}。`;
+  const lede = !filteredAll.length ? '这一组没有未完成的待办。'
+    : `<b>${kbN(filteredAll.length)}</b> 件没做完 · ${TD_CATS.map(([k, name]) => `${name} <b>${filteredGroups[k].length}</b>`).join(' · ')}${filteredOverdue.length ? `，其中 <b class="over">${filteredOverdue.length}</b> 件已过期` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>任务中心</h1></div><p class="lede">${lede}</p></div>
     ${workspacePanelNav('todos')}
     <div class="td-bar">${asgSeg}${seg}${pjChip}${whoChip}</div>

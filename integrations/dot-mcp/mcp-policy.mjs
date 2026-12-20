@@ -84,8 +84,13 @@ export const CAPABILITY_LABELS = Object.freeze(
 
 export const POLICY_PRESETS = Object.freeze([
   {
+    id: 'all_business',
+    label: '全部业务权限（推荐）',
+    capabilities: ALL_CAPABILITIES,
+  },
+  {
     id: 'readonly',
-    label: '基础只读（默认）',
+    label: '基础只读',
     capabilities: ['sites.read', 'traffic.read', 'alerts.read', 'keywords.read', 'tasks.read', 'lessons.read'],
   },
   {
@@ -138,10 +143,15 @@ export const POLICY_PRESETS = Object.freeze([
 export const DISPATCH_ACTION_CAPABILITY = Object.freeze({
   claim: 'tasks.claim',
   release: 'tasks.claim',
+  handoff: 'tasks.claim',
+  complete: 'tasks.report',
   review: 'tasks.report',
   block: 'tasks.report',
   defer: 'tasks.report',
+  schedule: 'tasks.report',
   signal_reply: 'tasks.report',
+  accept: 'tasks.approve',
+  return: 'tasks.approve',
 });
 
 /** 静态工具名到能力集合（anyOf）；dispatch_followup 还会按 action 二次检查。 */
@@ -166,7 +176,7 @@ export const TOOL_CAPABILITY_RULES = Object.freeze({
   list_site_work: ['tasks.read'],
   propose_followup: ['tasks.propose'],
   note_followup: ['tasks.propose'],
-  dispatch_followup: ['tasks.claim', 'tasks.report'],
+  dispatch_followup: ['tasks.claim', 'tasks.report', 'tasks.approve'],
   record_site_release: ['ops.release'],
   approve_followup: ['tasks.approve'],
   reject_followup: ['tasks.approve'],

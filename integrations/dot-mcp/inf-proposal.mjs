@@ -70,13 +70,25 @@ const taskSummary = t => {
     kind: t.kind || null,
     executor: t.executor || null,
     due: t.due || null,
+    proposer: d.proposer,
+    proposer_label: d.proposer_label,
     assignee: d.assignee,
     assignee_label: d.assignee_label,
+    owner_assignee: d.owner_assignee,
+    owner_assignee_label: d.owner_assignee_label,
+    review_policy: d.review_policy,
+    reviewer: d.reviewer,
+    reviewer_label: d.reviewer_label,
+    review_id: d.review_id,
+    review_evidence: d.review_evidence ? clean(d.review_evidence) : null,
     blocked_by: d.blocked_by,
     tag: d.tag,
     tag_label: d.tag_label,
     actionable: d.actionable,
     dispatch_state: d.state,
+    state_label: d.state_label,
+    allowed_actions: d.allowed_actions,
+    next_actor: d.next_actor,
     wait_kind: d.wait_kind,
     wait_event: d.wait_event ? clean(d.wait_event) : null,
     next_check_at: d.next_check_at,
@@ -136,16 +148,29 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   if (input.next_check_at !== undefined && input.next_check_at !== null && input.next_check_at !== '' && !nextCheckAt) {
     throw new Error('next_check_at must be YYYY-MM-DD or valid ISO datetime.');
   }
+  const reviewPolicy = input.review_policy === undefined || input.review_policy === null || input.review_policy === ''
+    ? undefined
+    : (['direct', 'release'].includes(String(input.review_policy)) ? String(input.review_policy) : undefined);
+  if (input.review_policy !== undefined && input.review_policy !== null && input.review_policy !== '' && !reviewPolicy) {
+    throw new Error('review_policy must be direct or release.');
+  }
+  const reviewer = input.reviewer === undefined || input.reviewer === null || input.reviewer === ''
+    ? undefined
+    : (isValidAssignee(String(input.reviewer)) && String(input.reviewer) !== 'owner' ? String(input.reviewer) : undefined);
+  if (input.reviewer !== undefined && input.reviewer !== null && input.reviewer !== '' && !reviewer) {
+    throw new Error('reviewer must be a valid agent key.');
+  }
   const waitEvent = input.wait_event ? boundedText(input.wait_event, 'wait_event', 300) : undefined;
   const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
-  const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
+  const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || reviewPolicy !== undefined || reviewer !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
   const trustedProposer = isValidAssignee(proposedBy) && proposedBy !== 'owner' ? proposedBy : null;
+  const autoOpen = Boolean(trustedProposer && reviewPolicy !== 'release' && blockedBy !== 'owner' && assignee !== 'owner');
 
   fs.mkdirSync(dirs.state, { recursive: true });
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {
     if (!projectNames().includes(resolved.project)) addProject({ name: resolved.project });
     const sig = hasNewDispatch
-      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null]
+      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null, ...(reviewPolicy !== undefined || reviewer !== undefined ? [reviewPolicy || null, reviewer || null] : [])]
       : [title, detail, criteria, due || null];
     const mark = markerOf(
       'proposal:' + (resolved.domain === LEGACY_SITE ? '' : resolved.domain + ':') + key,
@@ -167,6 +192,8 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
       executor: 'agent',
       ...(assignee ? { assignee } : {}),
       ...(blockedBy ? { blocked_by: blockedBy } : {}),
+      ...(reviewPolicy ? { review_policy: reviewPolicy } : {}),
+      ...(reviewer ? { reviewer } : {}),
       ...(waitKind ? { wait_kind: waitKind } : {}),
       ...(nextCheckAt ? { next_check_at: nextCheckAt } : {}),
       ...(waitEvent ? { wait_event: waitEvent } : {}),
@@ -174,7 +201,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
       context: `${detail}\n\n${mark}`,
       done_when: criteria,
       due,
-    }, { by: String(actor || '站长').trim() || '站长', proposedBy: trustedProposer });
+    }, { by: String(actor || '站长').trim() || '站长', proposedBy: trustedProposer, autoOpen });
     return { site: resolved.domain, task: taskSummary(t), duplicate: false };
   });
 }
