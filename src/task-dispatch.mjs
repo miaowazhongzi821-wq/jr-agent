@@ -20,6 +20,8 @@ export const DEFAULT_REVIEWER = {
   dun: 'landun',
   antigravity: 'dun',
 };
+export const PEER_APPROVER_ORDER = ['huangdou', 'landun', 'dun'];
+export const ESCALATION_ACTOR = 'antigravity';
 export const STATE_LABELS = {
   ready: '可执行',
   claimed: '执行中',
@@ -69,15 +71,21 @@ const DEFAULT_SHIFT_TIME = {
   owner: '09:00:00+08:00',
 };
 
-// 先剔除否定式约束（如“不付款”“无需登录”“禁止充值”），再检测是否确需站长本人介入
-const NEGATED_CONSTRAINT_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需)?\s*(?:付款|付费|买链|充值|收费|互链|登录|扫码|授权|改站|发布|删站|迁移生产)/g;
-const HARD_OWNER_RE = /本人(验证|登录|操作|确认|拍板)|扫码登录|人机验证|CAPTCHA|2FA|二次验证|Google\s*登录|账号密码|付款|付费|买链|充[值费]|授权(?!范围)|OAuth|密钥|Token|Cookie|删站|迁移生产|不可逆/i;
-const RELEASE_POLICY_RE = /(发布|上线|改站|改代码|改配置|部署|推送|提示位置\s*QA|线上验收|v\d+.*(?:验收|QA|发布))/i;
-const SIMPLE_SIGNAL_RE = /内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow|目录|外链|QA|验收|经验|门槛|转录/i;
+// 先剔除否定式约束与非执行态限定（如“不付款”“不买付费档”“无需登录”“发布另行批准”“仅研究”），再检测是否确需站长介入
+const NEGATED_CONSTRAINT_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需|再|准|可|允许|购买|买)?\s*(?:买|购买)?\s*(?:付费档?|付款|买链|充值|收费|互链|登录|扫码|授权|改站|发布|上线|删站|迁移生产)/gi;
+const DEFERRED_RELEASE_RE = /(?:发布|上线|改站|改代码|改配置|部署|推送|发邮件|邮件|提交|付费)\s*(?:需|要|请|应|则|一律|均)?\s*(?:另行|单独|再|重新)\s*(?:批准|审批|申请|确认|提案)/gi;
+const READONLY_CRAWLER_TOKEN_RE = /(?:robots(?:\.txt)?|爬虫|crawler|user[- ]?agent|ua|四类|各类)[^。；\n]{0,24}\btoken\b|\btoken\b[^。；\n]{0,16}(?:allow|disallow|未命名|爬虫|crawler|robots)/gi;
+const HARD_OWNER_OP_RE = /本人(验证|登录|操作|确认|拍板)|扫码登录|人机验证|CAPTCHA|2FA|二次验证|Google\s*登录|账号密码|(?<!不|非|免)付款|(?<!不|非|免)付费(?!\s*(?:档则|档就|档就跳|要求就跳))|买链|充[值费]|授权(?!范围)|OAuth|密钥|API\s*Key|Access\s*Token|Auth\s*Token|Session\s*Token|Bearer\s*Token|Cookie|删站|迁移生产|不可逆/i;
+const CONDITIONAL_PAID_SKIP_RE = /(?:如|如果|若)(?:果)?(?:要求|需要|强制|仅限)[^。；\n]{0,10}(?:付费|付款|发邮件)[^。；\n]{0,10}(?:就|则)?\s*(?:跳过|放弃|不提交|不做|不发)/gi;
+const MAJOR_DECISION_NEGATED_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|仅|只)(?:做|执行|实施|推进|是)?\s*(?:研究|评估|调研|规划|方案|草稿)?\s*(?:上线新站|发布新站|新站上线|大重构|整体重构|重建架构|架构重构)/gi;
+const OWNER_MAJOR_DECISION_RE = /(?:(?:上线|发布|启动|开建|买域名并上线|部署上线)\s*(?:一个|1\s*个|全新|新)?\s*(?:新站|独立站|站)|新站(?:上线|发布)|launch(?:ing)?\s+(?:a\s+)?new\s+site|new\s+site\s+launch|(?:实质性?|较大?|重大?|整体|全站|全面|大)\s*(?:重构|重写|改版架构|架构改造)|重建架构|架构重构|major\s+refactor|full\s+rewrite|re-?architect)/i;
+const RELEASE_POLICY_RE = /(?:^|[\s，,；;。:：(（])(?:正式)?(?:发布|上线|改站|改代码|改配置|部署|推送|提示位置\s*QA|线上验收|v\d+.*(?:验收|QA|发布))/i;
+const ONLY_RESEARCH_CLAUSE_RE = /(?:仅限|只做|仅做|只评估|不直接改站|不改站|仅整理|只读|不发布|不上线|未发布|未改站)/i;
+const SIMPLE_SIGNAL_RE = /内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow|目录|外链|QA|验收|经验|门槛|转录|爬虫|robots|收录|收编|候补/i;
 const COMPLEX_TECH_RE = /代码|开发|重构|Bug|修复脚本|架构|数据库|迁移|部署|服务器|Docker|容器|MCP|API|索引(异常|消失|归零)|归零|降权|处罚|暴跌/i;
-const DUN_RE = /新词演练|新需求|病毒趋势|同行外链候选|独立候选研究|竞品发现/i;
+const DUN_RE = /新词演练|新需求|病毒趋势|独立候选研究|竞品发现/i;
 const LANDUN_RE = /外链|pitch|目录|反链|Product\s*Hunt|QA|验收|货币切换|体验测试|评论|Reddit|回复|邀约|回信|投稿|IndieShelf|AIToolIndex|GlobalToolsBox/i;
-const HUANGDOU_RE = /GSC|Bing|PVUV|SEO|曝光|点击|CTR|排名|收录|索引|词|长尾|观察|复测|视频|YouTube|Pinterest|竞品|内容缺口|机会|爬虫/i;
+const HUANGDOU_RE = /GSC|Bing|PVUV|SEO|曝光|点击|CTR|排名|收录|索引|词|长尾|观察|复测|视频|YouTube|Pinterest|竞品|内容缺口|机会|爬虫|robots|WAF/i;
 const DATA_RE = /数据|GSC|Bing|曝光|点击|索引|收录|流量|样本|归档|采集|排名|CTR/i;
 const REPLY_RE = /对方|回复|回信|pitch|审核中|等审核|第三方|外联|投稿|申请.*(批|过)|AdSense.*(审核|过审)/i;
 const OBSERVE_RE = /保护期|观察期|只观察|等数据复测|复测|刚改过|改完.*看数据|14\s*天.*不动|不动.*14\s*天/i;
@@ -130,23 +138,111 @@ export function formatBjTime(raw) {
   return `${map.year}-${map.month}-${map.day} ${hh}:${map.minute}`;
 }
 
-export function isHardOwnerTask(t) {
-  const raw = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
-  const text = raw.replace(NEGATED_CONSTRAINT_RE, '');
-  if (t?.kind === 'decide') return true;
+function stripNonActionClauses(raw) {
+  return String(raw || '')
+    .replace(DEFERRED_RELEASE_RE, ' ')
+    .replace(CONDITIONAL_PAID_SKIP_RE, ' ')
+    .replace(READONLY_CRAWLER_TOKEN_RE, ' ')
+    .replace(NEGATED_CONSTRAINT_RE, ' ');
+}
+
+function taskFullText(t) {
+  return `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
+}
+
+export function isOwnerOperationTask(t) {
   if (t?.owner_required === true) return true;
-  if (HARD_OWNER_RE.test(text)) return true;
+  if (t?.blocked_by === 'owner') return true;
+  const text = stripNonActionClauses(taskFullText(t));
+  if (HARD_OWNER_OP_RE.test(text)) return true;
   return false;
 }
 
+export function isOwnerMajorDecisionTask(t) {
+  const raw = `${t?.title || ''} ${t?.done_when || ''} ${t?.context || ''}`.replace(MAJOR_DECISION_NEGATED_RE, ' ');
+  const cleaned = stripNonActionClauses(raw);
+  if (OWNER_MAJOR_DECISION_RE.test(cleaned)) return true;
+  return false;
+}
+
+export function isHardOwnerTask(t) {
+  if (t?.kind === 'decide' && (t?.owner_required === true || isOwnerMajorDecisionTask(t))) return true;
+  return isOwnerOperationTask(t) || isOwnerMajorDecisionTask(t);
+}
+
+/** 业务审批层级：owner（仅重大重构/新站上线或显式人工锁） / escalated（交 Antigravity） / peer（三人互批） */
+export function selectPeerApprovers({ proposer = null, executor = null, exclude = [] } = {}) {
+  const banned = new Set([proposer, executor, ...exclude].filter(Boolean));
+  return PEER_APPROVER_ORDER.filter((k) => !banned.has(k));
+}
+
+export function resolveApprovalPlan(t, { proposer = null, ownerAssignee = null } = {}) {
+  const majorOwner = isOwnerMajorDecisionTask(t);
+  const hardOp = isOwnerOperationTask(t);
+  const escalated = Boolean(t?.escalation && t.escalation.active && t.escalation.target === ESCALATION_ACTOR);
+  if (majorOwner || hardOp) {
+    return {
+      tier: 'owner',
+      approver: 'owner',
+      alternates: [],
+      escalated: false,
+      reason: majorOwner ? '涉及重大重构或新站上线，需站长审批' : '涉及本人登录/付款/凭据/授权等操作，需站长处理',
+    };
+  }
+  const peers = selectPeerApprovers({ proposer, executor: ownerAssignee });
+  if (escalated) {
+    const agyConflict = proposer === ESCALATION_ACTOR || ownerAssignee === ESCALATION_ACTOR;
+    if (!agyConflict) {
+      return {
+        tier: 'escalated',
+        approver: ESCALATION_ACTOR,
+        alternates: peers,
+        escalated: true,
+        reason: cleanText(t.escalation.reason, 200) || '同伴拿不准或存在分歧，已升级交 Antigravity 裁决',
+      };
+    }
+  }
+  if (peers.length > 0) {
+    return {
+      tier: 'peer',
+      approver: peers[0],
+      alternates: peers.slice(1),
+      escalated: false,
+      reason: '日常提案由独立同伴互相审批（不可自批）',
+    };
+  }
+  const agyConflict = proposer === ESCALATION_ACTOR || ownerAssignee === ESCALATION_ACTOR;
+  if (!agyConflict) {
+    return {
+      tier: 'escalated',
+      approver: ESCALATION_ACTOR,
+      alternates: [],
+      escalated: false,
+      reason: '无可用三人组独立同伴，升级交 Antigravity 审批',
+    };
+  }
+  return {
+    tier: 'owner',
+    approver: 'owner',
+    alternates: [],
+    escalated: false,
+    reason: '缺少独立于提出人与执行人的可用审批人',
+  };
+}
+
 export function resolveReviewPolicy(t) {
-  if (t?.review_policy === 'direct' || t?.review_policy === 'release') {
-    return t.review_policy;
-  }
-  const text = `${t?.title || ''} ${t?.done_when || ''}`;
-  if (RELEASE_POLICY_RE.test(text) && !/不改站|仅整理|只读/.test(text)) {
-    return 'release';
-  }
+  if (t?.review_policy === 'release') return 'release';
+  const raw = `${t?.title || ''} ${t?.done_when || ''}`;
+  const clauses = raw.split(/[。；;\n]+/).map((c) => c.trim()).filter(Boolean);
+  const hasRealReleaseClause = clauses.some((clause) => {
+    if (ONLY_RESEARCH_CLAUSE_RE.test(clause) && !/(?:然后|并且|随后|并)\s*(?:发布|上线|改站|部署)/.test(clause)) {
+      return false;
+    }
+    const stripped = stripNonActionClauses(clause);
+    return RELEASE_POLICY_RE.test(stripped);
+  });
+  if (hasRealReleaseClause) return 'release';
+  if (t?.review_policy === 'direct') return 'direct';
   return 'direct';
 }
 
@@ -360,29 +456,47 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const tag = actionable && isAgentAssignee(assignee) ? DISPATCH_TAG_EXECUTE : null;
   const proposer = resolveProposer(t, customLabels);
   const reviewPolicy = resolveReviewPolicy(t);
+  const approvalPlan = resolveApprovalPlan(t, { proposer: proposer.key, ownerAssignee: assignee });
   const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
-  const rawReviewer = isValidAssignee(t?.reviewer) && t.reviewer !== (maybeBy || assignee)
-    ? t.reviewer
-    : defaultReviewerFor(maybeBy || assignee);
+  const escalatedReview = state === 'maybe_done'
+    && Boolean(t?.escalation && t.escalation.active && t.escalation.target === ESCALATION_ACTOR)
+    && maybeBy !== ESCALATION_ACTOR
+    && assignee !== ESCALATION_ACTOR;
+  const rawReviewer = escalatedReview
+    ? ESCALATION_ACTOR
+    : (isValidAssignee(t?.reviewer) && t.reviewer !== (maybeBy || assignee)
+        ? t.reviewer
+        : defaultReviewerFor(maybeBy || assignee));
   const reviewer = state === 'maybe_done' ? rawReviewer : (isValidAssignee(t?.reviewer) ? t.reviewer : defaultReviewerFor(assignee));
   const reviewerLabel = assigneeDisplayName(reviewer, customLabels);
-  const effectiveAssignee = state === 'maybe_done' ? reviewer : assignee;
-  const effectiveAssigneeLabel = state === 'maybe_done' ? reviewerLabel : assigneeLabel;
+  const effectiveAssignee = state === 'proposed'
+    ? approvalPlan.approver
+    : (state === 'maybe_done' ? reviewer : assignee);
+  const effectiveAssigneeLabel = assigneeDisplayName(effectiveAssignee, customLabels);
   const reviewId = state === 'maybe_done' ? (t?.review_id || computeReviewId(t.maybe_done)) : null;
 
   const needsSchedule = (state === 'waiting_data' || state === 'observing' || state === 'waiting_reply')
     && (wait.invalidCheckAt || (wait.kind !== 'reply' && !wait.nextCheckAt));
   const allowedActions = (() => {
+    if (state === 'proposed') {
+      return approvalPlan.tier === 'owner'
+        ? []
+        : (approvalPlan.tier === 'escalated' ? ['approve_followup', 'reject_followup'] : ['approve_followup', 'reject_followup', 'escalate']);
+    }
     if (state === 'ready') return ['claim'];
     if (state === 'claimed') return ['complete', 'review', 'block', 'defer', 'release', 'handoff'];
-    if (state === 'maybe_done') return ['accept', 'return'];
+    if (state === 'maybe_done') return escalatedReview ? ['accept', 'return'] : ['accept', 'return', 'escalate'];
     if (needsSchedule && isAgentAssignee(assignee)) return ['schedule'];
     if (state === 'waiting_reply' && isAgentAssignee(assignee) && !replyReceived) return ['signal_reply', 'schedule'];
     return [];
   })();
-  const nextAction = state === 'maybe_done'
-    ? `等待 ${reviewerLabel} 独立验收`
-    : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue });
+  const nextAction = state === 'proposed'
+    ? (approvalPlan.tier === 'owner'
+        ? `等待站长审批：${approvalPlan.reason}`
+        : `等待 ${effectiveAssigneeLabel} 审批${approvalPlan.alternates.length ? `（替补：${approvalPlan.alternates.map((k) => assigneeDisplayName(k, customLabels)).join('/')}）` : ''}`)
+    : (state === 'maybe_done'
+        ? `等待 ${reviewerLabel} 独立验收`
+        : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue }));
 
   // 统一归组 key（给任务中心 UI 和计数用，确保无矛盾）
   const groupKey = (() => {
@@ -405,6 +519,13 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     owner_assignee_label: assigneeLabel,
     assignee_explicit: assigneeExplicit,
     review_policy: reviewPolicy,
+    approval_tier: approvalPlan.tier,
+    approver: approvalPlan.approver,
+    approver_label: assigneeDisplayName(approvalPlan.approver, customLabels),
+    approver_alternates: approvalPlan.alternates,
+    escalated: Boolean(t?.escalation?.active),
+    escalation_reason: t?.escalation?.active ? cleanText(t.escalation.reason, 300) : null,
+    escalation_by: t?.escalation?.active ? (t.escalation.by || null) : null,
     reviewer: isAgentAssignee(reviewer) ? reviewer : null,
     reviewer_label: isAgentAssignee(reviewer) ? reviewerLabel : null,
     review_id: reviewId,
@@ -431,7 +552,9 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     claim_until: claimedActive ? (t.claim_until || null) : null,
     claim_until_bj: claimedActive ? formatBjTime(t.claim_until) : null,
     claim_id: claimedActive ? (t.claim_id || null) : null,
-    reason: state === 'maybe_done' ? `待 ${reviewerLabel} 验收` : reason,
+    reason: state === 'maybe_done'
+      ? `待 ${reviewerLabel} 验收`
+      : (state === 'proposed' ? approvalPlan.reason : reason),
     time_zone: DISPATCH_TIME_ZONE,
   };
 }

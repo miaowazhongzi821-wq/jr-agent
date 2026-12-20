@@ -82,6 +82,13 @@ const summary = t => {
     assignee: d.assignee, assignee_label: d.assignee_label,
     owner_assignee: d.owner_assignee, owner_assignee_label: d.owner_assignee_label,
     review_policy: d.review_policy,
+    approval_tier: d.approval_tier,
+    approver: d.approver,
+    approver_label: d.approver_label,
+    approver_alternates: d.approver_alternates,
+    escalated: d.escalated,
+    escalation_reason: d.escalation_reason ? clean(d.escalation_reason) : null,
+    escalation_by: d.escalation_by || null,
     reviewer: d.reviewer, reviewer_label: d.reviewer_label,
     review_id: d.review_id,
     review_evidence: d.review_evidence ? clean(d.review_evidence) : null,
@@ -595,7 +602,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     : [
         ...(hasCap('tasks.claim') ? ['claim', 'release', 'handoff'] : []),
         ...(hasCap('tasks.report') ? ['complete', 'review', 'block', 'defer', 'schedule', 'signal_reply'] : []),
-        ...(hasCap('tasks.approve') ? ['accept', 'return'] : []),
+        ...(hasCap('tasks.approve') ? ['accept', 'return', 'escalate'] : []),
       ];
   if (allowedDispatchActions.length > 0) {
   registerToolGuarded('dispatch_followup', spec('Atomic agent task lifecycle',
@@ -676,8 +683,12 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     const checkReviewAuthority = (t) => {
       if (!projectMatches(t.project, resolved)) throw new Error('The requested task is outside this integration.');
       if (trustedActorRole) {
-        const assignee = taskDispatch(t).assignee;
-        if (assignee === trustedActorRole) throw new Error('Assigned actor cannot approve or reject their own task.');
+        const d = taskDispatch(t);
+        const ownerAssignee = d.owner_assignee;
+        if (d.approval_tier === 'owner') {
+          throw new Error('This task requires owner approval (major refactor, new site launch, or explicit owner action).');
+        }
+        if (ownerAssignee === trustedActorRole) throw new Error('Assigned actor cannot approve or reject their own task.');
         if (t.proposed_by && t.proposed_by === trustedActorRole) throw new Error('Proposer cannot approve or reject their own task.');
         if (isManaged) {
           const knownProposer = Boolean(t.proposed_by && listMcpAgents(effectiveWorkspaceEnv()).some(a => a.key === t.proposed_by));
@@ -685,7 +696,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
             throw new Error('Tasks without an explicit non-self proposer require owner review.');
           }
         }
-        if (!t.proposed_by && (!assignee || assignee === 'owner' || assignee === trustedActorRole)) {
+        if (!t.proposed_by && (!ownerAssignee || ownerAssignee === 'owner' || ownerAssignee === trustedActorRole)) {
           throw new Error('Tasks without an explicit non-self proposer/assignee require owner review.');
         }
       }

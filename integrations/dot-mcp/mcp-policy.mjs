@@ -152,6 +152,7 @@ export const DISPATCH_ACTION_CAPABILITY = Object.freeze({
   signal_reply: 'tasks.report',
   accept: 'tasks.approve',
   return: 'tasks.approve',
+  escalate: 'tasks.approve',
 });
 
 /** 静态工具名到能力集合（anyOf）；dispatch_followup 还会按 action 二次检查。 */

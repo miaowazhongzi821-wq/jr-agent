@@ -9,7 +9,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jot-dispatch-'));
 process.env.JOT_DATA = path.join(tmp, 'data');
 
 const { ensureDirs } = await import('../src/config.mjs');
-const { createTask, dispatchTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
+const { approveTask, createTask, dispatchTask, proposeTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
 const { buildDispatch, normalizeCheckAt } = await import('../src/task-dispatch.mjs');
 
 ensureDirs();
@@ -376,6 +376,149 @@ test('v5 闭环：否定词不误判人工、普通直接结单、发布禁自�
   });
   assert.equal(hm.dispatch.assignee, 'antigravity');
   assert.equal(readTask(tMove.id).assignee, 'antigravity');
+});
+
+test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长、proposed 互批与 escalate 兜底', () => {
+  const now = new Date('2026-12-20T08:00:00Z');
+
+  // 1. 爬虫 token 和“不买付费档”不能误判成站长人工操作
+  const tRobots = createTask({
+    title: '[待主 Muse 复核][经验待转录] AI搜索与训练爬虫分离',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    done_when: '主Claude复核后决定是否转录；若采纳，先产出两AI站robots/WAF只读审计表（四类token各自allow/disallow/未命名），仅对误封项另行提案，不直接改站；变更后至少等24h再验OpenAI侧。',
+  }, { by: 'landun', now });
+  const dRobots = taskDispatch(tRobots, { now });
+  assert.equal(dRobots.owner_assignee, 'huangdou');
+  assert.equal(dRobots.state, 'ready');
+  assert.equal(dRobots.review_policy, 'direct');
+
+  const tDir = createTask({
+    title: '[待主 Muse 复核] 同行外链候选:AIToolIndex免费收录',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    done_when: '主Claude复核后决定是否只走免费队列提交(定价必选Freemium,优先首页与/mp3-to-midi,禁填100%Free);不买付费档;需发邮件则另行批准,本班未发。',
+  }, { by: 'landun', now });
+  const dDir = taskDispatch(tDir, { now });
+  assert.equal(dDir.owner_assignee, 'landun');
+  assert.equal(dDir.state, 'ready');
+  assert.equal(dDir.review_policy, 'direct');
+
+  // 2. 真实凭据/付款仍归站长
+  const tAuth = createTask({
+    title: '刷新生产 API Key 并完成付款',
+    project: 'Alpha Calc',
+    kind: 'do',
+    executor: 'agent',
+    done_when: '更新 Access Token 并确认付款成功',
+  }, { by: 'huangdou', now });
+  const dAuth = taskDispatch(tAuth, { now });
+  assert.equal(dAuth.owner_assignee, 'owner');
+  assert.equal(dAuth.approval_tier, 'owner');
+  assert.equal(dAuth.state, 'manual');
+
+  // 3. 重大重构 / 新站上线须归站长；仅研究新站不上线不误判
+  const tMajor = proposeTask({
+    title: '整体重构站点架构并上线新站',
+    kind: 'do',
+    executor: 'agent',
+    assignee: 'antigravity',
+    review_policy: 'direct',
+    done_when: '完成全站架构重构后直接上线新站',
+  }, { by: 'landun', proposedBy: 'landun', autoOpen: true, now });
+  assert.equal(tMajor.status, 'proposed');
+  const dMajor = taskDispatch(tMajor, { now });
+  assert.equal(dMajor.approval_tier, 'owner');
+  assert.equal(dMajor.assignee, 'owner');
+  assert.deepEqual(dMajor.allowed_actions, []);
+  assert.throws(() => dispatchTask(tMajor.id, 'escalate', {
+    actor: 'huangdou', opKey: 'v6-esc-major', reason: '尝试升级重大决定', now,
+  }), /须交站长审批/);
+
+  const tResearchNew = createTask({
+    title: '仅研究新站候选词，不上线',
+    project: 'Alpha Calc',
+    kind: 'research',
+    executor: 'agent',
+    done_when: '仅做调研评估，不上线新站',
+  }, { by: 'dun', now });
+  assert.equal(taskDispatch(tResearchNew, { now }).approval_tier, 'peer');
+
+  // 4. proposed 普通团队单：排除提出人和执行人，路由给独立同伴，支持升级给 Antigravity
+  const tPeerProp = createTask({
+    title: '产品定位页调研与文案建议',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'antigravity',
+    proposed_by: 'landun',
+    status: 'proposed',
+    review_policy: 'release',
+    done_when: '实测产品并出建议，不改站，发布另行批准。',
+  }, { by: 'landun', now });
+  const dPeerProp = taskDispatch(tPeerProp, { now });
+  assert.equal(dPeerProp.owner_assignee, 'antigravity');
+  assert.equal(dPeerProp.assignee, 'huangdou');
+  assert.equal(dPeerProp.approval_tier, 'peer');
+  assert.deepEqual(dPeerProp.allowed_actions, ['approve_followup', 'reject_followup', 'escalate']);
+  // Antigravity 是执行人，不能升级给自己自批
+  assert.throws(() => dispatchTask(tPeerProp.id, 'escalate', {
+    actor: 'huangdou', opKey: 'v6-esc-agy-self', reason: '有分歧需要升级', now,
+  }), /不能升级给 Antigravity 自批/);
+
+  // 5. 三人单可升级给 Antigravity，且批准后清理 escalation
+  const tEscProp = createTask({
+    title: '文案口径争议提案',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    proposed_by: 'landun',
+    status: 'proposed',
+    done_when: '确定是否保留旧说明文案',
+  }, { by: 'landun', now });
+  const dEscInit = taskDispatch(tEscProp, { now });
+  assert.equal(dEscInit.assignee, 'dun');
+  const escOut = dispatchTask(tEscProp.id, 'escalate', {
+    actor: 'dun', opKey: 'v6-esc-ok', reason: '三人对口径有分歧，交 Antigravity 裁决', now,
+  });
+  assert.equal(escOut.dispatch.approval_tier, 'escalated');
+  assert.equal(escOut.dispatch.assignee, 'antigravity');
+  assert.equal(escOut.dispatch.escalated, true);
+  assert.deepEqual(escOut.dispatch.allowed_actions, ['approve_followup', 'reject_followup']);
+  const approved = approveTask(tEscProp.id, { by: 'antigravity', reason: '保留旧口径并补注说明', now });
+  assert.equal(approved.escalation, undefined);
+  assert.equal(approved.status, 'open');
+
+  // 6. maybe_done 验收单也可升级给 Antigravity，退回后清理 escalation
+  const tRevEsc = createTask({
+    title: '线上文案小改验收',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    review_policy: 'release',
+    done_when: '核对线上文案与截图一致',
+  }, { by: 'landun', now });
+  const cr = dispatchTask(tRevEsc.id, 'claim', { actor: 'landun', opKey: 'v6-rev-claim', now });
+  const mr = dispatchTask(tRevEsc.id, 'complete', {
+    actor: 'landun', opKey: 'v6-rev-done', claimId: cr.dispatch.claim_id,
+    evidence: '已提交线上截图与文案核对记录', now,
+  });
+  const revEsc = dispatchTask(tRevEsc.id, 'escalate', {
+    actor: 'huangdou', opKey: 'v6-rev-esc', reviewId: mr.dispatch.review_id,
+    reason: '边界情况不确定，请 Antigravity 复核', now,
+  });
+  assert.equal(revEsc.dispatch.reviewer, 'antigravity');
+  assert.equal(revEsc.dispatch.assignee, 'antigravity');
+  const revRet = dispatchTask(tRevEsc.id, 'return', {
+    actor: 'antigravity', opKey: 'v6-rev-ret', reviewId: mr.dispatch.review_id,
+    reason: '需要补齐窄屏截图对比', now,
+  });
+  assert.equal(revRet.task.escalation, undefined);
+  assert.equal(revRet.dispatch.state, 'ready');
 });
 
 test.after(() => {
