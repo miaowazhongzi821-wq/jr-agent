@@ -258,7 +258,7 @@ export const TODO_CATEGORIES = [
   ['observe', '观察'],
   ['proposed', '待审批'],
   ['maybe_done', '待验收'],
-  ['devin', '手动阻塞'],
+  ['devin', '阻塞'],
 ];
 export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null, customLabels = null } = {}) {
   const cx = complexity || todoComplexity(t);
@@ -267,7 +267,7 @@ export function taskDispatch(t, { now = new Date(), complexity = null, readiness
 }
 export function todoCategory(t, r = readiness(t), now = new Date()) {
   const d = buildDispatch(t, { now, complexity: todoComplexity(t), readiness: r });
-  const label = TODO_CATEGORIES.find(([k]) => k === d.group_key)?.[1] || '手动阻塞';
+  const label = TODO_CATEGORIES.find(([k]) => k === d.group_key)?.[1] || '阻塞';
   return { key: d.group_key, label, reason: d.reason };
 }
 

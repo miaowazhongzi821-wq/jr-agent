@@ -164,7 +164,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
   const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || reviewPolicy !== undefined || reviewer !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
   const trustedProposer = isValidAssignee(proposedBy) && proposedBy !== 'owner' ? proposedBy : null;
-  const autoOpen = Boolean(trustedProposer && reviewPolicy !== 'release' && blockedBy !== 'owner' && assignee !== 'owner');
+  const autoOpen = Boolean(trustedProposer && reviewPolicy === 'direct' && blockedBy !== 'owner' && assignee !== 'owner');
 
   fs.mkdirSync(dirs.state, { recursive: true });
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {
