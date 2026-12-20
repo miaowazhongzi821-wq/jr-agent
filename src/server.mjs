@@ -568,6 +568,10 @@ const routes = [
     const decisions = pendingDecisions();
     const taskAgents = await loadRegisteredAgents();
     const customLabels = Object.fromEntries(taskAgents.filter((a) => !a.builtin).map((a) => [a.key, a.label]));
+    const [todos, mail] = await Promise.all([
+      todosView(customLabels),
+      mailCounts(),
+    ]);
     return {
       today,
       name: config().name,
@@ -576,11 +580,11 @@ const routes = [
       decisions: decisions.slice(0, 8),
       decisions_total: decisions.length,
       entries_total: index.all().length,
-      todos: await todosView(customLabels),
+      todos,
       taskAgents,
       lessons: lessonCounts(),
       focus: focusCounts(index),
-      mail: await mailCounts(),
+      mail,
       types: TYPES,
       projects: projectNames(),
       setup: { done: config().setupDone || index.all().length > 0, ai: config().ai.provider, gfsWorkspace: GFS_WORKSPACE, ...(DEMO ? { demo: { main: MAIN_PORT } } : {}) },

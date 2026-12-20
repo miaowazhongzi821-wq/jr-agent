@@ -418,18 +418,34 @@ function paintSideRecent() {
   if (list) list.scrollTop = top;
 }
 
+let overviewInFlight = null;
+function fetchOverview({ fresh = false } = {}) {
+  if (!fresh && overviewInFlight) return overviewInFlight;
+  const p = api('/api/overview').then((o) => {
+    state.overview = o;
+    $('#todoCount').textContent = todoTotal(o) || '';
+    $('#lessonCount').textContent = lessonPending(o) || '';
+    $('#mailCount').textContent = o.mail?.pending || '';
+    $('#sideAvatar').textContent = (o.name || '').slice(0, 1);
+    $('#sideWho').innerHTML = `${esc(o.name || '我')}<small> · ${o.setup?.demo ? '示例' : '本机'}</small>`;
+    paintDemo(o.setup?.demo);
+    applyModules(o);
+    return o;
+  }).finally(() => {
+    if (overviewInFlight === p) overviewInFlight = null;
+  });
+  if (!fresh) overviewInFlight = p;
+  return p;
+}
+
 async function refreshSide() {
-  const [o, recent] = await Promise.all([api('/api/overview'), api('/api/recent?limit=15')]);
-  state.overview = o;
-  state.recent = recent.entries;
-  $('#todoCount').textContent = todoTotal(o) || '';
-  $('#lessonCount').textContent = lessonPending(o) || '';
-  $('#mailCount').textContent = o.mail?.pending || '';
-  $('#sideAvatar').textContent = (o.name || '').slice(0, 1);
-  $('#sideWho').innerHTML = `${esc(o.name || '我')}<small> · ${o.setup?.demo ? '示例' : '本机'}</small>`;
-  paintDemo(o.setup?.demo);
-  applyModules(o);
-  paintSideRecent();
+  const ovP = fetchOverview({ fresh: true }).catch(() => null);
+  const recentP = api('/api/recent?limit=15').then((recent) => {
+    state.recent = recent.entries || [];
+    paintSideRecent();
+    return recent;
+  }).catch(() => null);
+  await Promise.all([ovP, recentP]);
 }
 
 // ---------- 示例（src/demo.mjs） ----------
@@ -616,7 +632,7 @@ async function renderHome() {
       </div>`;
       window.InfPulse.mount($('#infPulseRoot'));
     }
-    if (window.InfShell) await window.InfShell.mountHomeSummary($('#infHomeSummary'));
+    if (window.InfShell) await window.InfShell.mountHomeSummary($('#infHomeSummary'), state.overview);
     return;
   }
   const fresh = state.route?.name !== 'home' || !$('.home');
@@ -1299,11 +1315,7 @@ document.addEventListener('toggle', (ev) => {
 }, true);
 
 async function renderOverview() {
-  const o = await api('/api/overview');
-  state.overview = o;
-  $('#todoCount').textContent = todoTotal(o) || '';
-  $('#lessonCount').textContent = lessonPending(o) || '';
-  $('#mailCount').textContent = o.mail?.pending || '';
+  const o = await fetchOverview();
   if (window.InfShell) window.InfShell.applyGfsNav(Boolean(o.setup?.gfsWorkspace));
   paintHeadline();
 
@@ -2283,7 +2295,8 @@ function paintLessons() {
       ${left > 0 ? `<button type="button" class="kb-more" data-ls-more="${L.sec}">再看 ${Math.min(left, LS_PAGE)} 条 · 还有 ${left} 条</button>` : ''}</div>`
     : '<div class="kb-empty">这一组没有</div>';
 
-  const lede = !d.lessons.length ? '还没有经验。agent 写记录时加一行“经验：在…，要…，因为…”就会出现在这里。'
+  const lede = !d.lessons.length
+    ? '还没有经验。待办与运营日志不会自动成为知识；Agent 通过 propose_lesson 提交候选，确认后才进入手册。'
     : `确认的 <b>${n.confirmed}</b> 条${groups.review.length ? `，<b>${kbN(groups.review.length)}</b> 条等你过目` : ''}${n.doubted ? `，<b class="over">${n.doubted}</b> 条被说不对` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>知识中心</h1></div><p class="lede" title="确认的 agent 接活时优先带上；没确认的也会带，但外部提交的候选必须人工确认后才生效。">${lede}</p></div>
     <div class="inf-knowledge-bar"><a class="btn small" href="#/sop">查看 SOP</a>${state.overview?.setup?.gfsWorkspace ? '<a class="btn small" href="#/team">Muse 学习与提示词</a>' : ''}</div>
@@ -5006,22 +5019,31 @@ document.addEventListener('keydown', (ev) => {
 });
 
 
-// 主题：默认深色
-const THEME_KEY = 'jot-theme-v3';
+// 主题：优先复用 head 里 theme-init.js 提供的同步函数，避免主脚本晚期重复覆盖
+const THEME_KEY = window.__infThemeKey || 'jot-theme-v3';
 function applyTheme(v) {
-  document.documentElement.dataset.theme = v === 'light' ? 'light' : 'dark';
+  if (typeof window.__infApplyTheme === 'function') return window.__infApplyTheme(v);
+  const mode = v === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = mode;
+  return mode;
 }
-try {
-  applyTheme(localStorage.getItem(THEME_KEY));
-} catch {
-  applyTheme('dark');
+if (typeof window.__infApplyTheme !== 'function') {
+  try {
+    applyTheme(localStorage.getItem(THEME_KEY));
+  } catch {
+    applyTheme('dark');
+  }
 }
 $('#themeBtn').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  applyTheme(next);
-  try {
-    localStorage.setItem(THEME_KEY, next);
-  } catch {}
+  if (typeof window.__infSaveTheme === 'function') {
+    window.__infSaveTheme(next);
+  } else {
+    applyTheme(next);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {}
+  }
 });
 
 // 表盘每分钟走一格
@@ -6007,10 +6029,26 @@ if (EMBED) {
 } else startApp();
 function startApp() {
   connectLive();
-  // 第一次打开（还没设置、也没记过东西）：先去设置页填称呼、选 AI
-  refreshSide().catch(() => {}).finally(() => {
-    if (state.overview?.setup && !state.overview.setup.gfsWorkspace && !state.overview.setup.done && new URLSearchParams(location.search).get('workspace') !== 'local' && parseRoute().name === 'home') location.hash = '#/settings?welcome=1';
-    else navigate();
+  const initialRoute = parseRoute();
+  const needsOverviewBeforeNav = initialRoute.name === 'home';
+  const ovP = fetchOverview({ fresh: true }).catch(() => null);
+  // recent 仅用于侧栏，不阻塞首屏路由与主内容渲染
+  api('/api/recent?limit=15').then((recent) => {
+    state.recent = recent.entries || [];
+    paintSideRecent();
+  }).catch(() => {});
+
+  if (!needsOverviewBeforeNav) {
+    navigate();
+  }
+  ovP.finally(() => {
+    if (needsOverviewBeforeNav) {
+      if (state.overview?.setup && !state.overview.setup.gfsWorkspace && !state.overview.setup.done && new URLSearchParams(location.search).get('workspace') !== 'local' && parseRoute().name === 'home') {
+        location.hash = '#/settings?welcome=1';
+      } else {
+        navigate();
+      }
+    }
     globalThis.guideAuto?.(); // 示例里第一次打开：一步一步带着看（guide.js）
     refreshUpdateBadge();
   });

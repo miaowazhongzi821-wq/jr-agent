@@ -132,6 +132,11 @@
         state.sites = Array.isArray(data.sites) ? data.sites : [];
         state.items = Array.isArray(data.items) ? data.items : [];
         state.counts = data.counts || { competitor: 0, qa: 0, experiment: 0, open: 0, done: 0 };
+        // 初次加载时若当前默认分类为空而其他分类有数据，自动切到首个非空分类，避免误以为整个中心是空的
+        if (!state.userPickedKind && !(state.counts[state.kind] > 0)) {
+          const firstNonEmpty = TABS.find((t) => (state.counts[t.key] || 0) > 0);
+          if (firstNonEmpty) state.kind = firstNonEmpty.key;
+        }
         state.error = '';
       } catch (err) {
         if (!root.isConnected || mySeq !== state.seq) return;
@@ -278,6 +283,12 @@
       el('strong', { text: '免费外链台账' }),
       el('span', { text: ' · 不另建第二套外链账本' }),
       );
+      const refreshBtn = el('button', {
+        type: 'button',
+        class: 'btn small',
+        text: '刷新',
+        onclick: () => { if (!state.editingId) load(); },
+      });
       return el('header', { class: 'inf-growth-head' },
         el('div', { class: 'inf-growth-head-main' },
           el('h2', { class: 'inf-growth-title', text: '增长中心' }),
@@ -286,7 +297,7 @@
             text: `进行中 ${state.counts.open || 0} · 已完成 ${state.counts.done || 0}`,
           }),
         ),
-        link,
+        el('div', { class: 'inf-growth-head-actions' }, refreshBtn, link),
       );
     }
 
@@ -318,6 +329,7 @@
           'aria-selected': active ? 'true' : 'false',
           class: active ? 'inf-growth-tab is-active' : 'inf-growth-tab',
           onclick: () => {
+            state.userPickedKind = true;
             state.kind = t.key;
             state.editingId = '';
             setNotice('');
@@ -571,9 +583,14 @@
       const filtered = state.items.filter((x) => x.kind === state.kind);
       if (!filtered.length) {
         const tabMeta = TABS.find((t) => t.key === state.kind) || TABS[0];
+        const totalAll = (state.counts.competitor || 0) + (state.counts.qa || 0) + (state.counts.experiment || 0);
         return el('div', { class: 'inf-growth-empty' },
           el('strong', { text: `暂无${tabMeta.label}记录` }),
-          el('span', { text: tabMeta.desc }),
+          el('span', {
+            text: totalAll === 0
+              ? `${tabMeta.desc}。Agent 写入运营日志或待办不会自动出现在这里，需通过 submit_growth 提交（竞品/QA/实验）。`
+              : `${tabMeta.desc}（当前其他分类共有 ${totalAll} 条记录，可点击上方页签切换）。`,
+          }),
         );
       }
       return el('div', { class: 'inf-growth-list' }, ...filtered.map(renderCard));

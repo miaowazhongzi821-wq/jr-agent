@@ -98,57 +98,61 @@
     }
   }
 
-  async function mountHomeSummary(container) {
+  let homeSummarySeq = 0;
+  async function mountHomeSummary(container, prefetchedOverview = null) {
     if (!container || !container.isConnected) return;
-    container.innerHTML = '<div class="inf-shell-strip"><div class="inf-shell-card"><h3>AI 团队活动</h3><div class="inf-shell-muted">正在读取…</div></div><div class="inf-shell-card"><h3>待你决策</h3><div class="inf-shell-muted">正在读取…</div></div></div>';
-    try {
-      const [tokRes, ovRes, growthRes] = await Promise.allSettled([
-        api('/api/workspace/mcp-tokens'),
-        api('/api/overview'),
-        api('/api/inf/growth')
-      ]);
-      if (!container.isConnected) return;
+    const seq = ++homeSummarySeq;
+    container.innerHTML = `<div class="inf-shell-strip inf-shell-private">
+      <div class="inf-shell-card"><h3><span>AI 团队最近活动</span><a href="#/team" class="inf-shell-muted">管理</a></h3><div class="inf-shell-list" data-inf-team-body><div class="inf-shell-muted">正在读取…</div></div></div>
+      <div class="inf-shell-card"><h3><span>需要你决策</span><a href="#/todos" class="inf-shell-muted">全部待办</a></h3><div class="inf-shell-list" data-inf-decision-body><div class="inf-shell-muted">正在读取…</div></div></div>
+    </div>`;
+    const teamBody = container.querySelector('[data-inf-team-body]');
+    const decisionBody = container.querySelector('[data-inf-decision-body]');
 
-      const tokens = tokRes.status === 'fulfilled' && Array.isArray(tokRes.value?.tokens) ? tokRes.value.tokens : null;
-      const ov = ovRes.status === 'fulfilled' ? ovRes.value : null;
-      const growth = growthRes.status === 'fulfilled' && growthRes.value?.status === 'ready' ? growthRes.value : null;
-
-      let teamHtml = '<div class="inf-shell-muted">暂无法读取 MCP 令牌状态</div>';
-      if (tokens) {
-        const active = tokens.filter((t) => t.status === 'active');
-        if (!active.length) {
-          teamHtml = '<div class="inf-shell-muted">尚未创建独立 Agent 令牌。<a href="#/settings?section=workspace">前往配置</a></div>';
-        } else {
-          teamHtml = active.slice(0, 5).map((t) => {
-            const label = t.agentLabel ? `${t.name} · ${t.agentLabel}` : t.name;
-            const cap = t.capabilitySummary || PERM_LABEL[t.permission] || t.permission;
-            const timeBadge = t.lastCallAt
-              ? '最近调用 ' + fmtTime(t.lastCallAt)
-              : (t.lastUsedAt ? '最近认证 ' + fmtTime(t.lastUsedAt) : '尚未使用');
-            return `<div class="inf-shell-row"><span>${escapeHtml(label)} <span class="inf-shell-muted">${escapeHtml(cap)}</span></span><span class="inf-shell-badge">${escapeHtml(timeBadge)}</span></div>`;
-          }).join('') + '<div class="inf-shell-muted" style="margin-top:6px;">说明：最近调用指实际工具执行时间，最近认证仅表示接口握手；不代表外部定时任务持续在线。</div>';
-        }
+    // 两张卡片各自独立到达并渲染，慢请求不拖快卡片
+    api('/api/workspace/mcp-tokens').then((res) => {
+      if (!container.isConnected || seq !== homeSummarySeq || !teamBody) return;
+      const tokens = Array.isArray(res?.tokens) ? res.tokens : null;
+      if (!tokens) {
+        teamBody.innerHTML = '<div class="inf-shell-muted">暂无法读取 MCP 令牌状态</div>';
+        return;
       }
+      const active = tokens.filter((t) => t.status === 'active');
+      if (!active.length) {
+        teamBody.innerHTML = '<div class="inf-shell-muted">尚未创建独立 Agent 令牌。<a href="#/settings?section=workspace">前往配置</a></div>';
+        return;
+      }
+      teamBody.innerHTML = active.slice(0, 5).map((t) => {
+        const label = t.agentLabel ? `${t.name} · ${t.agentLabel}` : t.name;
+        const cap = t.capabilitySummary || PERM_LABEL[t.permission] || t.permission;
+        const timeBadge = t.lastCallAt
+          ? '最近调用 ' + fmtTime(t.lastCallAt)
+          : (t.lastUsedAt ? '最近认证 ' + fmtTime(t.lastUsedAt) : '尚未使用');
+        return `<div class="inf-shell-row"><span>${escapeHtml(label)} <span class="inf-shell-muted">${escapeHtml(cap)}</span></span><span class="inf-shell-badge">${escapeHtml(timeBadge)}</span></div>`;
+      }).join('') + '<div class="inf-shell-muted" style="margin-top:6px;">说明：最近调用指实际工具执行时间，最近认证仅表示接口握手；不代表外部定时任务持续在线。</div>';
+    }).catch(() => {
+      if (!container.isConnected || seq !== homeSummarySeq || !teamBody) return;
+      teamBody.innerHTML = '<div class="inf-shell-muted">暂无法读取 MCP 令牌状态</div>';
+    });
 
+    const ovP = prefetchedOverview ? Promise.resolve(prefetchedOverview) : api('/api/overview').catch(() => null);
+    const growthP = api('/api/inf/growth').catch(() => null);
+    const paintDecision = (ov, growth) => {
+      if (!container.isConnected || seq !== homeSummarySeq || !decisionBody) return;
       const proposedTasks = ov?.todos?.proposed?.length ?? null;
       const candidateLessons = ov?.lessons ? ((ov.lessons.candidate || 0) + (ov.lessons.doubted || 0)) : null;
-      const openGrowth = growth?.counts?.open ?? null;
-
-      const decisionHtml = [
+      const openGrowth = growth?.status === 'ready' ? (growth?.counts?.open ?? 0) : null;
+      decisionBody.innerHTML = [
         `<div class="inf-shell-row"><a href="#/todos">待审批任务</a><span class="inf-shell-badge ${proposedTasks ? 'warn' : ''}">${proposedTasks === null ? '暂不可用' : proposedTasks + ' 件'}</span></div>`,
         `<div class="inf-shell-row"><a href="#/lessons">待审核经验 / SOP</a><span class="inf-shell-badge ${candidateLessons ? 'warn' : ''}">${candidateLessons === null ? '暂不可用' : candidateLessons + ' 条'}</span></div>`,
         `<div class="inf-shell-row"><a href="#/growth">增长中心待处理</a><span class="inf-shell-badge ${openGrowth ? 'ok' : ''}">${openGrowth === null ? '暂不可用' : openGrowth + ' 条'}</span></div>`,
         '<div class="inf-shell-row"><a href="#/team">查看 Muse 接入提示词</a><span class="inf-shell-badge">A / B 两份</span></div>'
       ].join('');
-
-      container.innerHTML = `<div class="inf-shell-strip inf-shell-private">
-        <div class="inf-shell-card"><h3><span>AI 团队最近活动</span><a href="#/team" class="inf-shell-muted">管理</a></h3><div class="inf-shell-list">${teamHtml}</div></div>
-        <div class="inf-shell-card"><h3><span>需要你决策</span><a href="#/todos" class="inf-shell-muted">全部待办</a></h3><div class="inf-shell-list">${decisionHtml}</div></div>
-      </div>`;
-    } catch {
-      if (!container.isConnected) return;
-      container.innerHTML = '<div class="inf-shell-strip"><div class="inf-shell-card"><div class="inf-shell-muted">团队与待决策汇总暂时不可用，请稍后刷新。</div></div></div>';
-    }
+    };
+    let latestOv = prefetchedOverview || null;
+    let latestGrowth = null;
+    ovP.then((ov) => { latestOv = ov; paintDecision(latestOv, latestGrowth); });
+    growthP.then((g) => { latestGrowth = g; paintDecision(latestOv, latestGrowth); });
   }
 
   async function mountTeam(root) {

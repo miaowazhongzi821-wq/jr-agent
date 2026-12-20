@@ -39,6 +39,13 @@ html:not(.pv-on) .inf-growth-private-note { display: none !important; }
   color: var(--ink-3, #9f9a8f);
 }
 
+.inf-growth-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .inf-growth-backlinks-link {
   display: inline-flex;
   align-items: center;
