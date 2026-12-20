@@ -137,7 +137,7 @@ jobs:
         run: node test/docker-system-update-stage.mjs
 
   publish:
-    if: github.repository == 'miaowazhongzi821-wq/jr-agent' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'miaowazhongzi821-wq/jr-agent' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     needs: verify
     runs-on: ubuntu-24.04
     permissions:
@@ -153,8 +153,57 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Resolve release metadata for main push
+        id: meta
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          LC_ALL=C
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "HEAD moved ($main_sha != $GITHUB_SHA); skipping stale auto-release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if latest_raw="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>&1)"; then
+            latest="$latest_raw"
+          elif [[ "$latest_raw" == *'(HTTP 404)'* ]]; then
+            latest=""
+          else
+            echo "Could not safely query latest release: $latest_raw" >&2
+            exit 1
+          fi
+          if [[ -n "$latest" ]]; then
+            [[ "$latest" =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || {
+              echo "Unexpected latest release tag format: $latest" >&2
+              exit 1
+            }
+            latest_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$latest" --jq '.object.sha')"
+            if [[ "$latest_sha" == "$GITHUB_SHA" ]]; then
+              echo "Commit $GITHUB_SHA is already published as $latest; skipping duplicate release."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            IFS='.' read -r maj min pat <<< "${latest#v}"
+            next_pat=$((pat + 1))
+            (( next_pat <= 999999 )) || { echo "Patch version overflow." >&2; exit 1; }
+            next_ver="v${maj}.${min}.${next_pat}"
+          else
+            next_ver="v1.0.0"
+          fi
+          short_sha="$(git rev-parse --short=7 "$GITHUB_SHA")"
+          subj="$(git log -1 --format=%s "$GITHUB_SHA" | tr -d '\000-\037\177' | cut -c1-160)"
+          summary="Auto release ${next_ver} (${short_sha}): ${subj}"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_VERSION=$next_ver" >> "$GITHUB_ENV"
+          echo "RELEASE_SUMMARY=$summary" >> "$GITHUB_ENV"
+          echo "Resolved auto-release: $next_ver"
       - name: Build and verify single-platform image locally
         id: build
+        if: steps.meta.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -176,6 +225,7 @@ jobs:
           docker run --rm --network none --entrypoint node "$IMAGE:$tag" --check src/server.mjs
       - name: Check tag and release availability; publish image
         id: image
+        if: steps.meta.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -222,6 +272,7 @@ jobs:
             "$(docker image inspect --format '{{.Id}}' "$IMAGE:$IMAGE_TAG")"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Create new tag and stable GitHub release
+        if: steps.meta.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

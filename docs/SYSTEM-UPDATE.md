@@ -4,9 +4,10 @@
 
 ## 发布端
 
-1. 在 **用户自己的 fork** GitHub Actions 手动运行 **Publish inf-agent stable release**，选择 main，输入新的 `vX.Y.Z` 和一行改动简介。
-2. 工作流测试后构建 amd64 镜像，推到 `ghcr.io/miaowazhongzi821-wq/jr-agent`，核对不可变摘要，再创建稳定 GitHub Release。校验失败时不创建 Release。首次使用 GHCR 时，确认包与 fork 关联并允许该工作流写入；VPS 如需鉴权，用专用只读 registry 凭据。不要把凭据放在网页、聊天或源码里。已有标签不会覆盖。
-3. 服务器必须能用 HTTPS 访问 GitHub 官方 API 和 GHCR（包括 registry 要求的认证及镜像下载来源）。没发布过稳定版并非故障，页面不会伪造版本。当前只接受数据格式 1、不需要不可逆迁移的发布；要变更数据格式，走另行验证和批准的迁移流程。
+1. 推送到 **用户自己的 fork** `main` 分支且改动命中运行/构建路径时，**Publish inf-agent stable release** 在全套测试、浏览器回归、Compose 校验和升级回退演练通过后，会自动递增 patch 版本（如 `v1.0.29` → `v1.0.30`）、构建并推送镜像至 `ghcr.io/miaowazhongzi821-wq/jr-agent`，创建稳定 GitHub Release（同 SHA 已发布或 HEAD 已移动时自动跳过，绝不覆盖已有标签）。
+2. 如需指定 `vX.Y.Z` 或自定义一行简介，仍可在 GitHub Actions 手动运行 **Publish inf-agent stable release**（`workflow_dispatch`）。推 `main` 只自动发布 GitHub Release 与 GHCR 镜像，**不会自动切换 VPS 生产容器**；生产仍须管理员在设置页确认后升级。
+3. 校验失败时不创建 Release。首次使用 GHCR 时，确认包与 fork 关联并允许该工作流写入；VPS 如需鉴权，用专用只读 registry 凭据。不要把凭据放在网页、聊天或源码里。已有标签不会覆盖。
+4. 服务器必须能用 HTTPS 访问 GitHub 官方 API 和 GHCR（包括 registry 要求的认证及镜像下载来源）。没发布过稳定版并非故障，页面不会伪造版本。当前只接受数据格式 1、不需要不可逆迁移的发布；要变更数据格式，走另行验证和批准的迁移流程。
 
 ## 一次性接入（先建隔离实例演练）
 
