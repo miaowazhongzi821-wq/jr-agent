@@ -381,7 +381,7 @@ export function resolveWait(t, assigneeKey) {
   if (hasLegacyWaitUntil || hasExplicitNext || t?.wait_for) {
     return { kind: assigneeKey === 'owner' ? 'manual' : 'observe', event: waitEvent, nextCheckAt, invalidCheckAt, explicit: false };
   }
-  if (t?.status === 'blocked' || assigneeKey === 'owner') {
+  if (t?.status === 'blocked') {
     return { kind: 'manual', event: cleanText(t?.blocked_reason, 300), nextCheckAt, invalidCheckAt, explicit: false };
   }
   return { kind: 'none', event: null, nextCheckAt: null, invalidCheckAt: false, explicit: false };
@@ -419,11 +419,25 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
  */
 export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null, customLabels = null } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
-  const { key: assignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
+  const { key: rawAssignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
+  const hardOwner = isHardOwnerTask(t);
+  const majorOwner = isOwnerMajorDecisionTask(t);
+  const ownerOp = isOwnerOperationTask(t);
+  const claimedActive = t?.status === 'claimed' && t?.claim_until && Date.parse(t.claim_until) > nowMs;
+  const isClosed = t?.status === 'done' || t?.status === 'dropped';
+  const isMaybeDone = Boolean(t?.maybe_done);
+  const publishReview = t?.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
+  const publishStage = publishReview && PUBLISH_REVIEW_STAGES.includes(publishReview.stage) ? publishReview.stage : null;
+  const preservePublishOwner = Boolean(publishReview?.by && MUSE_PUBLISHERS.has(publishReview.by) && publishStage !== 'published');
+  const canDelegateOwnerToDun = rawAssignee === 'owner'
+    && !isClosed
+    && !isMaybeDone
+    && !claimedActive
+    && !preservePublishOwner;
+  const assignee = canDelegateOwnerToDun ? DOT_PUBLISH_REVIEWER : rawAssignee;
+  const delegatedFromOwner = canDelegateOwnerToDun;
   const assigneeLabel = assigneeDisplayName(assignee, customLabels);
   const wait = resolveWait(t, assignee);
-  const claimedActive = t?.status === 'claimed' && t?.claim_until && Date.parse(t.claim_until) > nowMs;
-  const hardOwner = isHardOwnerTask(t);
   const simple = isSimpleTask(t, complexity);
 
   // 统一基于 normalizeCheckAt 校验后的时刻判定到期，禁止对非法日期字符串做字典序比较
@@ -434,6 +448,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   let state = 'open';
   let reason = '';
   let actionable = false;
+  let blockCode = null;
 
   if (t?.status === 'done') {
     state = 'done';
@@ -452,9 +467,22 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     reason = `${t.claimed_by || assigneeLabel} 执行中${t.claim_until ? `（租期至 ${formatBjTime(t.claim_until)}）` : ''}`;
   } else if (t?.status === 'blocked') {
     state = 'blocked';
-    reason = cleanText(t?.blocked_reason, 260) || '已阻塞，需先解除原因';
-  } else if (assignee === 'owner' || hardOwner) {
+    blockCode = 'blocked_status';
+    reason = cleanText(t?.blocked_reason, 260) || (delegatedFromOwner ? '已阻塞，由 Dun 跟进核查' : '已阻塞，需先解除原因');
+  } else if (rawAssignee === 'owner' && hardOwner) {
     state = 'manual';
+    blockCode = t?.blocked_by === 'owner'
+      ? 'explicit_owner_lock'
+      : (ownerOp ? 'owner_operation' : 'owner_major_decision');
+    reason = cleanText(t?.blocked_reason || wait.event, 260)
+      || (t?.kind === 'decide'
+        ? '需站长拍板，由 Dun 负责跟进与准备材料'
+        : '需站长本人操作/登录/授权，由 Dun 负责跟进核查');
+  } else if (hardOwner) {
+    state = 'manual';
+    blockCode = t?.blocked_by === 'owner'
+      ? 'explicit_owner_lock'
+      : (ownerOp ? 'owner_operation' : 'owner_major_decision');
     reason = cleanText(t?.blocked_reason || wait.event, 260) || (t?.kind === 'decide' ? '需站长拍板' : '需站长本人操作/登录/授权');
   } else if (wait.kind === 'reply' && !replyReceived) {
     if (wait.invalidCheckAt) {
@@ -476,6 +504,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     reason = `${WAIT_KIND_CN[wait.kind]}：${formatBjTime(wait.nextCheckAt)} 后由 ${assigneeLabel} 检查`;
   } else if (wait.kind === 'manual') {
     state = 'manual';
+    blockCode = 'manual_wait';
     reason = wait.event || cleanText(t?.blocked_reason, 260) || '需手动解除阻塞';
   } else if (wait.kind === 'none' && (wait.invalidCheckAt || (wait.nextCheckAt && !checkDue))) {
     state = 'observing';
@@ -487,9 +516,16 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     const missing = readiness?.missing || [];
     const hasSite = Boolean(t?.site_ref?.domain);
     const softReady = simple || hasSite || missing.length === 0;
-    if (!softReady && t?.executor !== 'agent' && t?.executor !== 'either') {
+    if (!softReady && t?.executor !== 'agent' && t?.executor !== 'either' && !delegatedFromOwner) {
       state = 'manual';
+      blockCode = 'missing_info';
       reason = `缺信息：${missing.join('、')}`;
+    } else if (delegatedFromOwner && t?.executor === 'human' && !simple) {
+      state = 'manual';
+      blockCode = 'missing_info';
+      reason = missing.length > 0
+        ? `缺信息（由 Dun 跟进补齐）：${missing.join('、')}`
+        : '原标手动且意图未明，由 Dun 跟进核实后再放行';
     } else {
       state = 'ready';
       actionable = true;
@@ -497,6 +533,8 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
         reason = `已收到回复（${formatBjTime(t.reply_at)}），可立即跟进`;
       } else if ((wait.kind === 'data' || wait.kind === 'observe') && wait.nextCheckAt) {
         reason = `已到 ${formatBjTime(wait.nextCheckAt)} 检查时间，可立即核对`;
+      } else if (delegatedFromOwner) {
+        reason = `原站长待办已默认委派给 ${assigneeLabel} 跟进领取`;
       } else if (t?.executor === 'human' && simple) {
         reason = `原标手动但属简单任务，已自动指派给 ${assigneeLabel} 执行`;
       } else {
@@ -509,6 +547,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   if (t?.blocked_by === 'owner' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state)) {
     state = 'manual';
     actionable = false;
+    blockCode = 'explicit_owner_lock';
     reason = cleanText(t?.blocked_reason || wait.event, 260) || `等站长完成本人操作/授权后由 ${assigneeLabel} 接手`;
   }
 
@@ -516,8 +555,6 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const proposer = resolveProposer(t, customLabels);
   const reviewPolicy = resolveReviewPolicy(t);
   const approvalPlan = resolveApprovalPlan(t, { proposer: proposer.key, ownerAssignee: assignee });
-  const publishReview = t?.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
-  const publishStage = publishReview && PUBLISH_REVIEW_STAGES.includes(publishReview.stage) ? publishReview.stage : null;
   const publishRequired = isActualPublishTask(t, { ownerAssignee: assignee });
   const publishOwner = (publishReview?.by && MUSE_PUBLISHERS.has(publishReview.by)) ? publishReview.by : assignee;
   const publishPending = publishStage === 'pending' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state) && state !== 'manual' && state !== 'blocked';
@@ -618,6 +655,8 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     owner_assignee: assignee,
     owner_assignee_label: assigneeLabel,
     assignee_explicit: assigneeExplicit,
+    delegated_from_owner: delegatedFromOwner,
+    block_code: blockCode,
     review_policy: reviewPolicy,
     approval_tier: approvalPlan.tier,
     approver: approvalPlan.approver,
@@ -640,7 +679,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     reviewer_label: isAgentAssignee(reviewer) ? reviewerLabel : null,
     review_id: reviewId,
     review_evidence: state === 'maybe_done' ? cleanText(t?.maybe_done?.evidence, 900) : null,
-    blocked_by: t?.blocked_by || (assignee === 'owner' ? 'owner' : null),
+    blocked_by: t?.blocked_by || ((hardOwner || rawAssignee === 'owner') && !['done', 'dropped', 'maybe_done'].includes(state) && (state === 'manual' || (state === 'proposed' && approvalPlan.tier === 'owner')) ? 'owner' : null),
     tag,
     tag_label: tag ? DISPATCH_TAG_EXECUTE_CN : null,
     actionable,

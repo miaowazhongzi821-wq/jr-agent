@@ -559,6 +559,13 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
       for (const k of REVIEW_KEYS) delete t[k]; // 改回等批：上一轮审批记录清掉，等重新批
       delete t.escalation;
     }
+    if (patch.assignee && patch.assignee !== t.assignee) {
+      const pr = t.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
+      const prActive = pr && ['pending', 'approved', 'returned'].includes(pr.stage) && MUSE_PUBLISHERS.has(pr.by);
+      if (prActive && patch.assignee !== pr.by) {
+        throw bad(`发布评审流程已绑定原 Muse（${pr.by}），不能通过编辑改派给 ${patch.assignee}`, 409);
+      }
+    }
     Object.assign(t, patch);
     if (patch.wait_kind && patch.wait_kind !== 'reply') {
       delete t.reply_at;
@@ -680,6 +687,7 @@ export function dispatchTask(id, action, {
       if (!(h > 0 && h <= 12)) throw bad('hours 需在 (0, 12] 范围内');
       t.status = 'claimed';
       t.claimed_by = who;
+      if (d.delegated_from_owner) t.assignee = who;
       t.claim_until = localIso(new Date(now.getTime() + h * 3600_000));
       t.claim_id = `clm_${crypto.randomBytes(6).toString('hex')}`;
       lockedClaimId = t.claim_id;

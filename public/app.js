@@ -1976,22 +1976,26 @@ const tdIsoToBjInput = (iso) => {
 };
 const tdEditForm = (x) => {
   const d = x.dispatch || {};
-  const ak = tdAssigneeKey(x);
+  const ak = d.owner_assignee || tdAssigneeKey(x);
   const wk = d.wait_kind || x.wait_kind || 'none';
+  const nextCheckVal = tdIsoToBjInput(d.next_check_at || x.next_check_at);
+  const blockedVal = d.blocked_by || '';
+  const waitEventVal = d.wait_event || x.wait_event || '';
+  const nextActionVal = d.next_action || x.next_action || '';
   return `<details class="td-edit-fold"><summary>编辑派单 / 等待 / 记录收到回复</summary>
     <form class="td-edit-grid" data-td-edit-form="${esc(x.id)}">
-      <label>负责人<select name="assignee">${tdAssigneeList().slice(1).map(([k, n]) => `<option value="${esc(k)}"${ak === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-      <label>等待类型<select name="wait_kind">
+      <label>负责人<select name="assignee" data-init="${esc(ak)}">${tdAssigneeList().slice(1).map(([k, n]) => `<option value="${esc(k)}"${ak === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <label>等待类型<select name="wait_kind" data-init="${esc(wk)}">
         <option value="none"${wk === 'none' ? ' selected' : ''}>无等待</option>
         <option value="data"${wk === 'data' ? ' selected' : ''}>等数据</option>
         <option value="reply"${wk === 'reply' ? ' selected' : ''}>等回复</option>
         <option value="observe"${wk === 'observe' ? ' selected' : ''}>观察</option>
         <option value="manual"${wk === 'manual' ? ' selected' : ''}>阻塞</option>
       </select></label>
-      <label>下次检查（北京时间）<input type="datetime-local" name="next_check_at" value="${esc(tdIsoToBjInput(d.next_check_at || x.next_check_at))}"></label>
-      <label>阻塞人<select name="blocked_by"><option value=""${!d.blocked_by ? ' selected' : ''}>无</option><option value="owner"${d.blocked_by === 'owner' ? ' selected' : ''}>站长本人</option></select></label>
-      <label class="span2">等待事件/条件<input type="text" name="wait_event" maxlength="300" value="${esc(d.wait_event || x.wait_event || '')}" placeholder="如：外链邀约回信 / Bing 登录完成"></label>
-      <label class="span2">下一步动作<input type="text" name="next_action" maxlength="300" value="${esc(d.next_action || x.next_action || '')}" placeholder="写明由谁做什么"></label>
+      <label>下次检查（北京时间）<input type="datetime-local" name="next_check_at" value="${esc(nextCheckVal)}" data-init="${esc(nextCheckVal)}"></label>
+      <label>阻塞人<select name="blocked_by" data-init="${esc(blockedVal)}"><option value=""${!blockedVal ? ' selected' : ''}>无</option><option value="owner"${blockedVal === 'owner' ? ' selected' : ''}>站长本人</option></select></label>
+      <label class="span2">等待事件/条件<input type="text" name="wait_event" maxlength="300" value="${esc(waitEventVal)}" data-init="${esc(waitEventVal)}" placeholder="如：外链邀约回信 / Bing 登录完成"></label>
+      <label class="span2">下一步动作<input type="text" name="next_action" maxlength="300" value="${esc(nextActionVal)}" data-init="${esc(nextActionVal)}" placeholder="写明由谁做什么"></label>
       <div class="td-edit-actions">
         <button type="submit" class="btn small">保存派单</button>
         <button type="button" class="text-btn" data-td-reply="${esc(x.id)}">记录收到回复</button>
@@ -4927,17 +4931,21 @@ document.addEventListener('submit', async (ev) => {
   const id = form.dataset.tdEditForm;
   const errEl = document.querySelector(`[data-td-err="${id}"]`);
   if (errEl) errEl.textContent = '';
-  const fd = new FormData(form);
-  const rawCheck = String(fd.get('next_check_at') || '').trim();
-  const nextCheckAt = rawCheck ? `${rawCheck}:00+08:00` : '';
-  const fields = {
-    assignee: String(fd.get('assignee') || ''),
-    wait_kind: String(fd.get('wait_kind') || ''),
-    next_check_at: nextCheckAt,
-    blocked_by: String(fd.get('blocked_by') || ''),
-    wait_event: String(fd.get('wait_event') || '').trim(),
-    next_action: String(fd.get('next_action') || '').trim(),
-  };
+  const fields = {};
+  for (const name of ['assignee', 'wait_kind', 'next_check_at', 'blocked_by', 'wait_event', 'next_action']) {
+    const el = form.elements.namedItem(name);
+    if (!el) continue;
+    const init = el.dataset.init ?? '';
+    const raw = String(el.value ?? '').trim();
+    if (raw === init.trim()) continue;
+    fields[name] = name === 'next_check_at'
+      ? (raw ? `${raw}:00+08:00` : '')
+      : raw;
+  }
+  if (!Object.keys(fields).length) {
+    toast(`${id} 没有改动`);
+    return;
+  }
   try {
     await api(`/api/task/${id}`, { method: 'PATCH', body: { fields } });
     toast(`${id} 派单信息已保存`);

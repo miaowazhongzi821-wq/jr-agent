@@ -81,6 +81,8 @@ const summary = t => {
     proposer: d.proposer, proposer_label: d.proposer_label,
     assignee: d.assignee, assignee_label: d.assignee_label,
     owner_assignee: d.owner_assignee, owner_assignee_label: d.owner_assignee_label,
+    delegated_from_owner: Boolean(d.delegated_from_owner),
+    block_code: d.block_code || null,
     review_policy: d.review_policy,
     approval_tier: d.approval_tier,
     approver: d.approver,

@@ -51,4 +51,4 @@ JOT_DATA=/path/to/data node scripts/migrate-task-dispatch.mjs --plan /path/to/di
 - **黄豆儿**：关注 `huangdou` + `agent_execute` + `actionable=true` 队列，逐件领取执行。
 - **蓝墩儿**：关注 `landun` + `agent_execute` + `actionable=true` 队列，逐件领取执行。
 - **Antigravity**：按需只读巡检 `antigravity` 技术待办。
-- **Dun / 自定义独立 Agent**：显式指派给 `dun` 或后台新建自定义 `agent_*` 标识的待办才会进入其 `actionable` 队列；不自动抢占旧卡。可在任务中心按负责人筛选与指派。
+- **Dun / 自定义独立 Agent**：原站长（`owner`）名下尚未关闭且无有效租约的普通待办/阻塞卡会默认委派给 `dun` 跟进（输出 `delegated_from_owner: true`）；显式 `blocked_by: owner`、本人登录/付款/凭据或未批准重大重构/新站上线仍保留人工锁与站长审批权（`actionable: false`，并带非敏感 `block_code`）。发布评审链中的原 Muse 不可通过编辑改派给 Dun。

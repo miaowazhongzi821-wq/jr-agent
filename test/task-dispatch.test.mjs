@@ -39,7 +39,11 @@ test('简单但原标手动的普通检查自动路由给 Agent；硬人工保�
   const hardOwner = buildDispatch({
     id: 'T-2', title: 'example.com Bing Google 登录验证', status: 'open', executor: 'human', complexity: 'simple',
   }, { now });
-  assert.equal(hardOwner.assignee, 'owner');
+  assert.equal(hardOwner.assignee, 'dun');
+  assert.equal(hardOwner.owner_assignee, 'dun');
+  assert.equal(hardOwner.delegated_from_owner, true);
+  assert.equal(hardOwner.blocked_by, 'owner');
+  assert.equal(hardOwner.block_code, 'owner_operation');
   assert.equal(hardOwner.actionable, false);
   assert.equal(hardOwner.tag, null);
 
@@ -406,7 +410,7 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
   assert.equal(dDir.state, 'ready');
   assert.equal(dDir.review_policy, 'direct');
 
-  // 2. 真实凭据/付款仍归站长
+  // 2. 真实凭据/付款仍保留站长锁，但默认由 Dun 跟进核查
   const tAuth = createTask({
     title: '刷新生产 API Key 并完成付款',
     project: 'Alpha Calc',
@@ -415,9 +419,13 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
     done_when: '更新 Access Token 并确认付款成功',
   }, { by: 'huangdou', now });
   const dAuth = taskDispatch(tAuth, { now });
-  assert.equal(dAuth.owner_assignee, 'owner');
+  assert.equal(dAuth.owner_assignee, 'dun');
+  assert.equal(dAuth.delegated_from_owner, true);
   assert.equal(dAuth.approval_tier, 'owner');
+  assert.equal(dAuth.blocked_by, 'owner');
+  assert.equal(dAuth.block_code, 'owner_operation');
   assert.equal(dAuth.state, 'manual');
+  assert.equal(dAuth.actionable, false);
 
   // 3. 重大重构 / 新站上线须归站长；仅研究新站不上线不误判
   const tMajor = proposeTask({
@@ -676,6 +684,84 @@ test('v7 发布前评审闭环：两位 Muse 发布改动须先经 Dot(dun) 评�
     done_when: '发布后观察 7 天数据，不改站',
   }, { by: 'huangdou', now });
   assert.equal(taskDispatch(tObserve, { now }).publish_required, false);
+});
+
+test('v8 站长名下未结任务默认委派给 Dun 跟进，同时保留真实人工锁与独立验收', () => {
+  const now = new Date('2026-12-20T18:50:00+08:00');
+
+  // 1. 普通已批准、无硬人工风险的旧 owner 卡：委派 Dun，可正常领取并固化 assignee=dun
+  const tOrdinary = createTask({
+    title: '整理两站只读核对表',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'owner',
+    done_when: '产出只读核对表，不改站',
+  }, { by: 'landun', now });
+  const dOrd = taskDispatch(tOrdinary, { now });
+  assert.equal(dOrd.assignee, 'dun');
+  assert.equal(dOrd.owner_assignee, 'dun');
+  assert.equal(dOrd.delegated_from_owner, true);
+  assert.equal(dOrd.blocked_by, null);
+  assert.equal(dOrd.state, 'ready');
+  assert.equal(dOrd.actionable, true);
+  // 非 Dun 不能抢领
+  assert.throws(() => dispatchTask(tOrdinary.id, 'claim', {
+    actor: 'huangdou', opKey: 'v8-claim-bad', now,
+  }), /无权领取/);
+  const clm = dispatchTask(tOrdinary.id, 'claim', {
+    actor: 'dun', opKey: 'v8-claim-dun', now,
+  });
+  assert.equal(clm.task.assignee, 'dun');
+  assert.equal(clm.dispatch.state, 'claimed');
+  const rev = dispatchTask(tOrdinary.id, 'review', {
+    actor: 'dun', opKey: 'v8-rev-dun', claimId: clm.dispatch.claim_id,
+    evidence: '已整理只读核对表，未改站', now,
+  });
+  assert.equal(rev.dispatch.state, 'maybe_done');
+  assert.equal(rev.dispatch.reviewer, 'landun');
+  assert.throws(() => dispatchTask(tOrdinary.id, 'accept', {
+    actor: 'dun', opKey: 'v8-self-accept', reviewId: rev.dispatch.review_id,
+    evidence: '尝试自验', now,
+  }), /不能自己验收/);
+
+  // 2. 显式 blocked_by=owner 的任务：跟进人为 Dun，但仍保留人工锁、不可领取
+  const tLocked = createTask({
+    title: '站点账号二次确认',
+    project: 'Alpha Calc',
+    kind: 'do',
+    executor: 'agent',
+    assignee: 'owner',
+    blocked_by: 'owner',
+    done_when: '完成二次确认后交回',
+  }, { by: 'landun', now });
+  const dLocked = taskDispatch(tLocked, { now });
+  assert.equal(dLocked.assignee, 'dun');
+  assert.equal(dLocked.blocked_by, 'owner');
+  assert.equal(dLocked.block_code, 'explicit_owner_lock');
+  assert.equal(dLocked.state, 'manual');
+  assert.equal(dLocked.actionable, false);
+  assert.deepEqual(dLocked.allowed_actions, []);
+  assert.throws(() => dispatchTask(tLocked.id, 'claim', {
+    actor: 'dun', opKey: 'v8-claim-locked', now,
+  }), /不可领取/);
+
+  // 3. setTask 不能把未完成的 Muse 发布评审任务改派走
+  const tPub = createTask({
+    title: '修改页脚文案并正式发布',
+    project: 'Alpha Calc',
+    kind: 'do',
+    executor: 'agent',
+    assignee: 'huangdou',
+    publish_required: true,
+    done_when: '修改并发布上线',
+  }, { by: 'huangdou', now });
+  const cPub = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v8-pub-clm', now });
+  dispatchTask(tPub.id, 'submit_for_review', {
+    actor: 'huangdou', opKey: 'v8-pub-sub', claimId: cPub.dispatch.claim_id,
+    revision: 'v1-footer', evidence: '草稿截图与回滚点已备齐', now,
+  });
+  assert.throws(() => setTask(tPub.id, { assignee: 'dun' }, { by: '我', now }), /发布评审流程已绑定原 Muse/);
 });
 
 test.after(() => {
