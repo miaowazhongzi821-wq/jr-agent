@@ -246,7 +246,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   const canWrite = !isManaged && perm === 'write';
   const canContribute = !isManaged && (perm === 'contribute' || perm === 'write');
   const dispatchActor = isManaged
-    ? ((hasCap('tasks.claim') || hasCap('tasks.report')) ? { id: principalObj.id, role: policy.agentKey } : null)
+    ? ((hasCap('tasks.claim') || hasCap('tasks.report') || hasCap('tasks.approve')) ? { id: principalObj.id, role: policy.agentKey } : null)
     : resolveDispatchActor(principalObj);
   const poolActor = isManaged
     ? null
@@ -680,14 +680,14 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     const by = isManaged ? principalName : (v.by || 'agent').trim();
     if (by === '我') throw new Error('Agent review must record the agent as approver, not the user.');
     const mark = candidate(decision + ':' + v.task_id + ':' + v.key, [reason, by]);
-    const checkReviewAuthority = (t) => {
-      if (!projectMatches(t.project, resolved)) throw new Error('The requested task is outside this integration.');
+    const checkReviewAuthority = (t, { allowSettled = false } = {}) => {
+      if (!taskMatchesSite(t, resolved)) throw new Error('The requested task is outside this integration.');
+      const d = taskDispatch(t);
+      if (d.approval_tier === 'owner') {
+        throw new Error('This task requires owner approval (major refactor, new site launch, or explicit owner action).');
+      }
       if (trustedActorRole) {
-        const d = taskDispatch(t);
         const ownerAssignee = d.owner_assignee;
-        if (d.approval_tier === 'owner') {
-          throw new Error('This task requires owner approval (major refactor, new site launch, or explicit owner action).');
-        }
         if (ownerAssignee === trustedActorRole) throw new Error('Assigned actor cannot approve or reject their own task.');
         if (t.proposed_by && t.proposed_by === trustedActorRole) throw new Error('Proposer cannot approve or reject their own task.');
         if (isManaged) {
@@ -699,11 +699,21 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         if (!t.proposed_by && (!ownerAssignee || ownerAssignee === 'owner' || ownerAssignee === trustedActorRole)) {
           throw new Error('Tasks without an explicit non-self proposer/assignee require owner review.');
         }
+        if (!allowSettled && t.status === 'proposed') {
+          const eligible = d.approval_tier === 'escalated'
+            ? [d.approver]
+            : [d.approver, ...(d.approver_alternates || [])];
+          if (!eligible.includes(trustedActorRole)) {
+            throw new Error(d.approval_tier === 'escalated'
+              ? 'This escalated task can only be decided by Antigravity.'
+              : 'This task must be approved by an eligible peer reviewer (escalate first for Antigravity).');
+          }
+        }
       }
     };
     const raw = readTask(v.task_id);
-    checkReviewAuthority(raw);
     if (matchesKey(raw.review_op, mark)) {
+      checkReviewAuthority(raw, { allowSettled: true });
       if (raw.review_op !== mark) throw new Error('Operation key already used with a different review.');
       return { site: resolved.domain, task: summary(raw), duplicate: true };
     }
@@ -711,9 +721,14 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       // 已经按同一结论批/打回过了（比如用户先在页面批了）：重试算 duplicate，不重复记；结论相反才报错
       const settled = (decision === 'approve' && raw.review_decision === 'approve' && raw.status !== 'dropped')
         || (decision === 'reject' && raw.review_decision === 'reject' && raw.status === 'dropped');
-      if (settled) return { site: resolved.domain, task: summary(raw), duplicate: true };
+      if (settled) {
+        checkReviewAuthority(raw, { allowSettled: true });
+        return { site: resolved.domain, task: summary(raw), duplicate: true };
+      }
+      checkReviewAuthority(raw, { allowSettled: true });
       throw new Error('Task is not awaiting review (status: ' + raw.status + ').');
     }
+    checkReviewAuthority(raw);
     const fn = decision === 'approve' ? approveTask : rejectTask;
     const t = fn(v.task_id, { by, reason, op: mark, guard: checkReviewAuthority });
     return { site: resolved.domain, task: summary(t), duplicate: false };

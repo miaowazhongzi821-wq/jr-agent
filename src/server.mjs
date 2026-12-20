@@ -246,7 +246,7 @@ function taskRow(t, customLabels = null) {
   if (!full) return t;
   const r = readiness(full);
   const cx = todoComplexity(full);
-  const dispatch = taskDispatch(full, { complexity: cx, readiness: r, customLabels });
+  const dispatch = { ...taskDispatch(full, { complexity: cx, readiness: r, customLabels }), claim_id: null };
   return {
     ...t,
     ready: dispatch.actionable,

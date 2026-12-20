@@ -462,11 +462,40 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
   assert.equal(dPeerProp.owner_assignee, 'antigravity');
   assert.equal(dPeerProp.assignee, 'huangdou');
   assert.equal(dPeerProp.approval_tier, 'peer');
-  assert.deepEqual(dPeerProp.allowed_actions, ['approve_followup', 'reject_followup', 'escalate']);
+  assert.deepEqual(dPeerProp.allowed_actions, ['approve_followup', 'reject_followup']);
   // Antigravity 是执行人，不能升级给自己自批
   assert.throws(() => dispatchTask(tPeerProp.id, 'escalate', {
     actor: 'huangdou', opKey: 'v6-esc-agy-self', reason: '有分歧需要升级', now,
   }), /不能升级给 Antigravity 自批/);
+
+  // 4b. 已由站长批准的重大决定允许进入执行队列；后加补充备注不改变风险等级；混合句中修改配置并发布必须判为 release
+  const tMajorApproved = approveTask(tMajor.id, { by: '我', reason: '站长确认启动新站', now });
+  assert.equal(tMajorApproved.status, 'open');
+  assert.equal(taskDispatch(tMajorApproved, { now }).state, 'ready');
+  assert.equal(taskDispatch(tMajorApproved, { now }).owner_assignee, 'antigravity');
+
+  const tReadonlyWithNote = createTask({
+    title: '只读核对首页文案',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    context: '只做文案只读核查。\n\n<!-- jr-agent-mcp:proposal:k1:abc -->\n\n蓝墩儿 补充：后续可能考虑上线新站或付款推广',
+    done_when: '产出核对表，不改站',
+  }, { by: 'huangdou', now });
+  assert.equal(taskDispatch(tReadonlyWithNote, { now }).approval_tier, 'peer');
+  assert.equal(taskDispatch(tReadonlyWithNote, { now }).state, 'ready');
+
+  const tMixedRelease = createTask({
+    title: '排查并发布修复',
+    project: 'Alpha Calc',
+    kind: 'do',
+    executor: 'agent',
+    assignee: 'landun',
+    review_policy: 'direct',
+    done_when: '先只读核对，然后修改配置并发布上线',
+  }, { by: 'landun', now });
+  assert.equal(taskDispatch(tMixedRelease, { now }).review_policy, 'release');
 
   // 5. 三人单可升级给 Antigravity，且批准后清理 escalation
   const tEscProp = createTask({

@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -121,7 +121,9 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     kind: KINDS.includes(fields.kind) ? fields.kind : null,
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
     assignee: isValidAssignee(fields.assignee) ? fields.assignee : null,
-    blocked_by: fields.blocked_by === 'owner' ? 'owner' : null,
+    ...(fields.blocked_by === 'owner' ? { blocked_by: 'owner' } : { blocked_by: null }),
+    ...(fields.owner_major_decision === true ? { owner_major_decision: true } : {}),
+    ...(fields.owner_required === true ? { owner_required: true } : {}),
     review_policy: REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null,
     reviewer: isValidAssignee(fields.reviewer) && fields.reviewer !== 'owner' ? fields.reviewer : null,
     ...(isValidAssignee(fields.proposed_by) && fields.proposed_by !== 'owner' ? { proposed_by: fields.proposed_by } : {}),
@@ -696,11 +698,15 @@ export function dispatchTask(id, action, {
         if (d.approval_tier === 'owner') {
           throw bad('重大重构/新站上线或站长本人操作事项须交站长审批，不能升级给 Antigravity', 409);
         }
+        if (d.approval_tier === 'escalated' || d.escalated) {
+          throw bad('该提案已在升级审批状态，请勿重复升级', 409);
+        }
         if (d.proposer === ESCALATION_ACTOR || d.owner_assignee === ESCALATION_ACTOR) {
           throw bad('Antigravity 是提出人或执行人，不能升级给 Antigravity 自批；请由其他独立同伴处理', 409);
         }
-        if (!isAdmin && (d.proposer === who || d.owner_assignee === who)) {
-          throw bad('提出人或执行人不能自行升级审批，请由独立同伴评估后升级', 403);
+        const eligiblePeers = [d.approver, ...(d.approver_alternates || [])].filter(Boolean);
+        if (!isAdmin && !eligiblePeers.includes(who)) {
+          throw bad('只有当前合格的独立同伴审批人可以升级该提案', 403);
         }
         t.escalation = {
           active: true,
@@ -717,6 +723,9 @@ export function dispatchTask(id, action, {
         const executorWho = t.maybe_done.by || d.owner_assignee;
         if (executorWho === ESCALATION_ACTOR || d.owner_assignee === ESCALATION_ACTOR) {
           throw bad('Antigravity 是执行人，不能升级给 Antigravity 自验；请由其他独立同伴验收', 409);
+        }
+        if (t.escalation && t.escalation.active && t.escalation.stage === 'maybe_done') {
+          throw bad('该验收单已在升级验收状态，请勿重复升级', 409);
         }
         const curRevId = t.review_id || computeReviewId(t.maybe_done);
         if (!reviewId || !curRevId || reviewId !== curRevId) {
@@ -736,7 +745,6 @@ export function dispatchTask(id, action, {
           reason: why,
           at: localIso(now),
         };
-        t.reviewer = ESCALATION_ACTOR;
         recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
         return;
       }
@@ -901,7 +909,7 @@ export function dispatchTask(id, action, {
         recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
         return;
       }
-      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who)
+      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
         ? reviewer
         : defaultReviewerFor(who);
       t.status = 'open';
@@ -948,13 +956,17 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
   if (!title) throw bad('要写标题：--title "……"');
   const rp = REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null;
   const effectivePolicy = resolveReviewPolicy({ ...fields, review_policy: rp });
-  const requiresOwner = isOwnerMajorDecisionTask(fields) || isOwnerOperationTask(fields) || fields.blocked_by === 'owner';
+  const majorDecision = isOwnerMajorDecisionTask(fields);
+  const ownerOp = isOwnerOperationTask(fields) || fields.blocked_by === 'owner';
+  const requiresOwner = majorDecision || ownerOp;
   const shouldOpen = Boolean(autoOpen && effectivePolicy !== 'release' && !requiresOwner && fields.kind !== 'decide');
   const card = createTask({
     title,
     status: shouldOpen ? 'open' : 'proposed',
     context: String(fields.context || '').trim().slice(0, 4000),
-    ...(rp ? { review_policy: rp } : {}),
+    ...(majorDecision ? { owner_major_decision: true } : {}),
+    ...(ownerOp ? { owner_required: true } : {}),
+    ...(effectivePolicy === 'release' ? { review_policy: 'release' } : (rp ? { review_policy: rp } : {})),
     ...(proposedBy ? { proposed_by: proposedBy } : {}),
   }, { by, what: shouldOpen ? '新建并直接派单' : '提出来，等批', now });
   const rest = {};
