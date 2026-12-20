@@ -117,7 +117,7 @@ test('待办分类：统一派单状态各归其位，不再把待审批和执�
   assert.equal(cat({ title: '能接的', project: 'solo', executor: 'agent', done_when: '测试通过' }).key, 'ready');
   assert.equal(cat({ title: '在做的', status: 'claimed', claimed_by: 'claude', claim_until: '2026-12-19T01:00:00+08:00' }).key, 'claimed');
   // 中文标签
-  assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).label, '手动阻塞');
+  assert.equal(cat({ title: 'jepa 验证', executor: 'human' }).label, '阻塞');
   assert.equal(cat({ title: 'saversmatch 曝光', wait_kind: 'data', next_check_at: '2027-01-08T02:35:00+08:00' }).label, '等数据');
   assert.equal(ext.label, '等回复');
   assert.equal(cat({ title: 'longshot CTR 复测', wait_kind: 'observe', next_check_at: '2026-12-25T19:35:00+08:00' }).label, '观察');

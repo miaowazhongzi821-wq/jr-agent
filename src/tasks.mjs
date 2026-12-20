@@ -675,6 +675,9 @@ export function dispatchTask(id, action, {
       if (!['waiting_data', 'observing', 'waiting_reply'].includes(d.state)) {
         throw bad(`只有等待数据/观察/回复的任务才可执行 schedule，当前为 ${d.state}`, 409);
       }
+      if (d.next_check_at && Date.parse(d.next_check_at) > now.getTime()) {
+        throw bad('该任务已有未到期的合法检查时间，如需调整请走 defer 或由管理员修改', 409);
+      }
       const norm = normalizeCheckAt(nextCheckAt, { assignee: d.owner_assignee });
       if (!norm) throw bad('schedule 需要合法的 next_check_at');
       if (Date.parse(norm) <= now.getTime()) throw bad('schedule 的 next_check_at 必须是未来时间');
@@ -694,8 +697,8 @@ export function dispatchTask(id, action, {
         throw bad('不能自己验收或退回自己提交的任务', 403);
       }
       const curRevId = t.review_id || computeReviewId(t.maybe_done);
-      if (reviewId && curRevId && reviewId !== curRevId) {
-        throw bad('review_id 不匹配或验收单已刷新，拒绝过期结果', 409);
+      if (!reviewId || !curRevId || reviewId !== curRevId) {
+        throw bad('必须提供当前匹配的 review_id（验收单不存在或已刷新，拒绝过期结果）', 409);
       }
       if (!isAdmin && d.reviewer && d.reviewer !== who) {
         throw bad(`该验收单指派给 ${d.reviewer}，${who} 无权执行 ${act}`, 403);
@@ -728,10 +731,10 @@ export function dispatchTask(id, action, {
       t.reviewed_at = localIso(now);
       t.review_reason = why;
       t.next_action = `验收退回（${who}）：${why}`.slice(0, 300);
+      t.wait_kind = 'none';
       if (executorWho && isAgentAssignee(executorWho)) t.assignee = executorWho;
       delete t.maybe_done;
       delete t.review_id;
-      delete t.wait_kind;
       delete t.next_check_at;
       delete t.claimed_by;
       delete t.claim_until;
@@ -848,7 +851,7 @@ export function dispatchTask(id, action, {
       t.review_policy = 'release';
       t.reviewer = nextReviewer;
       t.maybe_done = { evidence: ev, at: localIso(now), by: who };
-      t.review_id = computeReviewId(t.maybe_done);
+      t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
       recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
       reviewEntryId = 'pending';
     }

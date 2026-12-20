@@ -145,6 +145,7 @@ try {
     assert.equal(await page.locator('#ws-tok-agent').inputValue(),'','agent must not be auto-selected');
     await page.locator('#ws-tok-agent').selectOption('dun');
     await page.locator('#ws-tok-transport-url').check();
+    await page.locator('#ws-tok-cap-box details > summary').click();
     await page.locator('#ws-tok-cap-box [data-preset="dun_research"]').click();
     const tokLabel=`Dun URL ${width}`;
     await page.locator('#ws-tok-name').fill(tokLabel);
@@ -167,6 +168,7 @@ try {
     const tokItem=page.locator('#ws-mcp-tokens .ws-tok-item',{hasText:tokLabel});
     await tokItem.waitFor({timeout:6000});
     await tokItem.getByRole('button',{name:'编辑权限'}).click();
+    await tokItem.locator('details > summary').click();
     const alertsCb=tokItem.locator('input[data-cap="alerts.read"]');
     assert.equal(await alertsCb.isChecked(),true);
     await alertsCb.uncheck();
@@ -182,6 +184,7 @@ try {
     const reloadedItem=page.locator('#ws-mcp-tokens .ws-tok-item',{hasText:tokLabel});
     await reloadedItem.waitFor({timeout:6000});
     await reloadedItem.getByRole('button',{name:'编辑权限'}).click();
+    await reloadedItem.locator('details > summary').click();
     assert.equal(await reloadedItem.locator('input[data-cap="alerts.read"]').isChecked(),false);
     const wsOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
     assert.ok(!wsOverflow,'no horizontal overflow on workspace settings at '+width);
