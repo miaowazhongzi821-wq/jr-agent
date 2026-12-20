@@ -89,6 +89,16 @@ const summary = t => {
     escalated: d.escalated,
     escalation_reason: d.escalation_reason ? clean(d.escalation_reason) : null,
     escalation_by: d.escalation_by || null,
+    publish_required: d.publish_required,
+    publish_stage: d.publish_stage,
+    publish_review_id: d.publish_review_id,
+    publish_revision: d.publish_revision,
+    publish_evidence: d.publish_evidence ? clean(d.publish_evidence) : null,
+    publish_owner: d.publish_owner,
+    publish_reviewer: d.publish_reviewer,
+    publish_reviewer_label: d.publish_reviewer_label,
+    publish_reviewed_by: d.publish_reviewed_by,
+    publish_review_reason: d.publish_review_reason ? clean(d.publish_review_reason) : null,
     reviewer: d.reviewer, reviewer_label: d.reviewer_label,
     review_id: d.review_id,
     review_evidence: d.review_evidence ? clean(d.review_evidence) : null,
@@ -126,7 +136,7 @@ function listQueueTasks({ assignee, actionableOnly = false, limit = 50, scopeDom
     out.push(item);
   }
   // 可执行优先，其次已到检查时间/待验收/等待，按检查时间升序再按编号排序
-  const rank = s => ({ ready: 0, claimed: 1, maybe_done: 2, waiting_reply: 3, waiting_data: 4, observing: 5, proposed: 6, blocked: 7, manual: 8 })[s] ?? 9;
+  const rank = s => ({ ready: 0, claimed: 1, publish_review: 2, maybe_done: 3, waiting_reply: 4, waiting_data: 5, observing: 6, proposed: 7, blocked: 8, manual: 9 })[s] ?? 10;
   out.sort((a, b) => rank(a.dispatch_state) - rank(b.dispatch_state)
     || String(a.next_check_at || '9999').localeCompare(String(b.next_check_at || '9999'))
     || String(a.id).localeCompare(String(b.id)));
@@ -561,6 +571,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       assignee: assigneeArg.optional(),
       blocked_by: z.literal('owner').optional(),
       review_policy: z.enum(['direct', 'release']).optional(),
+      publish_required: z.boolean().optional(),
       reviewer: assigneeArg.optional(),
       wait_kind: z.enum(['none', 'data', 'reply', 'observe', 'manual']).optional(),
       next_check_at: z.string().trim().max(40).optional(),
@@ -598,11 +609,12 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   }
   if (dispatchActor) {
   const allowedDispatchActions = !isManaged
-    ? ['claim', 'complete', 'review', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']
+    ? ['claim', 'complete', 'review', 'submit_for_review', 'record_publish', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']
     : [
         ...(hasCap('tasks.claim') ? ['claim', 'release', 'handoff'] : []),
-        ...(hasCap('tasks.report') ? ['complete', 'review', 'block', 'defer', 'schedule', 'signal_reply'] : []),
+        ...(hasCap('tasks.report') ? ['complete', 'review', 'submit_for_review', 'record_publish', 'block', 'defer', 'schedule', 'signal_reply'] : []),
         ...(hasCap('tasks.approve') ? ['accept', 'return', 'escalate'] : []),
+        ...(hasCap('tasks.approve') && trustedActorRole === 'dun' ? ['approve_publish', 'return_publish'] : []),
       ];
   if (allowedDispatchActions.length > 0) {
   registerToolGuarded('dispatch_followup', spec('Atomic agent task lifecycle',
@@ -615,6 +627,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       hours: z.number().min(0.25).max(12).optional(),
       claim_id: z.string().regex(/^clm_[a-f0-9]{12}$/).optional(),
       review_id: z.string().regex(/^rev_[a-f0-9]{12}$/).optional(),
+      revision: z.string().trim().min(2).max(120).optional(),
       to_assignee: z.string().trim().min(1).max(40).optional(),
       reviewer: z.string().trim().min(1).max(40).optional(),
       evidence: z.string().trim().max(900).optional(),
@@ -633,6 +646,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         hours: v.hours ?? 2,
         claimId: v.claim_id || null,
         reviewId: v.review_id || null,
+        revision: v.revision ? safe(v.revision) : null,
         toAssignee: v.to_assignee || null,
         reviewer: v.reviewer || null,
         evidence: v.evidence ? safe(v.evidence) : null,

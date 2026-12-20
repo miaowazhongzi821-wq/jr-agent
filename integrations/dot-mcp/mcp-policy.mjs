@@ -146,12 +146,16 @@ export const DISPATCH_ACTION_CAPABILITY = Object.freeze({
   handoff: 'tasks.claim',
   complete: 'tasks.report',
   review: 'tasks.report',
+  submit_for_review: 'tasks.report',
+  record_publish: 'tasks.report',
   block: 'tasks.report',
   defer: 'tasks.report',
   schedule: 'tasks.report',
   signal_reply: 'tasks.report',
   accept: 'tasks.approve',
   return: 'tasks.approve',
+  approve_publish: 'tasks.approve',
+  return_publish: 'tasks.approve',
   escalate: 'tasks.approve',
 });
 

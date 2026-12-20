@@ -550,6 +550,134 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
   assert.equal(revRet.dispatch.state, 'ready');
 });
 
+test('v7 发布前评审闭环：两位 Muse 发布改动须先经 Dot(dun) 评审通过后再由原 Muse 发布', () => {
+  const now = new Date('2026-12-20T10:00:00Z');
+
+  // 1. 截断真实 [dot-op:...] marker，不让后加备注误判为站长操作
+  const tMarker = createTask({
+    title: '核查免费收录候选',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    context: '仅做免费队列调研。\n\n[dot-op:0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210]\n\n黄豆儿 补充：以后如有需要再考虑付费档或授权',
+    done_when: '记录免费候选结论，不提交不发邮件',
+  }, { by: 'landun', now });
+  const dMarker = taskDispatch(tMarker, { now });
+  assert.equal(dMarker.approval_tier, 'peer');
+  assert.equal(dMarker.owner_assignee, 'landun');
+  assert.equal(dMarker.publish_required, false);
+
+  // 2. 两位 Muse 涉及实际发布的任务自动进入 publish_required 闸门，过闸前禁止 complete / handoff
+  const tPub = createTask({
+    title: '修改定价页说明并正式发布上线',
+    project: 'Alpha Calc',
+    kind: 'do',
+    executor: 'agent',
+    assignee: 'huangdou',
+    publish_required: true,
+    done_when: '修改并发布上线，核验线上版本与 URL',
+  }, { by: 'huangdou', now });
+  assert.equal(taskDispatch(tPub, { now }).publish_required, true);
+
+  const clm1 = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v7-clm-1', now });
+  assert.equal(clm1.dispatch.allowed_actions.includes('complete'), false);
+  assert.equal(clm1.dispatch.allowed_actions.includes('submit_for_review'), true);
+  assert.throws(() => dispatchTask(tPub.id, 'complete', {
+    actor: 'huangdou', opKey: 'v7-bypass-1', claimId: clm1.dispatch.claim_id,
+    evidence: '试图跳过 Dot 评审直接关单', now,
+  }), /Dot 评审/);
+  assert.throws(() => dispatchTask(tPub.id, 'handoff', {
+    actor: 'huangdou', opKey: 'v7-handoff-1', claimId: clm1.dispatch.claim_id,
+    toAssignee: 'landun', reason: '想移交绕过', now,
+  }), /不能通过 handoff/);
+
+  // 3. 提交版本 v1-draft 给 Dot 评审
+  const sub1 = dispatchTask(tPub.id, 'submit_for_review', {
+    actor: 'huangdou', opKey: 'v7-sub-1', claimId: clm1.dispatch.claim_id,
+    revision: 'v1-draft-abc', evidence: '草稿预览链接与回滚方案已备齐', now,
+  });
+  assert.equal(sub1.dispatch.state, 'publish_review');
+  assert.equal(sub1.dispatch.assignee, 'dun');
+  assert.equal(sub1.dispatch.owner_assignee, 'huangdou');
+  assert.equal(sub1.dispatch.actionable, false);
+  const revId1 = sub1.dispatch.publish_review_id;
+  assert.ok(revId1?.startsWith('rev_'));
+
+  // 非 Dot（其他 Muse 或 AGY）均不可代批或退回
+  assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
+    actor: 'landun', opKey: 'v7-bad-ld', reviewId: revId1, revision: 'v1-draft-abc',
+    evidence: '蓝墩儿试图代批', now,
+  }), /Dot（dun）/);
+  assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
+    actor: 'antigravity', opKey: 'v7-bad-agy', reviewId: revId1, revision: 'v1-draft-abc',
+    evidence: 'AGY 试图代批', now,
+  }), /Dot（dun）/);
+
+  // Dot 退回修改（旧版）
+  const ret1 = dispatchTask(tPub.id, 'return_publish', {
+    actor: 'dun', opKey: 'v7-ret-1', reviewId: revId1, revision: 'v1-draft-abc',
+    reason: '缺少移动端截图与回滚版本号', now,
+  });
+  assert.equal(ret1.dispatch.state, 'ready');
+  assert.equal(ret1.dispatch.state_label, '待修改');
+  assert.equal(ret1.dispatch.assignee, 'huangdou');
+
+  // 4. 黄豆儿修改后重提 v2-draft（废弃旧 ID）
+  const clm2 = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v7-clm-2', now });
+  const sub2 = dispatchTask(tPub.id, 'submit_for_review', {
+    actor: 'huangdou', opKey: 'v7-sub-2', claimId: clm2.dispatch.claim_id,
+    revision: 'v2-draft-def', evidence: '已补齐移动端截图与回滚点 v22', now,
+  });
+  const revId2 = sub2.dispatch.publish_review_id;
+  assert.notEqual(revId2, revId1);
+
+  // 旧 ID 与不匹配 revision 必须被拒绝
+  assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
+    actor: 'dun', opKey: 'v7-old-id', reviewId: revId1, revision: 'v1-draft-abc',
+    evidence: '旧评审单', now,
+  }), /匹配的 review_id/);
+  assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
+    actor: 'dun', opKey: 'v7-bad-rev', reviewId: revId2, revision: 'v1-draft-abc',
+    evidence: '版本不匹配', now,
+  }), /revision/);
+
+  // Dot 通过 v2-draft → 变为“待发布”但不关单
+  const ok2 = dispatchTask(tPub.id, 'approve_publish', {
+    actor: 'dun', opKey: 'v7-ok-2', reviewId: revId2, revision: 'v2-draft-def',
+    evidence: '已核对草稿、截图与回滚点，准予黄豆儿发布', now,
+  });
+  assert.equal(ok2.task.status, 'open');
+  assert.equal(ok2.dispatch.state, 'ready');
+  assert.equal(ok2.dispatch.state_label, '待发布');
+  assert.equal(ok2.dispatch.assignee, 'huangdou');
+
+  // 5. 蓝墩儿不能替黄豆儿发布；黄豆儿不能用旧 revision 记录发布
+  const clm3 = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v7-clm-3', now });
+  assert.throws(() => dispatchTask(tPub.id, 'record_publish', {
+    actor: 'huangdou', opKey: 'v7-pub-badrev', claimId: clm3.dispatch.claim_id,
+    reviewId: revId2, revision: 'v1-draft-abc', evidence: 'https://example.com v23 已上线', now,
+  }), /不一致/);
+  const pubOk = dispatchTask(tPub.id, 'record_publish', {
+    actor: 'huangdou', opKey: 'v7-pub-ok', claimId: clm3.dispatch.claim_id,
+    reviewId: revId2, revision: 'v2-draft-def', evidence: 'https://example.com v23 已上线并核验 HTTP 200', now,
+  });
+  assert.equal(pubOk.dispatch.publish_stage, 'published');
+  assert.equal(pubOk.dispatch.state, 'maybe_done');
+  assert.equal(pubOk.dispatch.assignee, 'landun');
+
+  // 6. “发布后复查 / 仅调研”不能误触发发布前评审闸门
+  const tObserve = createTask({
+    title: '发布后复查 /about 曝光与 CTR',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    done_when: '发布后观察 7 天数据，不改站',
+  }, { by: 'huangdou', now });
+  assert.equal(taskDispatch(tObserve, { now }).publish_required, false);
+});
+
 test.after(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });

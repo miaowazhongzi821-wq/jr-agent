@@ -13,7 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { ASSIGNEES, ESCALATION_ACTOR, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, normalizeCheckAt, isValidAssignee, isAgentAssignee, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
+import { ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -124,6 +124,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     ...(fields.blocked_by === 'owner' ? { blocked_by: 'owner' } : { blocked_by: null }),
     ...(fields.owner_major_decision === true ? { owner_major_decision: true } : {}),
     ...(fields.owner_required === true ? { owner_required: true } : {}),
+    ...(typeof fields.publish_required === 'boolean' ? { publish_required: fields.publish_required } : {}),
     review_policy: REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null,
     reviewer: isValidAssignee(fields.reviewer) && fields.reviewer !== 'owner' ? fields.reviewer : null,
     ...(isValidAssignee(fields.proposed_by) && fields.proposed_by !== 'owner' ? { proposed_by: fields.proposed_by } : {}),
@@ -255,6 +256,7 @@ function whyNot(t, r) {
 export const TODO_CATEGORIES = [
   ['ready', '可执行'],
   ['claimed', '执行中'],
+  ['publish_review', '待Dot评审'],
   ['data', '等数据'],
   ['external', '等回复'],
   ['observe', '观察'],
@@ -343,6 +345,10 @@ export function finishTask(id, { evidence, by = '我', record = true, now = new 
       return false;
     }
     if (taskState(t, now) === 'claimed' && t.claimed_by !== by) throw bad(`${t.claimed_by} 领着这件，${hm(t.claim_until)} 前让它做完`, 409);
+    const dGate = buildDispatch(t, { now });
+    if (dGate.publish_required && dGate.publish_stage !== 'published') {
+      throw bad('该发布任务尚未完成 Dot 评审与发布记录，请先 submit_for_review → Dot approve_publish → record_publish', 409);
+    }
     t.status = 'done';
     t.done_at = localIso(now);
     t.done_by = by;
@@ -479,6 +485,12 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && v !== 'owner') throw bad('blocked_by 只能是 owner 或空');
         patch.blocked_by = empty ? null : 'owner';
         break;
+      case 'publish_required':
+        if (empty) { patch.publish_required = null; break; }
+        if (typeof v === 'boolean') patch.publish_required = v;
+        else if (v === 'true' || v === 'false') patch.publish_required = v === 'true';
+        else throw bad('publish_required 只能是 true / false');
+        break;
       case 'review_policy':
         if (!empty && !REVIEW_POLICIES.includes(v)) throw bad(`review_policy 只能是 ${REVIEW_POLICIES.join(' / ')}`);
         patch.review_policy = empty ? null : v;
@@ -603,12 +615,13 @@ export function dispatchTask(id, action, {
   nextCheckAt = null,
   waitEvent = null,
   nextAction = null,
+  revision = null,
   isAdmin = false,
   scopeGuard = null,
   now = new Date(),
 } = {}) {
   const act = String(action || '').trim();
-  const validActions = new Set(['claim', 'complete', 'review', 'accept', 'return', 'escalate', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']);
+  const validActions = new Set(['claim', 'complete', 'review', 'accept', 'return', 'escalate', 'submit_for_review', 'approve_publish', 'return_publish', 'record_publish', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']);
   if (!validActions.has(act)) throw bad(`不支持的派单动作：${act}`);
   const who = line(actor, 40);
   if (!who) throw bad('缺少执行身份 actor');
@@ -628,6 +641,7 @@ export function dispatchTask(id, action, {
     nextCheckAt: nextCheckAt || null,
     waitEvent: waitEvent || null,
     nextAction: nextAction || null,
+    ...(revision ? { revision: line(revision, 120) } : {}),
   };
   const payloadHash = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
   let duplicate = false;
@@ -751,6 +765,41 @@ export function dispatchTask(id, action, {
       throw bad(`只有待审批（proposed）或待验收（maybe_done）的任务才可执行 escalate，当前为 ${d.state}`, 409);
     }
 
+    if (act === 'approve_publish' || act === 'return_publish') {
+      if (!isAdmin && who !== DOT_PUBLISH_REVIEWER) {
+        throw bad('发布前评审只能由 Dot（dun）执行，其他角色不可代批或退回', 403);
+      }
+      if (d.state !== 'publish_review' || !t.publish_review || t.publish_review.stage !== 'pending') {
+        throw bad(`只有待 Dot 评审（publish_review）的任务才可执行 ${act}`, 409);
+      }
+      if (t.publish_review.by === who) {
+        throw bad('提交人不能自己评审自己的发布改动', 403);
+      }
+      const curRevId = t.publish_review.id;
+      if (!reviewId || reviewId !== curRevId) {
+        throw bad('必须提供当前匹配的 review_id（评审单不存在或已刷新，拒绝过期结果）', 409);
+      }
+      const rev = line(revision, 120);
+      if (!rev || rev !== t.publish_review.revision) {
+        throw bad('revision 与当前待审版本不匹配，禁止对旧版本或未指明版本评审', 409);
+      }
+      const note = line(act === 'approve_publish' ? (evidence || reason) : (reason || evidence), 500);
+      if (!note || note.length < 4) {
+        throw bad(`${act} 需要提供至少 4 字评审结论/理由`);
+      }
+      t.status = 'open';
+      t.assignee = t.publish_review.by;
+      t.publish_review = {
+        ...t.publish_review,
+        stage: act === 'approve_publish' ? 'approved' : 'returned',
+        reviewed_by: who,
+        reviewed_at: localIso(now),
+        reason: note,
+      };
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
     if (act === 'accept' || act === 'return') {
       if (d.state !== 'maybe_done' || !t.maybe_done) {
         throw bad(`只有待验收（maybe_done）的任务才可执行 ${act}`, 409);
@@ -842,6 +891,9 @@ export function dispatchTask(id, action, {
     }
 
     if (act === 'handoff') {
+      if (d.publish_required && d.publish_stage !== 'published') {
+        throw bad('发布评审流程已绑定原 Muse，不能通过 handoff 绕过 Dot 评审或变更发布人', 409);
+      }
       const target = line(toAssignee, 40);
       if (!target || !isValidAssignee(target) || target === who) {
         throw bad('handoff 需要提供另一位有效的目标负责人 to_assignee');
@@ -891,7 +943,80 @@ export function dispatchTask(id, action, {
       return;
     }
 
+    if (act === 'submit_for_review') {
+      if (!MUSE_PUBLISHERS.has(who)) {
+        throw bad('submit_for_review 仅限两位 Muse（huangdou / landun）提交发布前改动给 Dot 评审', 403);
+      }
+      if (t.publish_review?.by && t.publish_review.by !== who) {
+        throw bad(`该发布任务已绑定原提交人 ${t.publish_review.by}，不能由 ${who} 代为提交`, 403);
+      }
+      const rev = line(revision, 120);
+      if (!rev || rev.length < 2) throw bad('submit_for_review 需要提供精确版本号或内容指纹 revision');
+      const ev = line(evidence, 900);
+      if (!ev || ev.length < 4) throw bad('submit_for_review 需要提供至少 4 字草稿/预览/回滚证据 evidence');
+      t.status = 'open';
+      t.publish_required = true;
+      t.assignee = who;
+      t.publish_review = {
+        id: `rev_${crypto.randomBytes(6).toString('hex')}`,
+        stage: 'pending',
+        by: who,
+        revision: rev,
+        evidence: ev,
+        submitted_at: localIso(now),
+      };
+      delete t.maybe_done;
+      delete t.review_id;
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      return;
+    }
+
+    if (act === 'record_publish') {
+      if (!d.publish_required || !t.publish_review || t.publish_review.stage !== 'approved') {
+        throw bad('尚未取得 Dot 针对当前版本的评审通过，禁止记录已发布', 409);
+      }
+      if (t.publish_review.by !== who) {
+        throw bad(`只有原提交人 ${t.publish_review.by} 可以在评审通过后发布并记录`, 403);
+      }
+      if (!reviewId || reviewId !== t.publish_review.id) {
+        throw bad('必须提供当前已通过评审的 review_id', 409);
+      }
+      const rev = line(revision, 120);
+      if (!rev || rev !== t.publish_review.revision) {
+        throw bad('revision 与 Dot 评审通过的版本不一致，如已改动请重新 submit_for_review', 409);
+      }
+      const ev = line(evidence, 900);
+      if (!ev || ev.length < 4) throw bad('record_publish 需要提供线上版本/URL 核验结果 evidence');
+      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
+        ? reviewer
+        : defaultReviewerFor(who);
+      t.status = 'open';
+      t.review_policy = 'release';
+      t.reviewer = nextReviewer;
+      t.publish_review = {
+        ...t.publish_review,
+        stage: 'published',
+        published_by: who,
+        published_at: localIso(now),
+        publish_evidence: ev,
+      };
+      t.maybe_done = { evidence: `[已通过Dot评审 ${rev}] ${ev}`.slice(0, 1000), at: localIso(now), by: who };
+      t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
+      delete t.claimed_by;
+      delete t.claim_until;
+      delete t.claim_id;
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      reviewEntryId = 'pending';
+      return;
+    }
+
     if (act === 'complete' || act === 'review') {
+      if (d.publish_required && d.publish_stage !== 'published') {
+        throw bad('涉及发布的改动须先 submit_for_review 交 Dot 评审通过后，再用 record_publish 记录发布', 409);
+      }
       const ev = line(evidence, 900);
       if (!ev || ev.length < 4) throw bad(`${act} 需要提供至少 4 字证据 evidence`);
       const policy = resolveReviewPolicy(t);
@@ -958,19 +1083,21 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
   const effectivePolicy = resolveReviewPolicy({ ...fields, review_policy: rp });
   const majorDecision = isOwnerMajorDecisionTask(fields);
   const ownerOp = isOwnerOperationTask(fields) || fields.blocked_by === 'owner';
+  const pubRequired = typeof fields.publish_required === 'boolean' ? fields.publish_required : null;
   const requiresOwner = majorDecision || ownerOp;
-  const shouldOpen = Boolean(autoOpen && effectivePolicy !== 'release' && !requiresOwner && fields.kind !== 'decide');
+  const shouldOpen = Boolean(autoOpen && effectivePolicy !== 'release' && !pubRequired && !requiresOwner && fields.kind !== 'decide');
   const card = createTask({
     title,
     status: shouldOpen ? 'open' : 'proposed',
     context: String(fields.context || '').trim().slice(0, 4000),
     ...(majorDecision ? { owner_major_decision: true } : {}),
     ...(ownerOp ? { owner_required: true } : {}),
+    ...(pubRequired !== null ? { publish_required: pubRequired } : {}),
     ...(effectivePolicy === 'release' ? { review_policy: 'release' } : (rp ? { review_policy: rp } : {})),
     ...(proposedBy ? { proposed_by: proposedBy } : {}),
   }, { by, what: shouldOpen ? '新建并直接派单' : '提出来，等批', now });
   const rest = {};
-  for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
+  for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'publish_required', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
   try {
     return setTask(card.id, rest, { by, now });

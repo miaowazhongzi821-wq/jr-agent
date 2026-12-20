@@ -21,7 +21,11 @@
 - **只读队列**：`list_ops_work` 新增 `task_queue`、`tasks_total`，支持可选参数 `assignee`、`actionable_only`、`task_limit`；`list_site_work` 返回共享结构化任务摘要（绝不泄露私有 `context` / `[dot-op:...]` / `repo`）。
 - **提议字段**：`propose_followup` 新增可选 `assignee`、`blocked_by`、`wait_kind`、`next_check_at`、`wait_event`、`next_action`（不传时兼容旧幂等摘要）。
 - **原子生命周期**：`dispatch_followup` 支持以下动作：
-  - `action`: `claim` | `review` | `block` | `defer` | `release` | `signal_reply`
+  - `action`: `claim` | `complete` | `review` | `accept` | `return` | `escalate` | `submit_for_review` | `approve_publish` | `return_publish` | `record_publish` | `block` | `defer` | `schedule` | `handoff` | `release` | `signal_reply`
+  - **发布前 Dot 评审闸门（两位 Muse：`huangdou` / `landun`）**：
+    - 凡涉及实际发布/上线/部署（或显式 `publish_required: true`）的任务，原 Muse 领取后必须先调用 `submit_for_review`（必填 `revision` + 草稿/预览/回滚 `evidence`），任务进入独立状态 `publish_review`（`assignee/next_actor = dun`，`actionable = false`）。
+    - **仅受信绑定 `role = dun` 且具备 `tasks.approve` 的托管连接**可调用 `approve_publish` / `return_publish`（必填匹配 `review_id` + `revision` + 结论/理由）；通过仅变为原 Muse 的 `ready`（「待发布」，绝不关单），退回变为「待修改」需修改后重提。
+    - 原 Muse 重新 `claim` 并核对版本一致后，调用 `record_publish`（带当前 `approved` `review_id` + 同 `revision` + 线上版本/URL `evidence`）进入 `maybe_done` 待另一位非本人验收上线结果；过闸前服务端拒绝 `complete`、`review`、`handoff` 与直接 `finishTask` 关单。
   - **身份绑定与授权（双模式兼容）**：
     - **独立授权模式（v1.0.28 起推荐）**：令牌在后台直接绑定所属 Agent（内置 `huangdou` / `landun` / `antigravity` / `dun` 或后台新建自定义 Agent），按 `tasks.claim`（`claim`/`release`）与 `tasks.report`（`review`/`block`/`defer`/`signal_reply`）独立授予动作级权限，Bearer 与 URL 模式共用同一套权限模型。
     - **旧版环境变量模式（向后兼容）**：未升级为独立授权的旧令牌仍受 `DOT_MCP_ACTOR_MAP`（JSON，如 `{"<token-uuid>":"huangdou"}`）绑定，仅对已映射的 `huangdou` / `landun`（`contribute`/`write`）与 `antigravity`（`write`）开放；旧主令牌、未映射令牌、`read`、未升级的 `dun` 与 `owner` 均不注册 `dispatch_followup`，且禁止通过显示名猜测或传 `actor` 替身越权。

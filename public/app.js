@@ -1910,6 +1910,7 @@ const tdWho = (x) => {
 const TD_CATS = [
   ['ready', '可执行', 'good', '已指派，无等待或阻塞', 'var(--cc3)'],
   ['claimed', '执行中', '', '负责人处理中', 'var(--cc1)'],
+  ['publish_review', '待Dot评审', 'now', '发布前改动，等 Dot 评审通过后由原 Muse 发布', 'var(--now)'],
   ['data', '等数据', '', '等待搜索/流量数据到位', 'var(--cc7)'],
   ['external', '等回复', '', '等待对方回复或审核结果', 'var(--cc4)'],
   ['observe', '观察', '', '刚调整，观察期到点复测', 'var(--ink-4)'],
@@ -2116,7 +2117,7 @@ function paintTodoPage(o = state.overview) {
       ${tdEditForm(x)}</div>
       <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
     </div>`;
-  const draw = (x) => (x.state === 'proposed' ? askCard(x) : x.maybe_done ? maybeCard(x) : card(x));
+  const draw = (x) => (x.state === 'proposed' ? askCard(x) : x.maybe_done ? maybeCard(x) : x.dispatch?.state === 'publish_review' ? `<div class="tcard td-row" id="td-${esc(x.id)}"><div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>${tdTriad(x)}${tdWhy(x)}${x.dispatch?.publish_evidence ? `<div class="tquote">${esc(x.dispatch.publish_evidence)}</div>` : ''}<div class="td-meta"><span class="meta">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.dispatch?.publish_revision ? ` · 版本 ${esc(x.dispatch.publish_revision)}` : ''}</span></div></div></div>` : card(x));
   const want = T.sec === 'all' ? TD_CATS : TD_CATS.filter(([k]) => k === T.sec);
   const list = want.map(([k, name, cls, desc]) => {
     const items = filteredGroups[k];

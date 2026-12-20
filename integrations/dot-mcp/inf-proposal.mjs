@@ -84,6 +84,16 @@ const taskSummary = t => {
     escalated: d.escalated,
     escalation_reason: d.escalation_reason ? clean(d.escalation_reason) : null,
     escalation_by: d.escalation_by || null,
+    publish_required: d.publish_required,
+    publish_stage: d.publish_stage,
+    publish_review_id: d.publish_review_id,
+    publish_revision: d.publish_revision,
+    publish_evidence: d.publish_evidence ? clean(d.publish_evidence) : null,
+    publish_owner: d.publish_owner,
+    publish_reviewer: d.publish_reviewer,
+    publish_reviewer_label: d.publish_reviewer_label,
+    publish_reviewed_by: d.publish_reviewed_by,
+    publish_review_reason: d.publish_review_reason ? clean(d.publish_review_reason) : null,
     reviewer: d.reviewer,
     reviewer_label: d.reviewer_label,
     review_id: d.review_id,
@@ -161,6 +171,12 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   if (input.review_policy !== undefined && input.review_policy !== null && input.review_policy !== '' && !reviewPolicy) {
     throw new Error('review_policy must be direct or release.');
   }
+  const publishRequired = input.publish_required === undefined || input.publish_required === null
+    ? undefined
+    : Boolean(input.publish_required);
+  if (input.publish_required !== undefined && input.publish_required !== null && typeof input.publish_required !== 'boolean') {
+    throw new Error('publish_required must be a boolean.');
+  }
   const reviewer = input.reviewer === undefined || input.reviewer === null || input.reviewer === ''
     ? undefined
     : (isValidAssignee(String(input.reviewer)) && String(input.reviewer) !== 'owner' ? String(input.reviewer) : undefined);
@@ -177,7 +193,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {
     if (!projectNames().includes(resolved.project)) addProject({ name: resolved.project });
     const sig = hasNewDispatch
-      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null, ...(reviewPolicy !== undefined || reviewer !== undefined ? [reviewPolicy || null, reviewer || null] : [])]
+      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null, ...(reviewPolicy !== undefined || reviewer !== undefined ? [reviewPolicy || null, reviewer || null] : []), ...(publishRequired !== undefined ? [publishRequired] : [])]
       : [title, detail, criteria, due || null];
     const mark = markerOf(
       'proposal:' + (resolved.domain === LEGACY_SITE ? '' : resolved.domain + ':') + key,
@@ -200,6 +216,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
       ...(assignee ? { assignee } : {}),
       ...(blockedBy ? { blocked_by: blockedBy } : {}),
       ...(reviewPolicy ? { review_policy: reviewPolicy } : {}),
+      ...(publishRequired !== undefined ? { publish_required: publishRequired } : {}),
       ...(reviewer ? { reviewer } : {}),
       ...(waitKind ? { wait_kind: waitKind } : {}),
       ...(nextCheckAt ? { next_check_at: nextCheckAt } : {}),

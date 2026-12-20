@@ -29,12 +29,16 @@ export const STATE_LABELS = {
   waiting_reply: '等回复',
   observing: '观察',
   proposed: '待审批',
+  publish_review: '待Dot评审',
   maybe_done: '待验收',
   blocked: '阻塞',
   manual: '阻塞',
   done: '已完成',
   dropped: '已取消',
 };
+export const MUSE_PUBLISHERS = new Set(['huangdou', 'landun']);
+export const DOT_PUBLISH_REVIEWER = 'dun';
+export const PUBLISH_REVIEW_STAGES = ['pending', 'approved', 'returned', 'published'];
 export const isValidAssignee = (v) => ASSIGNEES.includes(v) || isValidAgentKey(v);
 export const isAgentAssignee = (v) => AGENT_ASSIGNEES.has(v) || isValidAgentKey(v);
 export const assigneeDisplayName = (v, customLabels = null) => {
@@ -146,14 +150,46 @@ function stripNonActionClauses(raw) {
     .replace(NEGATED_CONSTRAINT_RE, ' ');
 }
 
-/** 只提取原始提案正文（截断 MCP marker 及后续补充备注，防止后加 note 改变授权级别） */
+/** 只提取原始提案正文（截断真实 [dot-op:...] marker、旧 HTML marker 及后续补充备注，防止后加 note 改变授权级别） */
 export function extractOriginalContext(rawContext) {
   let s = String(rawContext || '');
+  const dotOpIdx = s.search(/\[dot-op:[0-9a-f]{16,}:[0-9a-f]{16,}\]/i);
+  if (dotOpIdx >= 0) s = s.slice(0, dotOpIdx);
   const markerIdx = s.search(/<!--\s*jr-agent-mcp:|<!--\s*dot-mcp:/i);
   if (markerIdx >= 0) s = s.slice(0, markerIdx);
   const noteIdx = s.search(/\n\s*[^\n]{1,40}\s*补充：/);
   if (noteIdx >= 0) s = s.slice(0, noteIdx);
   return s.trim();
+}
+
+const ACTUAL_PUBLISH_ACTION_RE = /(?:正式)?(?:发布|上线|部署|推送到线上|线上发布|publish(?:ing)?\s+(?:live|changes?|the\s+site|to\s+prod)|deploy(?:ing)?\s+(?:to\s+prod|live|changes?)|go\s+live)/i;
+const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
+
+/** 判定是否为需要走「Dot 评审通过后再由原 Muse 发布」的真实发布任务 */
+export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
+  if (t?.publish_review && PUBLISH_REVIEW_STAGES.includes(t.publish_review.stage)) {
+    return true;
+  }
+  const actor = ownerAssignee || (isValidAssignee(t?.assignee) ? t.assignee : null);
+  if (t?.publish_required === true) {
+    return !actor || MUSE_PUBLISHERS.has(actor);
+  }
+  if (!actor || !MUSE_PUBLISHERS.has(actor)) return false;
+  const raw = `${t?.title || ''} ${t?.done_when || ''} ${extractOriginalContext(t?.context)}`;
+  const clauses = raw.split(/[。；;\n]+/).map((c) => c.trim()).filter(Boolean);
+  const hasAffirmativePublish = clauses.some((clause) => {
+    const subParts = clause.split(/(?:然后|并且|随后|后再|之后再|，并|,并)/);
+    return subParts.some((part) => {
+      const p = part.trim();
+      if (!p) return false;
+      if (NOT_PUBLISH_CONTEXT_RE.test(p) && !/(?:修改|更新|调整|改动|变更)[^。；\n]{0,12}(?:发布|上线|部署)/.test(p)) {
+        return false;
+      }
+      const stripped = stripNonActionClauses(p);
+      return ACTUAL_PUBLISH_ACTION_RE.test(stripped);
+    });
+  });
+  return hasAffirmativePublish;
 }
 
 function taskFullText(t) {
@@ -480,6 +516,18 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const proposer = resolveProposer(t, customLabels);
   const reviewPolicy = resolveReviewPolicy(t);
   const approvalPlan = resolveApprovalPlan(t, { proposer: proposer.key, ownerAssignee: assignee });
+  const publishReview = t?.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
+  const publishStage = publishReview && PUBLISH_REVIEW_STAGES.includes(publishReview.stage) ? publishReview.stage : null;
+  const publishRequired = isActualPublishTask(t, { ownerAssignee: assignee });
+  const publishOwner = (publishReview?.by && MUSE_PUBLISHERS.has(publishReview.by)) ? publishReview.by : assignee;
+  const publishPending = publishStage === 'pending' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state) && state !== 'manual' && state !== 'blocked';
+
+  if (publishPending) {
+    state = 'publish_review';
+    actionable = false;
+    reason = `待 Dot 评审（版本 ${publishReview.revision || '未标'}）：通过后由 ${assigneeDisplayName(publishOwner, customLabels)} 发布`;
+  }
+
   const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
   const escalatedReview = state === 'maybe_done'
     && Boolean(t?.escalation && t.escalation.active && t.escalation.stage === 'maybe_done' && t.escalation.target === ESCALATION_ACTOR)
@@ -496,9 +544,18 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const reviewerLabel = assigneeDisplayName(reviewer, customLabels);
   const effectiveAssignee = state === 'proposed'
     ? approvalPlan.approver
-    : (state === 'maybe_done' ? reviewer : assignee);
+    : (state === 'publish_review'
+        ? DOT_PUBLISH_REVIEWER
+        : (state === 'maybe_done' ? reviewer : assignee));
   const effectiveAssigneeLabel = assigneeDisplayName(effectiveAssignee, customLabels);
   const reviewId = state === 'maybe_done' ? (t?.review_id || computeReviewId(t.maybe_done)) : null;
+  const publishReviewId = publishReview?.id || null;
+
+  const stateLabel = (() => {
+    if (state === 'ready' && publishRequired && publishStage === 'approved') return '待发布';
+    if (state === 'ready' && publishRequired && publishStage === 'returned') return '待修改';
+    return STATE_LABELS[state] || '待处理';
+  })();
 
   const needsSchedule = (state === 'waiting_data' || state === 'observing' || state === 'waiting_reply')
     && (wait.invalidCheckAt || (wait.kind !== 'reply' && !wait.nextCheckAt));
@@ -510,8 +567,15 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
         ? ['approve_followup', 'reject_followup']
         : ['approve_followup', 'reject_followup', 'escalate'];
     }
+    if (state === 'publish_review') return ['approve_publish', 'return_publish'];
     if (state === 'ready') return ['claim'];
-    if (state === 'claimed') return ['complete', 'review', 'block', 'defer', 'release', 'handoff'];
+    if (state === 'claimed') {
+      if (publishRequired && publishStage !== 'published') {
+        if (publishStage === 'approved') return ['record_publish', 'submit_for_review', 'block', 'defer', 'release'];
+        return ['submit_for_review', 'block', 'defer', 'release'];
+      }
+      return ['complete', 'review', 'block', 'defer', 'release', 'handoff'];
+    }
     if (state === 'maybe_done') {
       return (escalatedReview || agyReviewConflict) ? ['accept', 'return'] : ['accept', 'return', 'escalate'];
     }
@@ -523,15 +587,22 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     ? (approvalPlan.tier === 'owner'
         ? `等待站长审批：${approvalPlan.reason}`
         : `等待 ${effectiveAssigneeLabel} 审批${approvalPlan.alternates.length ? `（替补：${approvalPlan.alternates.map((k) => assigneeDisplayName(k, customLabels)).join('/')}）` : ''}`)
-    : (state === 'maybe_done'
-        ? `等待 ${reviewerLabel} 独立验收`
-        : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue }));
+    : (state === 'publish_review'
+        ? `等待 Dot 评审版本 ${publishReview?.revision || ''}（通过后由 ${assigneeDisplayName(publishOwner, customLabels)} 发布）`
+        : (state === 'ready' && publishRequired && publishStage === 'approved'
+            ? `Dot 已评审通过（${publishReview?.revision || ''}），请 ${assigneeDisplayName(publishOwner, customLabels)} 核对版本并发布后 record_publish`
+            : (state === 'ready' && publishRequired && publishStage === 'returned'
+                ? `Dot 退回修改（${cleanText(publishReview?.reason, 120) || '请查看评审意见'}），修改后重新 submit_for_review`
+                : (state === 'maybe_done'
+                    ? `等待 ${reviewerLabel} 独立验收`
+                    : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue })))));
 
   // 统一归组 key（给任务中心 UI 和计数用，确保无矛盾）
   const groupKey = (() => {
     if (state === 'ready') return 'ready';
     if (state === 'claimed') return 'claimed';
     if (state === 'proposed') return 'proposed';
+    if (state === 'publish_review') return 'publish_review';
     if (state === 'maybe_done') return 'maybe_done';
     if (state === 'waiting_data') return 'data';
     if (state === 'waiting_reply') return 'external';
@@ -555,6 +626,16 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     escalated: Boolean(t?.escalation?.active),
     escalation_reason: t?.escalation?.active ? cleanText(t.escalation.reason, 300) : null,
     escalation_by: t?.escalation?.active ? (t.escalation.by || null) : null,
+    publish_required: publishRequired,
+    publish_stage: publishStage,
+    publish_review_id: publishReviewId,
+    publish_revision: publishReview?.revision || null,
+    publish_evidence: publishReview?.evidence ? cleanText(publishReview.evidence, 900) : null,
+    publish_owner: publishRequired ? publishOwner : null,
+    publish_reviewer: publishRequired ? DOT_PUBLISH_REVIEWER : null,
+    publish_reviewer_label: publishRequired ? assigneeDisplayName(DOT_PUBLISH_REVIEWER, customLabels) : null,
+    publish_reviewed_by: publishReview?.reviewed_by || null,
+    publish_review_reason: publishReview?.reason ? cleanText(publishReview.reason, 500) : null,
     reviewer: isAgentAssignee(reviewer) ? reviewer : null,
     reviewer_label: isAgentAssignee(reviewer) ? reviewerLabel : null,
     review_id: reviewId,
@@ -564,7 +645,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     tag_label: tag ? DISPATCH_TAG_EXECUTE_CN : null,
     actionable,
     state,
-    state_label: STATE_LABELS[state] || '待处理',
+    state_label: stateLabel,
     group_key: groupKey,
     allowed_actions: allowedActions,
     next_actor: effectiveAssignee,
@@ -591,6 +672,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
 export const DISPATCH_GROUPS = [
   ['ready', '可执行', 'good', '已指派给对应 Agent，且无等待/阻塞', 'var(--cc3)'],
   ['claimed', '执行中', '', 'Agent 已领取且租期未到，勿重复领取', 'var(--cc1)'],
+  ['publish_review', '待Dot评审', 'now', '两位 Muse 发布前改动，等 Dot 评审通过后由原 Muse 发布', 'var(--now)'],
   ['data', '等数据', '', '未到数据检查时间，到点由指定 Agent 复核', 'var(--cc7)'],
   ['external', '等回复', '', '等待外部回复/审核，收到回复或到复查时刻后跟进', 'var(--cc4)'],
   ['observe', '观察', '', '刚改过处于观察期，到点再复测', 'var(--ink-4)'],
