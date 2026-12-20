@@ -764,6 +764,101 @@ test('v8 站长名下未结任务默认委派给 Dun 跟进，同时保留真实
   assert.throws(() => setTask(tPub.id, { assignee: 'dun' }, { by: '我', now }), /发布评审流程已绑定原 Muse/);
 });
 
+test('v9 三类无害调研短语不再误判 owner_operation，且保留 Dun 委派与真实授权拦截', () => {
+  const now = new Date('2026-12-20T20:00:00+08:00');
+
+  // 1. 停止条件：“或涉及付费/私有路径时停止” → 无显式 assignee，保留 Dun 委派且可领取
+  const tStopPaid = createTask({
+    title: '[经验待转录] AI 搜索与训练爬虫分离',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    context: '停止条件：robots已正确放行搜索bot、或站方明确不要AI搜索曝光、或涉及付费/私有路径时停止，不为显式Allow而改文件。\n\n[dot-op:11111111111111111111111111111111:22222222222222222222222222222222]\n\n黄豆儿 补充：以后如有需要再付款推广',
+    done_when: '产出只读审计表，不直接改站；变更后至少等24h再验。',
+  }, { by: 'landun', now });
+  const d1 = taskDispatch(tStopPaid, { now });
+  assert.equal(d1.assignee, 'dun');
+  assert.equal(d1.delegated_from_owner, true);
+  assert.equal(d1.state, 'ready');
+  assert.equal(d1.block_code, null);
+  assert.equal(d1.blocked_by, null);
+  assert.equal(d1.actionable, true);
+  assert.deepEqual(d1.allowed_actions, ['claim']);
+  const c1 = dispatchTask(tStopPaid.id, 'claim', { actor: 'dun', opKey: 'v9-c1', now });
+  assert.equal(c1.task.assignee, 'dun');
+  const r1 = dispatchTask(tStopPaid.id, 'review', {
+    actor: 'dun', opKey: 'v9-r1', claimId: c1.dispatch.claim_id,
+    evidence: '已整理只读审计结论，未改站', now,
+  });
+  assert.equal(r1.dispatch.state, 'maybe_done');
+  assert.equal(r1.dispatch.reviewer, 'landun');
+
+  // 2. 禁止购买加速档：“付费加速档严禁购买” → 无显式 assignee，保留 Dun 委派且可领取
+  const tNoFast = createTask({
+    title: '同行外链候选：免费目录收录评估',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    context: 'Basic listing免费、人工审核;免费通道为邮件表单,付费加速档严禁购买;投前须再查。\n\n[dot-op:33333333333333333333333333333333:44444444444444444444444444444444]',
+    done_when: '只走免费队列评估(定价必选Freemium)，不买付费档；需发邮件则另行批准。',
+  }, { by: 'landun', now });
+  const d2 = taskDispatch(tNoFast, { now });
+  assert.equal(d2.assignee, 'dun');
+  assert.equal(d2.delegated_from_owner, true);
+  assert.equal(d2.state, 'ready');
+  assert.equal(d2.block_code, null);
+  assert.equal(d2.blocked_by, null);
+  assert.equal(d2.actionable, true);
+  assert.deepEqual(d2.allowed_actions, ['claim']);
+
+  // 3. 竞品价格/许可对比语境：“无终身授权” + “产品名一次性授权、” → 保留原负责人 huangdou 与 release 政策
+  const tComp = createTask({
+    title: '竞品替代词：credits 对比页',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    wait_kind: 'none',
+    review_policy: 'release',
+    context: '竞品免费demo仅20秒且只出PDF、订阅tickets按月重置不累积、无终身授权,大量alternative页面承接此需求。替代:ExamplePitch(免费开源)、ScorePro一次性授权、ToolCard礼品卡票包。\n\n[dot-op:55555555555555555555555555555555:66666666666666666666666666666666]',
+    done_when: '对比数据逐项以官网实际为准并标注核查日期，不改TDH，发布另行批准。',
+  }, { by: 'landun', now });
+  const d3 = taskDispatch(tComp, { now });
+  assert.equal(d3.assignee, 'huangdou');
+  assert.equal(d3.review_policy, 'release');
+  assert.equal(d3.state, 'ready');
+  assert.equal(d3.block_code, null);
+  assert.equal(d3.blocked_by, null);
+  assert.equal(d3.actionable, true);
+  assert.deepEqual(d3.allowed_actions, ['claim']);
+  // release 政策下 complete 仍进 maybe_done 待独立同伴验收，不能直接关单
+  const c3 = dispatchTask(tComp.id, 'claim', { actor: 'huangdou', opKey: 'v9-c3', now });
+  const r3 = dispatchTask(tComp.id, 'complete', {
+    actor: 'huangdou', opKey: 'v9-done3', claimId: c3.dispatch.claim_id,
+    evidence: '已按最新官网核查并中立修正对比草案，未发布', now,
+  });
+  assert.equal(r3.dispatch.state, 'maybe_done');
+  assert.equal(r3.dispatch.reviewer, 'landun');
+
+  // 4. 真实授权/付款操作仍必须严格拦截
+  const tRealAuth = createTask({
+    title: '竞品对比并开通工具权限',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    context: '竞品替代对比：需要订阅与免费方案核查。请完成一次性授权登录并授权支付。',
+    done_when: '完成授权后回报',
+  }, { by: 'landun', now });
+  const dRealAuth = taskDispatch(tRealAuth, { now });
+  assert.equal(dRealAuth.state, 'manual');
+  assert.equal(dRealAuth.block_code, 'owner_operation');
+  assert.equal(dRealAuth.actionable, false);
+  assert.deepEqual(dRealAuth.allowed_actions, []);
+
+  // 5. manual 状态默认 next_action 不得提示“按完成标准执行”
+  assert.ok(!/按完成标准执行/.test(dRealAuth.next_action));
+});
+
 test.after(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });

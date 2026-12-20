@@ -38,6 +38,7 @@ export const STATE_LABELS = {
 };
 export const MUSE_PUBLISHERS = new Set(['huangdou', 'landun']);
 export const DOT_PUBLISH_REVIEWER = 'dun';
+export const DELEGATED_OWNER_AGENT = 'dun';
 export const PUBLISH_REVIEW_STAGES = ['pending', 'approved', 'returned', 'published'];
 export const isValidAssignee = (v) => ASSIGNEES.includes(v) || isValidAgentKey(v);
 export const isAgentAssignee = (v) => AGENT_ASSIGNEES.has(v) || isValidAgentKey(v);
@@ -192,17 +193,59 @@ export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
   return hasAffirmativePublish;
 }
 
-function taskFullText(t) {
-  const orig = extractOriginalContext(t?.context);
+const STOP_ON_PAID_RE = /(?:若|如|遇到|或|且)?\s*涉及\s*付费(?:\s*\/\s*私有路径)?\s*时\s*停止/gi;
+const NO_PAID_FAST_TRACK_RE = /付费加速档\s*(?:严禁|禁止|不得|不)\s*购买/gi;
+const COMPETITOR_PRICING_CTX_RE = /(?:替代|对比|alternative|竞品)/i;
+const COMPETITOR_PLAN_CTX_RE = /(?:订阅|免费|demo|tickets|plan|pricing|积分)/i;
+const COMPETITOR_NO_LIFETIME_RE = /无终身授权(?=[，,。；;、\s]|$)/gi;
+const COMPETITOR_ONETIME_LICENSE_RE = /[A-Za-z][A-Za-z0-9._-]{0,28}\s*一次性授权(?=[，,。；;、]|$)/gi;
+const ACTION_AUTH_RE = /(?:请|需|需要|要|必须|先|去|前往|完成|办理|购买|开通|获取|点击|进行|授权支付|支付授权)[^。；\n]{0,8}(?:一次性授权|终身授权)/i;
+
+/** 仅对 check/research 普通调研的原始正文做窄范围无害语境归一，不动标题/完成标准/阻塞原因等字段 */
+function stripBenignResearchOwnerPhrases(origContext, t) {
+  let s = String(origContext || '');
+  if (!s) return s;
+  const isResearchKind = t?.kind === 'check' || t?.kind === 'research';
+  if (!isResearchKind) return s;
+  s = s.replace(STOP_ON_PAID_RE, ' ');
+  s = s.replace(NO_PAID_FAST_TRACK_RE, ' ');
+  const fullMeta = `${t?.title || ''} ${t?.done_when || ''} ${s}`;
+  if (COMPETITOR_PRICING_CTX_RE.test(fullMeta) && COMPETITOR_PLAN_CTX_RE.test(fullMeta)) {
+    s = s.replace(COMPETITOR_NO_LIFETIME_RE, ' ');
+    s = s.replace(COMPETITOR_ONETIME_LICENSE_RE, (match, offset, str) => {
+      const prefix = str.slice(Math.max(0, offset - 12), offset);
+      if (ACTION_AUTH_RE.test(`${prefix}${match}`)) return match;
+      return ' ';
+    });
+  }
+  return s;
+}
+
+function taskFullText(t, { normalizeResearchContext = true } = {}) {
+  const origRaw = extractOriginalContext(t?.context);
+  const orig = normalizeResearchContext ? stripBenignResearchOwnerPhrases(origRaw, t) : origRaw;
   return `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''} ${orig}`;
+}
+
+function textMatchesOwnerOp(t, opts = {}) {
+  const text = stripNonActionClauses(taskFullText(t, opts));
+  return HARD_OWNER_OP_RE.test(text);
+}
+
+/** 是否仅因历史调研正文中的无害短语而被旧版误判为 owner_operation */
+function isLegacyResearchFalsePositiveOwnerOp(t) {
+  if (t?.owner_required === true || t?.blocked_by === 'owner') return false;
+  if (t?.status !== 'open') return false;
+  if (t?.kind !== 'check' && t?.kind !== 'research') return false;
+  if (t?.publish_required === true) return false;
+  return textMatchesOwnerOp(t, { normalizeResearchContext: false })
+    && !textMatchesOwnerOp(t, { normalizeResearchContext: true });
 }
 
 export function isOwnerOperationTask(t) {
   if (t?.owner_required === true) return true;
   if (t?.blocked_by === 'owner') return true;
-  const text = stripNonActionClauses(taskFullText(t));
-  if (HARD_OWNER_OP_RE.test(text)) return true;
-  return false;
+  return textMatchesOwnerOp(t, { normalizeResearchContext: true });
 }
 
 export function isOwnerMajorDecisionTask(t) {
@@ -404,7 +447,7 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
     if (checkDue) return `已到检查时间，请 ${whoLabel} 检查数据是否齐全并复核效果`;
     return `未到期，等到约定时间后再由 ${whoLabel} 复核`;
   }
-  if (state === 'blocked' || waitKind === 'manual' || assigneeKey === 'owner') {
+  if (state === 'manual' || state === 'blocked' || waitKind === 'manual' || assigneeKey === 'owner') {
     return cleanText(t?.blocked_reason, 200) || (assigneeKey === 'owner' ? '需站长本人操作/授权后交回跟进' : '需先解除阻塞');
   }
   return `由 ${whoLabel} 按完成标准执行`;
@@ -419,10 +462,16 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
  */
 export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null, customLabels = null } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
-  const { key: rawAssignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
+  const { key: resolvedAssignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
   const hardOwner = isHardOwnerTask(t);
   const majorOwner = isOwnerMajorDecisionTask(t);
   const ownerOp = isOwnerOperationTask(t);
+  const legacyFalsePositiveOwner = !assigneeExplicit
+    && !hardOwner
+    && isLegacyResearchFalsePositiveOwnerOp(t)
+    && !isActualPublishTask(t, { ownerAssignee: resolvedAssignee });
+  // 历史无显式负责人且仅因旧正则误判为 owner_operation 的卡，保留原 owner→Dun 委派归属
+  const rawAssignee = legacyFalsePositiveOwner ? 'owner' : resolvedAssignee;
   const claimedActive = t?.status === 'claimed' && t?.claim_until && Date.parse(t.claim_until) > nowMs;
   const isClosed = t?.status === 'done' || t?.status === 'dropped';
   const isMaybeDone = Boolean(t?.maybe_done);
@@ -434,7 +483,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     && !isMaybeDone
     && !claimedActive
     && !preservePublishOwner;
-  const assignee = canDelegateOwnerToDun ? DOT_PUBLISH_REVIEWER : rawAssignee;
+  const assignee = canDelegateOwnerToDun ? DELEGATED_OWNER_AGENT : rawAssignee;
   const delegatedFromOwner = canDelegateOwnerToDun;
   const assigneeLabel = assigneeDisplayName(assignee, customLabels);
   const wait = resolveWait(t, assignee);
