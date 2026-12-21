@@ -3,6 +3,39 @@
 import crypto from 'node:crypto';
 import { localDate } from './config.mjs';
 import { isValidAgentKey } from '../integrations/dot-mcp/mcp-policy.mjs';
+import {
+  WORK_TYPES,
+  WORK_TYPE_CN,
+  DEV_AGENTS,
+  NON_DEV_AGENTS,
+  RELEASE_EXECUTOR,
+  RELEASE_REVIEWER,
+  inferEffectiveWorkType,
+  validateRoleForWorkType,
+  validateReviewerForWorkType,
+  resolveTechnicalReviewer,
+  suggestedAssigneeForWorkType,
+  isTechnicalWorkType,
+  isReleaseWorkType,
+  otherDevAgent,
+} from './team-policy.mjs';
+
+export {
+  WORK_TYPES,
+  WORK_TYPE_CN,
+  DEV_AGENTS,
+  NON_DEV_AGENTS,
+  RELEASE_EXECUTOR,
+  RELEASE_REVIEWER,
+  inferEffectiveWorkType,
+  validateRoleForWorkType,
+  validateReviewerForWorkType,
+  resolveTechnicalReviewer,
+  suggestedAssigneeForWorkType,
+  isTechnicalWorkType,
+  isReleaseWorkType,
+  otherDevAgent,
+};
 
 export const ASSIGNEES = ['huangdou', 'landun', 'antigravity', 'dun', 'owner'];
 export const ASSIGNEE_CN = {
@@ -17,7 +50,7 @@ export const REVIEW_POLICIES = ['direct', 'release'];
 export const DEFAULT_REVIEWER = {
   huangdou: 'landun',
   landun: 'huangdou',
-  dun: 'landun',
+  dun: 'antigravity',
   antigravity: 'dun',
 };
 export const PEER_APPROVER_ORDER = ['huangdou', 'landun', 'dun'];
@@ -37,7 +70,7 @@ export const STATE_LABELS = {
   dropped: '已取消',
 };
 export const MUSE_PUBLISHERS = new Set(['huangdou', 'landun']);
-export const DOT_PUBLISH_REVIEWER = 'dun';
+export const DOT_PUBLISH_REVIEWER = RELEASE_REVIEWER;
 export const DELEGATED_OWNER_AGENT = 'dun';
 export const PUBLISH_REVIEW_STAGES = ['pending', 'approved', 'returned', 'published'];
 export const isValidAssignee = (v) => ASSIGNEES.includes(v) || isValidAgentKey(v);
@@ -78,6 +111,10 @@ const DEFAULT_SHIFT_TIME = {
 
 // 先剔除否定式约束与非执行态限定（如“不付款”“不买付费档”“无需登录”“发布另行批准”“仅研究”），再检测是否确需站长介入
 const NEGATED_CONSTRAINT_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需|再|准|可|允许|购买|买)?\s*(?:买|购买)?\s*(?:付费档?|付款|买链|充值|收费|互链|登录|扫码|授权|改站|发布|上线|删站|迁移生产)/gi;
+const ZERO_NO_ACTION_SLASH_RE = /(?:零|无)(?:线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信)(?:\s*\/\s*(?:线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信))+(?=$|[\s。；;，,、）)])/gi;
+const ZERO_NO_ACTION_SINGLE_RE = /(?:零|无)(?:线上改动|改站|代码改动|真实付款|发布|上线|部署|付款)(?=$|[\s。；;，,、）)])/gi;
+const ANALYTICAL_PAID_OBJECT_RE = /付费(?:墙|需求|转化|漏斗|事件|卡点|占比|路径|率|意愿|意愿度|到注册|曝光)/gi;
+const PAID_ACTION_CONTEXT_RE = /(?:购买|买|开通|充值|续费|支付|付款|完成|办理|付费\$|\$\s*\d|¥\s*\d)[^。；\n]{0,10}付费(?:墙|需求|转化|漏斗|事件|卡点)/i;
 const DEFERRED_RELEASE_RE = /(?:发布|上线|改站|改代码|改配置|部署|推送|发邮件|邮件|提交|付费)\s*(?:需|要|请|应|则|一律|均)?\s*(?:另行|单独|再|重新)\s*(?:批准|审批|申请|确认|提案)/gi;
 const READONLY_CRAWLER_TOKEN_RE = /(?:robots(?:\.txt)?|爬虫|crawler|user[- ]?agent|ua|四类|各类)[^。；，,;、\n]{0,16}\btoken\b|\btoken\b[^。；，,;、\n]{0,12}(?:allow|disallow|未命名|爬虫|crawler|robots)/gi;
 const HARD_OWNER_OP_RE = /本人(验证|登录|操作|确认|拍板)|扫码登录|人机验证|CAPTCHA|2FA|二次验证|Google\s*登录|账号密码|(?<!不|非|免)付款|(?<!不|非|免)付费(?!\s*(?:档则|档就|档就跳|要求就跳))|买链|充[值费]|授权(?!范围)|OAuth|密钥|API\s*Key|Access\s*Token|Auth\s*Token|Session\s*Token|Bearer\s*Token|Cookie|删站|迁移生产|不可逆/i;
@@ -145,13 +182,19 @@ export function formatBjTime(raw) {
 
 const NEGATED_LIST_RE = /(?:禁止|严禁|不得|勿|不准|不可)\s*(?:进行|执行|做|买|购买)?\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站)(?:\s*[、，,/]\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站))+/gi;
 
-function stripNonActionClauses(raw) {
-  return String(raw || '')
+function stripNonActionClauses(raw, { stripAnalyticalPaid = false } = {}) {
+  let s = String(raw || '')
     .replace(DEFERRED_RELEASE_RE, ' ')
     .replace(CONDITIONAL_PAID_SKIP_RE, ' ')
     .replace(READONLY_CRAWLER_TOKEN_RE, ' ')
+    .replace(ZERO_NO_ACTION_SLASH_RE, ' ')
+    .replace(ZERO_NO_ACTION_SINGLE_RE, ' ')
     .replace(NEGATED_LIST_RE, ' ')
     .replace(NEGATED_CONSTRAINT_RE, ' ');
+  if (stripAnalyticalPaid && !PAID_ACTION_CONTEXT_RE.test(s)) {
+    s = s.replace(ANALYTICAL_PAID_OBJECT_RE, ' ');
+  }
+  return s;
 }
 
 /** 只提取原始提案正文（截断真实 [dot-op:...] marker、旧 HTML marker 及后续补充备注，防止后加 note 改变授权级别） */
@@ -169,16 +212,19 @@ export function extractOriginalContext(rawContext) {
 const ACTUAL_PUBLISH_ACTION_RE = /(?:正式)?(?:发布|上线|部署|推送到线上|线上发布|publish(?:ing)?\s+(?:live|changes?|the\s+site|to\s+prod)|deploy(?:ing)?\s+(?:to\s+prod|live|changes?)|go\s+live)/i;
 const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|(?:编辑|平台|人工|目录)?\s*审核后\s*上线|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
 
-/** 判定是否为需要走「Dot 评审通过后再由原 Muse 发布」的真实发布任务 */
+/** 判定是否为需要走「AGY 提交 → Dun 评审 → 站长确认 → AGY 发布」的真实发布任务 */
 export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
   if (t?.publish_review && PUBLISH_REVIEW_STAGES.includes(t.publish_review.stage)) {
     return true;
   }
-  const actor = ownerAssignee || (isValidAssignee(t?.assignee) ? t.assignee : null);
   if (t?.publish_required === true) {
-    return !actor || MUSE_PUBLISHERS.has(actor);
+    return true;
   }
-  if (!actor || !MUSE_PUBLISHERS.has(actor)) return false;
+  if (inferEffectiveWorkType(t) === 'release') {
+    return true;
+  }
+  const actor = ownerAssignee || (isValidAssignee(t?.assignee) ? t.assignee : null);
+  if (actor && NON_DEV_AGENTS.has(actor)) return false;
   const raw = `${t?.title || ''} ${t?.done_when || ''} ${extractOriginalContext(t?.context)}`;
   const clauses = raw.split(/[。；;\n]+/).map((c) => c.trim()).filter(Boolean);
   const hasAffirmativePublish = clauses.some((clause) => {
@@ -237,8 +283,19 @@ function taskFullText(t, { normalizeResearchContext = true } = {}) {
 }
 
 function textMatchesOwnerOp(t, opts = {}) {
-  const text = stripNonActionClauses(taskFullText(t, opts));
-  return HARD_OWNER_OP_RE.test(text);
+  const origRaw = extractOriginalContext(t?.context);
+  const orig = opts.normalizeResearchContext !== false
+    ? stripBenignResearchOwnerPhrases(origRaw, t)
+    : origRaw;
+  const analyticalPart = stripNonActionClauses(
+    `${t?.title || ''} ${t?.done_when || ''} ${orig}`,
+    { stripAnalyticalPaid: true },
+  );
+  const statusPart = stripNonActionClauses(
+    `${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''}`,
+    { stripAnalyticalPaid: false },
+  );
+  return HARD_OWNER_OP_RE.test(`${analyticalPart} ${statusPart}`);
 }
 
 /** 是否仅因历史调研正文中的无害短语而被旧版误判为 owner_operation */
@@ -503,12 +560,28 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const isMaybeDone = Boolean(t?.maybe_done);
   const publishReview = t?.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
   const publishStage = publishReview && PUBLISH_REVIEW_STAGES.includes(publishReview.stage) ? publishReview.stage : null;
-  const preservePublishOwner = Boolean(publishReview?.by && MUSE_PUBLISHERS.has(publishReview.by) && publishStage !== 'published');
+  const ownerConfirmedPublish = Boolean(
+    publishReview
+    && publishStage === 'approved'
+    && publishReview.owner_confirmed_at
+    && publishReview.owner_confirmed_revision === publishReview.revision
+    && publishReview.owner_confirmed_review_id === publishReview.id
+  );
+  const effectiveWorkType = inferEffectiveWorkType(t);
+  const preservePublishOwner = Boolean(
+    publishReview?.by
+    && publishReview.by === RELEASE_EXECUTOR
+    && publishStage !== 'published'
+  );
+  const roleCheck = (!isClosed && rawAssignee && rawAssignee !== 'owner')
+    ? validateRoleForWorkType({ workType: effectiveWorkType, assignee: rawAssignee, allowOwner: true })
+    : { ok: true, workType: effectiveWorkType, suggestedAssignee: null, blockCode: null, reason: null };
   const canDelegateOwnerToDun = rawAssignee === 'owner'
     && !isClosed
     && !isMaybeDone
     && !claimedActive
-    && !preservePublishOwner;
+    && !preservePublishOwner
+    && effectiveWorkType !== 'release';
   const assignee = canDelegateOwnerToDun ? DELEGATED_OWNER_AGENT : rawAssignee;
   const delegatedFromOwner = canDelegateOwnerToDun;
   const assigneeLabel = assigneeDisplayName(assignee, customLabels);
@@ -626,33 +699,66 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     reason = cleanText(t?.blocked_reason || wait.event, 260) || `等站长完成本人操作/授权后由 ${assigneeLabel} 接手`;
   }
 
-  const tag = actionable && isAgentAssignee(assignee) ? DISPATCH_TAG_EXECUTE : null;
+  const tag = actionable && isAgentAssignee(assignee) && roleCheck.ok ? DISPATCH_TAG_EXECUTE : null;
   const proposer = resolveProposer(t, customLabels);
-  const reviewPolicy = resolveReviewPolicy(t);
+  const reviewPolicy = isTechnicalWorkType(effectiveWorkType) ? 'release' : resolveReviewPolicy(t);
   const approvalPlan = resolveApprovalPlan(t, { proposer: proposer.key, ownerAssignee: assignee });
   const publishRequired = isActualPublishTask(t, { ownerAssignee: assignee });
-  const publishOwner = (publishReview?.by && MUSE_PUBLISHERS.has(publishReview.by)) ? publishReview.by : assignee;
-  const publishPending = publishStage === 'pending' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state) && state !== 'manual' && state !== 'blocked';
+  const publishOwner = (publishReview?.by && publishReview.by === RELEASE_EXECUTOR)
+    ? publishReview.by
+    : RELEASE_EXECUTOR;
+  const roleBlocked = !isClosed && !roleCheck.ok;
+  const legacyMusePublishActive = Boolean(
+    publishReview?.by
+    && MUSE_PUBLISHERS.has(publishReview.by)
+    && publishStage !== 'published'
+  );
+  const publishPending = !roleBlocked && !legacyMusePublishActive && publishStage === 'pending'
+    && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state) && state !== 'manual' && state !== 'blocked';
+  const publishAwaitingOwner = !roleBlocked && !legacyMusePublishActive && publishRequired
+    && publishStage === 'approved' && !ownerConfirmedPublish
+    && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state) && state !== 'manual' && state !== 'blocked';
 
-  if (publishPending) {
+  if (roleBlocked) {
+    state = 'manual';
+    actionable = false;
+    blockCode = roleCheck.blockCode;
+    reason = roleCheck.reason;
+  } else if (legacyMusePublishActive && !isClosed) {
+    state = 'manual';
+    actionable = false;
+    blockCode = 'legacy_muse_release_blocked';
+    reason = `历史 Muse（${publishReview.by}）发布评审单已停用；需重新指派给 AGY（antigravity）新建发布单，原审批不沿用`;
+  } else if (publishPending) {
     state = 'publish_review';
     actionable = false;
-    reason = `待 Dot 评审（版本 ${publishReview.revision || '未标'}）：通过后由 ${assigneeDisplayName(publishOwner, customLabels)} 发布`;
+    reason = `待 Dun 独立评审（版本 ${publishReview.revision || '未标'}）：通过并经站长确认后由 AGY 发布`;
+  } else if (publishAwaitingOwner) {
+    state = 'manual';
+    actionable = false;
+    blockCode = 'awaiting_owner_publish_confirm';
+    reason = `Dun 已评审通过（版本 ${publishReview.revision || '未标'}），等待站长对当前精确版本确认后方可由 AGY 发布`;
   }
 
   const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
-  const escalatedReview = state === 'maybe_done'
+  const escalatedReview = !isTechnicalWorkType(effectiveWorkType)
+    && state === 'maybe_done'
     && Boolean(t?.escalation && t.escalation.active && t.escalation.stage === 'maybe_done' && t.escalation.target === ESCALATION_ACTOR)
     && maybeBy !== ESCALATION_ACTOR
     && assignee !== ESCALATION_ACTOR;
   const agyProposalConflict = proposer.key === ESCALATION_ACTOR || assignee === ESCALATION_ACTOR;
   const agyReviewConflict = maybeBy === ESCALATION_ACTOR || assignee === ESCALATION_ACTOR;
-  const rawReviewer = escalatedReview
-    ? ESCALATION_ACTOR
-    : (isValidAssignee(t?.reviewer) && t.reviewer !== (maybeBy || assignee)
-        ? t.reviewer
-        : defaultReviewerFor(maybeBy || assignee));
-  const reviewer = state === 'maybe_done' ? rawReviewer : (isValidAssignee(t?.reviewer) ? t.reviewer : defaultReviewerFor(assignee));
+  const techReviewer = isTechnicalWorkType(effectiveWorkType)
+    ? resolveTechnicalReviewer(effectiveWorkType, maybeBy || assignee)
+    : null;
+  const rawReviewer = techReviewer
+    ? techReviewer
+    : (escalatedReview
+        ? ESCALATION_ACTOR
+        : (isValidAssignee(t?.reviewer) && t.reviewer !== (maybeBy || assignee)
+            ? t.reviewer
+            : defaultReviewerFor(maybeBy || assignee)));
+  const reviewer = state === 'maybe_done' ? rawReviewer : (techReviewer || (isValidAssignee(t?.reviewer) ? t.reviewer : defaultReviewerFor(assignee)));
   const reviewerLabel = assigneeDisplayName(reviewer, customLabels);
   const effectiveAssignee = state === 'proposed'
     ? approvalPlan.approver
@@ -680,16 +786,16 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
         : ['approve_followup', 'reject_followup', 'escalate'];
     }
     if (state === 'publish_review') return ['approve_publish', 'return_publish'];
-    if (state === 'ready') return ['claim'];
+    if (state === 'ready') return roleBlocked ? [] : ['claim'];
     if (state === 'claimed') {
       if (publishRequired && publishStage !== 'published') {
-        if (publishStage === 'approved') return ['record_publish', 'submit_for_review', 'block', 'defer', 'release'];
+        if (publishStage === 'approved' && ownerConfirmedPublish) return ['record_publish', 'submit_for_review', 'block', 'defer', 'release'];
         return ['submit_for_review', 'block', 'defer', 'release'];
       }
       return ['complete', 'review', 'block', 'defer', 'release', 'handoff'];
     }
     if (state === 'maybe_done') {
-      return (escalatedReview || agyReviewConflict) ? ['accept', 'return'] : ['accept', 'return', 'escalate'];
+      return (escalatedReview || agyReviewConflict || isTechnicalWorkType(effectiveWorkType)) ? ['accept', 'return'] : ['accept', 'return', 'escalate'];
     }
     if (needsSchedule && isAgentAssignee(assignee)) return ['schedule'];
     if (state === 'waiting_reply' && isAgentAssignee(assignee) && !replyReceived) return ['signal_reply', 'schedule'];
@@ -700,14 +806,16 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
         ? `等待站长审批：${approvalPlan.reason}`
         : `等待 ${effectiveAssigneeLabel} 审批${approvalPlan.alternates.length ? `（替补：${approvalPlan.alternates.map((k) => assigneeDisplayName(k, customLabels)).join('/')}）` : ''}`)
     : (state === 'publish_review'
-        ? `等待 Dot 评审版本 ${publishReview?.revision || ''}（通过后由 ${assigneeDisplayName(publishOwner, customLabels)} 发布）`
-        : (state === 'ready' && publishRequired && publishStage === 'approved'
-            ? `Dot 已评审通过（${publishReview?.revision || ''}），请 ${assigneeDisplayName(publishOwner, customLabels)} 核对版本并发布后 record_publish`
-            : (state === 'ready' && publishRequired && publishStage === 'returned'
-                ? `Dot 退回修改（${cleanText(publishReview?.reason, 120) || '请查看评审意见'}），修改后重新 submit_for_review`
-                : (state === 'maybe_done'
-                    ? `等待 ${reviewerLabel} 独立验收`
-                    : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue })))));
+        ? `等待 Dun 独立评审版本 ${publishReview?.revision || ''}（通过并经站长确认后由 AGY 发布）`
+        : (publishAwaitingOwner
+            ? `Dun 已评审通过（${publishReview?.revision || ''}），等待站长在 Web 看板确认此精确版本`
+            : (state === 'ready' && publishRequired && publishStage === 'approved' && ownerConfirmedPublish
+                ? `Dun 已评审且站长已确认（${publishReview?.revision || ''}），请 AGY 核对版本并发布后 record_publish`
+                : (state === 'ready' && publishRequired && publishStage === 'returned'
+                    ? `Dun 退回修改（${cleanText(publishReview?.reason, 120) || '请查看评审意见'}），修改后重新 submit_for_review`
+                    : (state === 'maybe_done'
+                        ? `等待 ${reviewerLabel} 独立验收`
+                        : defaultNextAction(t, { state, assigneeKey: assignee, assigneeLabel, waitKind: wait.kind, waitEvent: wait.event, checkDue }))))));
 
   // 统一归组 key（给任务中心 UI 和计数用，确保无矛盾）
   const groupKey = (() => {
@@ -725,6 +833,11 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   return {
     proposer: proposer.key,
     proposer_label: proposer.label,
+    work_type: effectiveWorkType,
+    work_type_label: effectiveWorkType ? (WORK_TYPE_CN[effectiveWorkType] || effectiveWorkType) : null,
+    suggested_assignee: roleCheck.suggestedAssignee || null,
+    owner_confirmed_at: publishReview?.owner_confirmed_at || null,
+    owner_confirmed_revision: publishReview?.owner_confirmed_revision || null,
     assignee: effectiveAssignee,
     assignee_label: effectiveAssigneeLabel,
     owner_assignee: assignee,
@@ -755,6 +868,13 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     review_id: reviewId,
     review_evidence: state === 'maybe_done' ? cleanText(t?.maybe_done?.evidence, 900) : null,
     blocked_by: t?.blocked_by || ((hardOwner || rawAssignee === 'owner') && !['done', 'dropped', 'maybe_done'].includes(state) && (state === 'manual' || (state === 'proposed' && approvalPlan.tier === 'owner')) ? 'owner' : null),
+    owner_lock_source: (t?.blocked_by === 'owner' || (t?.owner_required === true && t?.owner_required_source === 'explicit'))
+      ? 'explicit'
+      : (t?.owner_required === true
+          ? 'persisted_legacy'
+          : (approvalPlan.tier === 'owner'
+              ? (majorOwner ? 'inferred_major' : (ownerOp ? 'inferred_operation' : 'no_peer'))
+              : null)),
     tag,
     tag_label: tag ? DISPATCH_TAG_EXECUTE_CN : null,
     actionable,
@@ -786,7 +906,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
 export const DISPATCH_GROUPS = [
   ['ready', '可执行', 'good', '已指派给对应 Agent，且无等待/阻塞', 'var(--cc3)'],
   ['claimed', '执行中', '', 'Agent 已领取且租期未到，勿重复领取', 'var(--cc1)'],
-  ['publish_review', '待Dot评审', 'now', '两位 Muse 发布前改动，等 Dot 评审通过后由原 Muse 发布', 'var(--now)'],
+  ['publish_review', '待Dun评审', 'now', 'AGY 提交精确版本，等 Dun 独立评审并经站长确认后由 AGY 发布', 'var(--now)'],
   ['data', '等数据', '', '未到数据检查时间，到点由指定 Agent 复核', 'var(--cc7)'],
   ['external', '等回复', '', '等待外部回复/审核，收到回复或到复查时刻后跟进', 'var(--cc4)'],
   ['observe', '观察', '', '刚改过处于观察期，到点再复测', 'var(--ink-4)'],

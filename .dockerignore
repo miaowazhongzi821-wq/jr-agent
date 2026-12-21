@@ -33,6 +33,7 @@
 !public/vendor/model-viewer.LICENSE
 !integrations/
 !integrations/dot-mcp/
+integrations/dot-mcp/**
 !integrations/dot-mcp/package.json
 !integrations/dot-mcp/package-lock.json
 !integrations/dot-mcp/server.mjs
@@ -47,6 +48,9 @@
 !integrations/dot-mcp/portfolio-pulse.mjs
 !integrations/dot-mcp/mcp-tokens.mjs
 !integrations/dot-mcp/mcp-manage.mjs
+!integrations/dot-mcp/mcp-policy.mjs
+!integrations/dot-mcp/peer-hub.mjs
+!integrations/dot-mcp/task-handoff.mjs
 !integrations/dot-mcp/keyword-pool-tools.mjs
 
 # Keep these out even if added under an otherwise allowed path.

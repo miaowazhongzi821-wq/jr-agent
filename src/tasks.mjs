@@ -13,7 +13,32 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
+import {
+  ASSIGNEES,
+  DOT_PUBLISH_REVIEWER,
+  ESCALATION_ACTOR,
+  MUSE_PUBLISHERS,
+  RELEASE_EXECUTOR,
+  WAIT_KINDS,
+  REVIEW_POLICIES,
+  WORK_TYPES,
+  buildDispatch,
+  canConvertLegacyOwnerProposalToPeer,
+  normalizeCheckAt,
+  isValidAssignee,
+  isAgentAssignee,
+  isActualPublishTask,
+  isOwnerMajorDecisionTask,
+  isOwnerOperationTask,
+  defaultReviewerFor,
+  computeReviewId,
+  resolveReviewPolicy,
+  inferEffectiveWorkType,
+  isTechnicalWorkType,
+  validateRoleForWorkType,
+  validateReviewerForWorkType,
+  resolveTechnicalReviewer,
+} from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -24,7 +49,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'work_type', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'depends_on', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -119,6 +144,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     title: String(fields.title || '').trim(),
     project: fields.project || null,
     kind: KINDS.includes(fields.kind) ? fields.kind : null,
+    ...(WORK_TYPES.includes(fields.work_type) ? { work_type: fields.work_type } : {}),
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
     assignee: isValidAssignee(fields.assignee) ? fields.assignee : null,
     ...(fields.blocked_by === 'owner' ? { blocked_by: 'owner' } : { blocked_by: null }),
@@ -141,6 +167,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     wait_event: fields.wait_event || null,
     wait_for: fields.wait_for || null,
     next_action: fields.next_action || null,
+    ...(Array.isArray(fields.depends_on) && fields.depends_on.length ? { depends_on: [...new Set(fields.depends_on.map((x) => String(x || '').trim().toUpperCase()).filter((x) => /^T-\d{4,}$/.test(x)))] } : {}),
     sources: [...new Set(fields.sources || [])],
     created_at: fields.created_at || localIso(now),
     updated_at: localIso(now),
@@ -305,6 +332,17 @@ export function claimTask(id, { by, hours = 2, now = new Date() } = {}) {
   const h = Number(hours);
   if (!(h > 0 && h <= 24)) throw bad('--hours 要在 0 到 24 之间');
   return updateTask(id, (t) => {
+    const dGate = buildDispatch(t, { now });
+    if (dGate.block_code === 'legacy_muse_release_blocked' || dGate.block_code === 'role_work_type_mismatch') {
+      throw bad(`现在不能领：${dGate.reason}`, 409);
+    }
+    if (isTechnicalWorkType(dGate.work_type) && dGate.owner_assignee && dGate.owner_assignee !== by) {
+      throw bad(`技术任务已指派给 ${dGate.owner_assignee}，${by} 无权领取`, 403);
+    }
+    if (isTechnicalWorkType(dGate.work_type)) {
+      const roleCheck = validateRoleForWorkType({ workType: dGate.work_type, assignee: by, allowOwner: false });
+      if (!roleCheck.ok) throw bad(roleCheck.reason, 403);
+    }
     const r = readiness(t, { now });
     if (r.state === 'claimed' && t.claimed_by !== by) throw bad(`${t.claimed_by} 已经领了，${hm(t.claim_until)} 前别动`, 409);
     if (r.state !== 'claimed' && !r.ready) throw bad(`现在不能领：${whyNot(t, r)}`, 409);
@@ -347,8 +385,11 @@ export function finishTask(id, { evidence, by = '我', record = true, now = new 
     }
     if (taskState(t, now) === 'claimed' && t.claimed_by !== by) throw bad(`${t.claimed_by} 领着这件，${hm(t.claim_until)} 前让它做完`, 409);
     const dGate = buildDispatch(t, { now });
+    if (isTechnicalWorkType(dGate.work_type) && by !== '我') {
+      throw bad('开发/代码审查/发布任务不能通过简化 finishTask 直接关闭，请走受控 dispatchTask 独立验收流程', 409);
+    }
     if (dGate.publish_required && dGate.publish_stage !== 'published') {
-      throw bad('该发布任务尚未完成 Dot 评审与发布记录，请先 submit_for_review → Dot approve_publish → record_publish', 409);
+      throw bad('该发布任务尚未完成 Dun 评审、站长确认与发布记录，请先 submit_for_review → Dun approve_publish → 站长确认 → record_publish', 409);
     }
     t.status = 'done';
     t.done_at = localIso(now);
@@ -474,6 +515,10 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && !KINDS.includes(v)) throw bad(`kind 只能是 ${KINDS.join(' / ')}`);
         patch.kind = empty ? null : v;
         break;
+      case 'work_type':
+        if (!empty && !WORK_TYPES.includes(v)) throw bad(`work_type 只能是 ${WORK_TYPES.join(' / ')}`);
+        patch.work_type = empty ? null : v;
+        break;
       case 'executor':
         if (!empty && !EXECUTORS.includes(v)) throw bad(`executor 只能是 ${EXECUTORS.join(' / ')}`);
         patch.executor = empty ? null : v;
@@ -524,6 +569,26 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && !isDate(v)) throw bad(`${k} 要写成 YYYY-MM-DD`);
         patch[k] = empty ? null : v;
         break;
+      case 'depends_on': {
+        if (empty || (Array.isArray(v) && v.length === 0)) {
+          patch.depends_on = null;
+          break;
+        }
+        const rawList = Array.isArray(v) ? v : String(v).split(/[\s,，]+/).filter(Boolean);
+        const normalized = [];
+        const seen = new Set();
+        for (const item of rawList) {
+          const depId = String(item || '').trim().toUpperCase();
+          if (!/^T-\d{4,}$/.test(depId)) throw bad(`depends_on 编号格式无效：${depId}`);
+          if (depId === id) throw bad(`任务 ${id} 不能依赖自身`);
+          if (!seen.has(depId)) {
+            seen.add(depId);
+            normalized.push(depId);
+          }
+        }
+        patch.depends_on = normalized.length ? normalized : null;
+        break;
+      }
       case 'where':
       case 'done_when':
       case 'wait_for':
@@ -562,9 +627,72 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
     }
     if (patch.assignee && patch.assignee !== t.assignee) {
       const pr = t.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
-      const prActive = pr && ['pending', 'approved', 'returned'].includes(pr.stage) && MUSE_PUBLISHERS.has(pr.by);
+      const prActive = pr && ['pending', 'approved', 'returned'].includes(pr.stage) && pr.by;
       if (prActive && patch.assignee !== pr.by) {
-        throw bad(`发布评审流程已绑定原 Muse（${pr.by}），不能通过编辑改派给 ${patch.assignee}`, 409);
+        throw bad(`发布评审流程已绑定原提交人（${pr.by}），不能通过编辑改派给 ${patch.assignee}`, 409);
+      }
+    }
+    const merged = { ...t, ...patch };
+    const prevEffectiveType = inferEffectiveWorkType(t);
+    const nextEffectiveType = inferEffectiveWorkType(merged);
+    if (isTechnicalWorkType(prevEffectiveType) && patch.work_type !== undefined && !isTechnicalWorkType(nextEffectiveType)) {
+      throw bad('不能通过修改 work_type 降级已识别的开发/代码审查/发布任务', 409);
+    }
+    if (isTechnicalWorkType(nextEffectiveType) && patch.review_policy === 'direct') {
+      throw bad('开发/代码审查/发布任务不能降级为 direct 免验收策略', 409);
+    }
+    if (nextEffectiveType && merged.assignee && merged.assignee !== 'owner') {
+      const roleCheck = validateRoleForWorkType({ workType: nextEffectiveType, assignee: merged.assignee, allowOwner: true });
+      if (!roleCheck.ok) throw bad(roleCheck.reason, 400);
+    }
+    if (nextEffectiveType && isTechnicalWorkType(nextEffectiveType) && merged.reviewer && merged.assignee && merged.assignee !== 'owner') {
+      const revCheck = validateReviewerForWorkType({ workType: nextEffectiveType, executor: merged.assignee, reviewer: merged.reviewer });
+      if (!revCheck.ok) throw bad(revCheck.reason, 400);
+    }
+    if (Array.isArray(patch.depends_on) && patch.depends_on.length > 0) {
+      const sameSite = (a, b) => {
+        if (a?.site_ref?.domain && b?.site_ref?.domain) {
+          return String(a.site_ref.domain).toLowerCase() === String(b.site_ref.domain).toLowerCase();
+        }
+        if (a?.site_ref?.domain || b?.site_ref?.domain) return false;
+        return Boolean(a?.project && b?.project && a.project === b.project);
+      };
+      for (const depId of patch.depends_on) {
+        if (depId === id) throw bad(`任务 ${id} 不能依赖自身`);
+        let depTask;
+        try {
+          depTask = readTask(depId);
+        } catch {
+          throw bad(`上游依赖任务不存在：${depId}`, 404);
+        }
+        if (!sameSite(t, depTask)) {
+          throw bad(`禁止跨站依赖：${depId} 与 ${id} 不属于同一站点或项目`, 400);
+        }
+      }
+      const visiting = new Set();
+      const visited = new Set();
+      const hasCycle = (curId) => {
+        if (visiting.has(curId)) return true;
+        if (visited.has(curId)) return false;
+        visiting.add(curId);
+        let deps = [];
+        if (curId === id) {
+          deps = patch.depends_on;
+        } else {
+          try {
+            const cur = readTask(curId);
+            if (Array.isArray(cur?.depends_on)) deps = cur.depends_on;
+          } catch {}
+        }
+        for (const d of deps) {
+          if (hasCycle(String(d || '').trim().toUpperCase())) return true;
+        }
+        visiting.delete(curId);
+        visited.add(curId);
+        return false;
+      };
+      if (hasCycle(id)) {
+        throw bad(`检测到循环依赖，拒绝设置 ${id} 的 depends_on`, 409);
       }
     }
     Object.assign(t, patch);
@@ -901,11 +1029,15 @@ export function dispatchTask(id, action, {
 
     if (act === 'handoff') {
       if (d.publish_required && d.publish_stage !== 'published') {
-        throw bad('发布评审流程已绑定原 Muse，不能通过 handoff 绕过 Dot 评审或变更发布人', 409);
+        throw bad('发布评审流程已绑定原提交人，不能通过 handoff 绕过评审或变更发布人', 409);
       }
       const target = line(toAssignee, 40);
       if (!target || !isValidAssignee(target) || target === who) {
         throw bad('handoff 需要提供另一位有效的目标负责人 to_assignee');
+      }
+      const roleCheck = validateRoleForWorkType({ workType: d.work_type, assignee: target, allowOwner: true });
+      if (!roleCheck.ok) {
+        throw bad(roleCheck.reason, 403);
       }
       const why = line(reason, 400);
       if (!why) throw bad('handoff 需要说明移交理由 reason');
@@ -953,8 +1085,8 @@ export function dispatchTask(id, action, {
     }
 
     if (act === 'submit_for_review') {
-      if (!MUSE_PUBLISHERS.has(who)) {
-        throw bad('submit_for_review 仅限两位 Muse（huangdou / landun）提交发布前改动给 Dot 评审', 403);
+      if (who !== RELEASE_EXECUTOR) {
+        throw bad('submit_for_review 仅限 AGY（antigravity）提交精确版本给 Dun（dun）评审；Muse 不执行生产发布', 403);
       }
       if (t.publish_review?.by && t.publish_review.by !== who) {
         throw bad(`该发布任务已绑定原提交人 ${t.publish_review.by}，不能由 ${who} 代为提交`, 403);
@@ -964,6 +1096,7 @@ export function dispatchTask(id, action, {
       const ev = line(evidence, 900);
       if (!ev || ev.length < 4) throw bad('submit_for_review 需要提供至少 4 字草稿/预览/回滚证据 evidence');
       t.status = 'open';
+      t.work_type = 'release';
       t.publish_required = true;
       t.assignee = who;
       t.publish_review = {
@@ -985,23 +1118,28 @@ export function dispatchTask(id, action, {
 
     if (act === 'record_publish') {
       if (!d.publish_required || !t.publish_review || t.publish_review.stage !== 'approved') {
-        throw bad('尚未取得 Dot 针对当前版本的评审通过，禁止记录已发布', 409);
+        throw bad('尚未取得 Dun 针对当前版本的评审通过，禁止记录已发布', 409);
       }
-      if (t.publish_review.by !== who) {
-        throw bad(`只有原提交人 ${t.publish_review.by} 可以在评审通过后发布并记录`, 403);
+      if (t.publish_review.by !== who || who !== RELEASE_EXECUTOR) {
+        throw bad(`只有原提交人 AGY（${RELEASE_EXECUTOR}）可以在评审通过且站长确认后发布并记录`, 403);
       }
       if (!reviewId || reviewId !== t.publish_review.id) {
         throw bad('必须提供当前已通过评审的 review_id', 409);
       }
       const rev = line(revision, 120);
       if (!rev || rev !== t.publish_review.revision) {
-        throw bad('revision 与 Dot 评审通过的版本不一致，如已改动请重新 submit_for_review', 409);
+        throw bad('revision 与 Dun 评审通过的版本不一致，如已改动请重新 submit_for_review', 409);
+      }
+      if (
+        !t.publish_review.owner_confirmed_at
+        || t.publish_review.owner_confirmed_review_id !== t.publish_review.id
+        || t.publish_review.owner_confirmed_revision !== rev
+      ) {
+        throw bad('尚未取得站长对当前精确版本的确认，禁止记录已发布', 409);
       }
       const ev = line(evidence, 900);
       if (!ev || ev.length < 4) throw bad('record_publish 需要提供线上版本/URL 核验结果 evidence');
-      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
-        ? reviewer
-        : defaultReviewerFor(who);
+      const nextReviewer = resolveTechnicalReviewer('release', who);
       t.status = 'open';
       t.review_policy = 'release';
       t.reviewer = nextReviewer;
@@ -1012,7 +1150,7 @@ export function dispatchTask(id, action, {
         published_at: localIso(now),
         publish_evidence: ev,
       };
-      t.maybe_done = { evidence: `[已通过Dot评审 ${rev}] ${ev}`.slice(0, 1000), at: localIso(now), by: who };
+      t.maybe_done = { evidence: `[已通过Dun评审及站长确认 ${rev}] ${ev}`.slice(0, 1000), at: localIso(now), by: who };
       t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
       delete t.claimed_by;
       delete t.claim_until;
@@ -1024,11 +1162,13 @@ export function dispatchTask(id, action, {
 
     if (act === 'complete' || act === 'review') {
       if (d.publish_required && d.publish_stage !== 'published') {
-        throw bad('涉及发布的改动须先 submit_for_review 交 Dot 评审通过后，再用 record_publish 记录发布', 409);
+        throw bad('涉及发布的改动须先 submit_for_review 交 Dun 评审通过并经站长确认后，再用 record_publish 记录发布', 409);
       }
       const ev = line(evidence, 900);
       if (!ev || ev.length < 4) throw bad(`${act} 需要提供至少 4 字证据 evidence`);
-      const policy = resolveReviewPolicy(t);
+      const effectiveWt = d.work_type;
+      const isTech = isTechnicalWorkType(effectiveWt);
+      const policy = isTech ? 'release' : resolveReviewPolicy(t);
       const mustReview = act === 'review' || policy === 'release';
       delete t.claimed_by;
       delete t.claim_until;
@@ -1043,9 +1183,15 @@ export function dispatchTask(id, action, {
         recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
         return;
       }
-      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
-        ? reviewer
-        : defaultReviewerFor(who);
+      const nextReviewer = isTech
+        ? resolveTechnicalReviewer(effectiveWt, who)
+        : ((reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
+            ? reviewer
+            : defaultReviewerFor(who));
+      if (isTech) {
+        const revCheck = validateReviewerForWorkType({ workType: effectiveWt, executor: who, reviewer: nextReviewer });
+        if (!revCheck.ok) throw bad(revCheck.reason, 403);
+      }
       t.status = 'open';
       t.review_policy = 'release';
       t.reviewer = nextReviewer;
@@ -1085,21 +1231,49 @@ export function dispatchTask(id, action, {
  * agent 直接提一张卡（不经记录整理），状态是“等批”：页面待办最上面一栏，用户或 agent 批准才变成没开始、能领，
  * 打回（点“不做”）就关掉。字段规矩和 jot task set 一样，复用 setTask 的校验
  */
+export function confirmPublishByOwner(id, { reviewId, revision, reason = '', by = '我', now = new Date() } = {}) {
+  const revId = line(reviewId, 80);
+  const rev = line(revision, 120);
+  if (!revId || !rev) throw bad('confirm_publish 需要提供当前匹配的 review_id 和精确 revision');
+  return updateTask(id, (t) => {
+    const pr = t.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
+    if (!pr || pr.stage !== 'approved') {
+      throw bad('只有 Dun 已审核通过（approved）的发布单才能由站长确认', 409);
+    }
+    if (pr.id !== revId || pr.revision !== rev) {
+      throw bad('review_id 或 revision 与当前已审核版本不匹配，拒绝过期确认', 409);
+    }
+    t.publish_review = {
+      ...pr,
+      owner_confirmed_at: localIso(now),
+      owner_confirmed_by: by,
+      owner_confirmed_review_id: pr.id,
+      owner_confirmed_revision: pr.revision,
+      ...(reason ? { owner_confirm_reason: line(reason, 300) } : {}),
+    };
+  }, { by, what: `站长确认发布版本 ${rev}`, now });
+}
+
 export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = false, now = new Date() } = {}) {
   const title = line(fields.title, 60);
   if (!title) throw bad('要写标题：--title "……"');
+  if (!blank(fields.work_type) && !WORK_TYPES.includes(fields.work_type)) {
+    throw bad(`work_type 只能是 ${WORK_TYPES.join(' / ')}`);
+  }
+  const effectiveWorkType = inferEffectiveWorkType(fields);
   const rp = REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null;
-  const effectivePolicy = resolveReviewPolicy({ ...fields, review_policy: rp });
+  const effectivePolicy = isTechnicalWorkType(effectiveWorkType) ? 'release' : resolveReviewPolicy({ ...fields, review_policy: rp });
   const majorDecision = isOwnerMajorDecisionTask(fields);
   const explicitOwnerOp = fields.owner_required === true || fields.blocked_by === 'owner';
   const inferredOwnerOp = isOwnerOperationTask(fields);
-  const pubRequired = typeof fields.publish_required === 'boolean' ? fields.publish_required : null;
+  const pubRequired = typeof fields.publish_required === 'boolean' ? fields.publish_required : (effectiveWorkType === 'release' ? true : null);
   const requiresOwner = majorDecision || explicitOwnerOp || inferredOwnerOp;
-  const shouldOpen = Boolean(autoOpen && effectivePolicy !== 'release' && !pubRequired && !requiresOwner && fields.kind !== 'decide');
+  const shouldOpen = Boolean(autoOpen && !isTechnicalWorkType(effectiveWorkType) && effectivePolicy !== 'release' && !pubRequired && !requiresOwner && fields.kind !== 'decide');
   const card = createTask({
     title,
     status: shouldOpen ? 'open' : 'proposed',
     context: String(fields.context || '').trim().slice(0, 4000),
+    ...(effectiveWorkType ? { work_type: effectiveWorkType } : {}),
     ...(majorDecision ? { owner_major_decision: true } : {}),
     ...(explicitOwnerOp ? { owner_required: true, owner_required_source: 'explicit' } : {}),
     ...(pubRequired !== null ? { publish_required: pubRequired } : {}),
@@ -1107,7 +1281,10 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
     ...(proposedBy ? { proposed_by: proposedBy } : {}),
   }, { by, what: shouldOpen ? '新建并直接派单' : '提出来，等批', now });
   const rest = {};
-  for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'publish_required', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
+  for (const k of ['project', 'kind', 'work_type', 'executor', 'assignee', 'blocked_by', 'publish_required', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
+  if (isTechnicalWorkType(effectiveWorkType)) {
+    rest.review_policy = 'release';
+  }
   if (!Object.keys(rest).length) return card;
   try {
     return setTask(card.id, rest, { by, now });

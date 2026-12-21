@@ -52,7 +52,7 @@ import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, save
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
 import { authConfig, checkLogin, clearCookie, cookieValue, makeSession, sessionCookie, verifySession } from './auth.mjs';
-import { approveTask, confirmMaybe, convertProposalToPeer, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, todoCategory, todoComplexity } from './tasks.mjs';
+import { approveTask, confirmMaybe, confirmPublishByOwner, convertProposalToPeer, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, todoCategory, todoComplexity } from './tasks.mjs';
 import { canConvertLegacyOwnerProposalToPeer } from './task-dispatch.mjs';
 
 ensureDirs();
@@ -257,6 +257,11 @@ function taskRow(t, customLabels = null) {
     dispatch,
     proposer: dispatch.proposer,
     proposer_label: dispatch.proposer_label,
+    work_type: dispatch.work_type,
+    work_type_label: dispatch.work_type_label,
+    suggested_assignee: dispatch.suggested_assignee,
+    owner_confirmed_at: dispatch.owner_confirmed_at,
+    owner_confirmed_revision: dispatch.owner_confirmed_revision,
     assignee: dispatch.assignee,
     assignee_label: dispatch.assignee_label,
     owner_assignee: dispatch.owner_assignee,
@@ -952,6 +957,14 @@ const routes = [
         expectUpdatedAt: typeof body.expect_updated_at === 'string' ? body.expect_updated_at : null,
         reason: typeof body.reason === 'string' ? body.reason : '',
         doneWhen: typeof body.done_when === 'string' ? body.done_when : null,
+      });
+    }
+    else if (body.confirm_publish && typeof body.confirm_publish === 'object') {
+      t = confirmPublishByOwner(id, {
+        reviewId: body.confirm_publish.review_id,
+        revision: body.confirm_publish.revision,
+        reason: typeof body.confirm_publish.reason === 'string' ? body.confirm_publish.reason : '',
+        by: '我',
       });
     }
     else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我' });

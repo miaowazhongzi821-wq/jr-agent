@@ -18,6 +18,13 @@ import {
   KNOWN_TOOL_NAMES,
   AUDITABLE_DISPATCH_ACTIONS,
 } from './mcp-policy.mjs';
+import { registerPeerHubTools } from './peer-hub.mjs';
+import {
+  buildHandoffReceipt,
+  maybeSendHandoffNotification,
+  computeScheduleWarning,
+  evaluateTaskDependencies,
+} from './task-handoff.mjs';
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import { proposeInfTask, resolveOpsSite } from './inf-proposal.mjs';
 import {
@@ -26,7 +33,7 @@ import {
   registerManagedKeywordPoolTools,
   resolveKeywordPoolActor,
 } from './keyword-pool-tools.mjs';
-import { isValidAssignee } from '../../src/task-dispatch.mjs';
+import { isValidAssignee, WORK_TYPES } from '../../src/task-dispatch.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -79,6 +86,10 @@ const summary = t => {
     id: t.id, title: clean(t.title), status: t.status, due: t.due || null,
     site_domain: t.site_ref?.domain || null,
     proposer: d.proposer, proposer_label: d.proposer_label,
+    work_type: d.work_type, work_type_label: d.work_type_label,
+    suggested_assignee: d.suggested_assignee,
+    owner_confirmed_at: d.owner_confirmed_at,
+    owner_confirmed_revision: d.owner_confirmed_revision,
     assignee: d.assignee, assignee_label: d.assignee_label,
     owner_assignee: d.owner_assignee, owner_assignee_label: d.owner_assignee_label,
     delegated_from_owner: Boolean(d.delegated_from_owner),
@@ -105,6 +116,7 @@ const summary = t => {
     review_id: d.review_id,
     review_evidence: d.review_evidence ? clean(d.review_evidence) : null,
     blocked_by: d.blocked_by,
+    owner_lock_source: d.owner_lock_source || null,
     tag: d.tag, tag_label: d.tag_label, actionable: d.actionable, dispatch_state: d.state,
     state_label: d.state_label, allowed_actions: d.allowed_actions, next_actor: d.next_actor,
     wait_kind: d.wait_kind, wait_event: d.wait_event ? clean(d.wait_event) : null,
@@ -114,6 +126,11 @@ const summary = t => {
     reason: d.reason ? clean(d.reason) : null,
     done_when: t.done_when ? clean(t.done_when) : null,
     evidence: t.evidence ? clean(t.evidence) : null,
+    ...(Array.isArray(t.depends_on) && t.depends_on.length ? { depends_on: t.depends_on } : {}),
+    ...(() => {
+      const w = computeScheduleWarning(t, d);
+      return w ? { schedule_warning: w } : {};
+    })(),
     ...(t.review_decision ? { review_decision: t.review_decision, reviewed_by: t.reviewed_by || null,
       reviewed_at: t.reviewed_at || null, review_reason: t.review_reason ? clean(t.review_reason) : null } : {}),
   };
@@ -143,6 +160,72 @@ function listQueueTasks({ assignee, actionableOnly = false, limit = 50, scopeDom
     || String(a.next_check_at || '9999').localeCompare(String(b.next_check_at || '9999'))
     || String(a.id).localeCompare(String(b.id)));
   return { total: out.length, items: out.slice(0, limit) };
+}
+function listAgentReadyTasks({ agentKey, limit = 20 } = {}) {
+  const ix = index();
+  const allowed = opsSites().map(s => resolveSite(s.domain));
+  const readyTasks = [];
+  const dependencyNotices = [];
+  for (const t of ix.allTasks()) {
+    if (t.status === 'done' || t.status === 'dropped') continue;
+    const hit = allowed.find(s => taskMatchesSite(t, s));
+    if (!hit) continue;
+    const d = taskDispatch(t);
+    const deps = evaluateTaskDependencies({
+      task: t,
+      site: hit,
+      dispatch: d,
+      readTask,
+      taskMatchesSite,
+    });
+    const scheduleWarning = computeScheduleWarning(t, d);
+    const isActorTarget = d.next_actor === agentKey;
+    const isActionableReady = isActorTarget && (
+      (d.state === 'ready' && d.actionable && d.allowed_actions.includes('claim'))
+      || (d.state === 'proposed' && d.allowed_actions.length > 0)
+      || (d.state === 'maybe_done' && d.allowed_actions.length > 0)
+      || (d.state === 'publish_review' && d.allowed_actions.length > 0)
+    );
+    const compact = {
+      id: t.id,
+      site: hit.domain,
+      title: clean(t.title),
+      status: t.status,
+      dispatch_state: d.state,
+      state_label: d.state_label,
+      work_type: d.work_type,
+      next_actor: d.next_actor,
+      actionable: Boolean(d.actionable),
+      allowed_actions: d.allowed_actions,
+      review_id: d.review_id || null,
+      publish_required: Boolean(d.publish_required),
+      publish_review_id: d.publish_review_id || null,
+      publish_revision: d.publish_revision || null,
+      due: t.due || null,
+      next_check_at: d.next_check_at || null,
+      next_check_bj: d.next_check_bj || null,
+      schedule_warning: scheduleWarning,
+      depends_on: deps.depends_on,
+      dependency_status: deps.status,
+      dependency_label: deps.label,
+      can_execute_now: deps.can_execute_now,
+      gate_reason: deps.gate_reason,
+    };
+    if (isActionableReady) {
+      readyTasks.push(compact);
+    } else if (isActorTarget && deps.status === 'satisfied_gated') {
+      dependencyNotices.push(compact);
+    }
+  }
+  const rank = s => ({ publish_review: 0, maybe_done: 1, ready: 2, proposed: 3 })[s] ?? 9;
+  readyTasks.sort((a, b) => rank(a.dispatch_state) - rank(b.dispatch_state)
+    || String(a.due || '9999').localeCompare(String(b.due || '9999'))
+    || String(a.id).localeCompare(String(b.id)));
+  return {
+    ready_tasks: readyTasks.slice(0, limit),
+    ready_tasks_total: readyTasks.length,
+    dependency_notices: dependencyNotices.slice(0, limit),
+  };
 }
 const MUSE_DISPATCH_ROLES = new Set(['huangdou', 'landun']);
 const TECH_DISPATCH_ROLES = new Set(['antigravity']);
@@ -316,6 +399,17 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     });
     return { mcp, registeredTools, calledInHandler };
   }
+  registerPeerHubTools((n, s, h) => registerToolGuarded(n, s, h), {
+    principal: principalObj,
+    getEnv: () => effectiveWorkspaceEnv(),
+    getActiveManagedPolicy,
+    resolveSite,
+    readTask,
+    taskMatchesSite,
+    listReadyTasks: listAgentReadyTasks,
+    siteArg,
+    taskIdArg,
+  });
   registerToolGuarded('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',
     z.object({}).strict(), true), wrap(gfsRead(readGfsPortfolio)));
@@ -538,11 +632,13 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       'Write a finished or blocked rank, keyword, competitor or backlink result to inf-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
       z.object({...opsSite,...noteFields,kind:z.enum(['data','rank','keyword','competitor','backlink']),
         key:z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,119}$/i),result:z.enum(['proposed','done','blocked'])}).strict(), false), wrap(recordOpsEntry));
-    registerToolGuarded('record_ops_release', spec('Save a verified live release summary',
-      'Checks the exact live GFS version and domain then records a synopsis in jr-agent. Does not publish or request indexing.',
-      z.object({...opsSite,...noteFields,urls:z.array(z.string().max(500)).min(1).max(8),
-        releaseVersion:z.number().int().min(1).max(99999)}).strict(), false),
-      wrap(gfsRead(recordVerifiedOpsRelease)));
+    if (trustedActorRole !== 'huangdou' && trustedActorRole !== 'landun') {
+      registerToolGuarded('record_ops_release', spec('Save a verified live release summary',
+        'Checks the exact live GFS version and domain then records a synopsis in jr-agent. Does not publish or request indexing.',
+        z.object({...opsSite,...noteFields,urls:z.array(z.string().max(500)).min(1).max(8),
+          releaseVersion:z.number().int().min(1).max(99999)}).strict(), false),
+        wrap(gfsRead(recordVerifiedOpsRelease)));
+    }
   }
   // Journal tools serve every ops-allowlisted site (propose/note/list/release);
   // on a clean volume with no allowlist they stay off until IRMAA project exists.
@@ -571,6 +667,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       acceptance: z.string().trim().min(1).max(1000),
       due: dateArg.optional(),
       assignee: assigneeArg.optional(),
+      work_type: z.enum(WORK_TYPES).optional(),
       blocked_by: z.literal('owner').optional(),
       review_policy: z.enum(['direct', 'release']).optional(),
       publish_required: z.boolean().optional(),
@@ -611,10 +708,10 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   }
   if (dispatchActor) {
   const allowedDispatchActions = !isManaged
-    ? ['claim', 'complete', 'review', 'submit_for_review', 'record_publish', 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']
+    ? ['claim', 'complete', 'review', ...(trustedActorRole === 'antigravity' ? ['submit_for_review', 'record_publish'] : []), 'block', 'defer', 'schedule', 'handoff', 'release', 'signal_reply']
     : [
         ...(hasCap('tasks.claim') ? ['claim', 'release', 'handoff'] : []),
-        ...(hasCap('tasks.report') ? ['complete', 'review', 'submit_for_review', 'record_publish', 'block', 'defer', 'schedule', 'signal_reply'] : []),
+        ...(hasCap('tasks.report') ? ['complete', 'review', ...(trustedActorRole === 'antigravity' ? ['submit_for_review', 'record_publish'] : []), 'block', 'defer', 'schedule', 'signal_reply'] : []),
         ...(hasCap('tasks.approve') ? ['accept', 'return', 'escalate'] : []),
         ...(hasCap('tasks.approve') && trustedActorRole === 'dun' ? ['approve_publish', 'return_publish'] : []),
       ];
@@ -662,17 +759,46 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
           if (!taskMatchesSite(t, resolved)) throw new Error('The requested task is outside this site scope.');
         },
       });
+      const handoffReceipt = buildHandoffReceipt({
+        site: resolved.domain,
+        task: out.task,
+        dispatch: out.dispatch,
+        action: v.action,
+        actor: dispatchActor.role,
+        duplicate: out.duplicate,
+        inputRevision: v.revision || null,
+      });
+      const peerNotification = maybeSendHandoffNotification({
+        principal: principalObj,
+        receipt: handoffReceipt,
+        dispatch: out.dispatch,
+        opKey: v.op_key,
+        duplicate: out.duplicate,
+        getEnv: () => effectiveWorkspaceEnv(),
+        getActiveManagedPolicy,
+        verifyTaskLink: (domain, tid) => {
+          const checkResolved = resolveSite(domain);
+          if (tid) {
+            const checkTask = readTask(tid);
+            if (!checkTask || !taskMatchesSite(checkTask, checkResolved)) {
+              throw new Error('Linked task is outside the specified authorized site.');
+            }
+          }
+        },
+      });
       return {
         site: resolved.domain,
         actor: dispatchActor.role,
         duplicate: out.duplicate,
         task: summary(out.task),
         claim_id: v.action === 'claim' ? (out.dispatch.claim_id || null) : null,
+        handoff_receipt: handoffReceipt,
+        ...(peerNotification ? { peer_notification: peerNotification } : {}),
       };
     }));
   }
   }
-  if (isManaged ? hasCap('ops.release') : canWrite) {
+  if (trustedActorRole !== 'huangdou' && trustedActorRole !== 'landun' && (isManaged ? hasCap('ops.release') : canWrite)) {
   registerToolGuarded('record_site_release', spec('Record a verified IRMAA release',
     'Append a release note only after verifying the release. Same version and payload return the original ID. Does not publish a site or schedule a reminder.',
     z.object({site:siteArg,version:z.number().int().min(1).max(99999),release_date:dateArg,

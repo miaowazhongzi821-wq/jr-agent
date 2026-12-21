@@ -820,3 +820,247 @@ test('concurrent two-process writes preserve both records under withFileLock', a
   const keywords = list.items.map((x) => x.keyword).sort();
   assert.deepEqual(keywords, ['concurrent keyword 1', 'concurrent keyword 2']);
 });
+
+test('cross-review flows, same-role token anti-self-review, and review_stage/suggested_reviewer projections', (t) => {
+  const { dir, env } = makeEnv(t, [
+    { engineId: 'eng_main', siteId: 's_1', domain: 'example-site.com', label: 'Example Site' },
+  ]);
+
+  const mHuang = {
+    managed: true,
+    agentKey: 'huangdou',
+    tokenId: 'tok_m_hd_1',
+    name: '黄豆儿',
+    allowDiscover: true,
+    allowSeoReview: true,
+    allowQaReview: false,
+  };
+  const mHuang2 = { ...mHuang, tokenId: 'tok_m_hd_2' };
+  const mLandun = {
+    managed: true,
+    agentKey: 'landun',
+    tokenId: 'tok_m_ld_1',
+    name: '蓝墩儿',
+    allowDiscover: true,
+    allowSeoReview: false,
+    allowQaReview: true,
+  };
+  const mAgy = {
+    managed: true,
+    agentKey: 'antigravity',
+    tokenId: 'tok_m_agy_1',
+    name: 'Antigravity',
+    allowDiscover: false,
+    allowSeoReview: true,
+    allowQaReview: true,
+  };
+  const mDun = {
+    managed: true,
+    agentKey: 'dun',
+    tokenId: 'tok_m_dun_1',
+    name: 'Dun',
+    allowDiscover: true,
+    allowSeoReview: true,
+    allowQaReview: true,
+  };
+
+  // Flow 1: Huangdou discovers -> AGY does SEO -> Landun does QA -> owner_review
+  const f1 = discoverKeyword({
+    keyword: 'huangdou found tool',
+    key: 'hd-found-1',
+    category: 'tool',
+    intent: 'Help users inspect CSV quickly',
+    source_url: 'https://example.com/hd-found-1',
+    evidence_summary: 'Trending on Reddit',
+  }, mHuang, { env });
+  assert.equal(f1.item.review_stage, 'seo_review');
+  assert.equal(f1.item.suggested_reviewer, 'Antigravity 或 Dun（需补位授权）');
+  assert.equal(f1.item.next_owner, 'huangdou');
+
+  // Dedup across different discoverers
+  const f1Dup = discoverKeyword({
+    keyword: '  HUANGDOU FOUND TOOL  ',
+    key: 'ld-dup-1',
+    category: 'tool',
+    intent: 'Duplicate check',
+    source_url: 'https://example.com/ld-dup-1',
+    evidence_summary: 'Same keyword submitted by Landun',
+  }, mLandun, { env });
+  assert.equal(f1Dup.duplicate, true);
+  assert.equal(f1Dup.dedup_reason, 'keyword_exists');
+
+  // Self-review blocked: same managed agent with another token AND legacy same role
+  assert.throws(
+    () => claimKeyword({ id: f1.item.id }, mHuang2, { env }),
+    (err) => err.status === 403 && err.code === 'self_review_forbidden',
+  );
+  assert.throws(
+    () => claimKeyword({ id: f1.item.id }, HUANG2, { env }),
+    (err) => err.status === 403 && err.code === 'self_review_forbidden',
+  );
+
+  // AGY claims and marks need_more_evidence -> needs_evidence keeps avoiding Huangdou
+  const cAgy1 = claimKeyword({ id: f1.item.id }, mAgy, { env });
+  const revNeed = reviewKeyword({
+    id: f1.item.id,
+    claim_id: cAgy1.claim.claim_id,
+    key: 'agy-need-1',
+    verdict: 'need_more_evidence',
+    seo_class: 'unknown',
+    reason: 'Need more SERP age samples',
+  }, mAgy, { env });
+  assert.equal(revNeed.item.status, 'needs_evidence');
+  assert.equal(revNeed.item.review_stage, 'needs_evidence');
+  assert.equal(revNeed.item.suggested_reviewer, 'Antigravity 或 Dun（需补位授权）');
+
+  // AGY reclaims and passes SEO -> product_qa suggests Landun
+  const cAgy2 = claimKeyword({ id: f1.item.id }, mAgy, { env });
+  const revSeo1 = reviewKeyword({
+    id: f1.item.id,
+    claim_id: cAgy2.claim.claim_id,
+    key: 'agy-seo-1',
+    verdict: 'pass_to_qa',
+    seo_class: 'b_aged',
+    reason: 'Verified aged niche site',
+    evidence_url: 'https://example.com/serp-agy-1',
+    metrics: { niche_site_age_days: 300 },
+  }, mAgy, { env });
+  assert.equal(revSeo1.item.status, 'product_qa');
+  assert.equal(revSeo1.item.review_stage, 'product_qa');
+  assert.equal(revSeo1.item.suggested_reviewer, '蓝墩儿');
+
+  // Cross-stage blocked: AGY cannot also do QA in same round
+  assert.throws(
+    () => claimKeyword({ id: f1.item.id }, mAgy, { env }),
+    (err) => err.status === 403 && err.code === 'cross_stage_self_review_forbidden',
+  );
+
+  // Landun completes QA -> owner_review
+  const cLd1 = claimKeyword({ id: f1.item.id }, mLandun, { env });
+  const revQa1 = reviewKeyword({
+    id: f1.item.id,
+    claim_id: cLd1.claim.claim_id,
+    key: 'ld-qa-1',
+    verdict: 'to_owner',
+    reason: 'MVP validated',
+    evidence_url: 'https://example.com/qa-ld-1',
+  }, mLandun, { env });
+  assert.equal(revQa1.item.status, 'owner_review');
+  assert.equal(revQa1.item.review_stage, 'owner_review');
+  assert.equal(revQa1.item.suggested_reviewer, '站长');
+
+  // Owner rejects -> done; reopen -> seo_review still avoids Huangdou
+  const rej1 = decideKeyword({
+    id: f1.item.id,
+    expected_version: revQa1.item.version,
+    decision: 'reject',
+    reason: 'Wait for stronger signal',
+  }, OWNER, { env });
+  assert.equal(rej1.item.review_stage, 'done');
+  assert.equal(rej1.item.suggested_reviewer, '');
+
+  const reopen1 = decideKeyword({
+    id: f1.item.id,
+    expected_version: rej1.item.version,
+    decision: 'reopen',
+    reason: 'Volume spiked again',
+  }, OWNER, { env });
+  assert.equal(reopen1.item.review_stage, 'seo_review');
+  assert.equal(reopen1.item.suggested_reviewer, 'Antigravity 或 Dun（需补位授权）');
+
+  // Flow 2: Landun discovers -> Huangdou does SEO -> Dun does QA -> owner_review
+  const f2 = discoverKeyword({
+    keyword: 'landun found widget',
+    key: 'ld-found-1',
+    category: 'saas',
+    intent: 'Quick pricing page audit widget',
+    source_url: 'https://example.com/ld-found-1',
+    evidence_summary: 'Customer interview request',
+  }, mLandun, { env });
+  assert.equal(f2.item.review_stage, 'seo_review');
+  assert.equal(f2.item.suggested_reviewer, '黄豆儿');
+
+  const cHd2 = claimKeyword({ id: f2.item.id }, mHuang, { env });
+  const revSeo2 = reviewKeyword({
+    id: f2.item.id,
+    claim_id: cHd2.claim.claim_id,
+    key: 'hd-seo-2',
+    verdict: 'pass_to_qa',
+    seo_class: 'b_aged',
+    reason: 'Low competition aged sites',
+    evidence_url: 'https://example.com/serp-hd-2',
+    metrics: { niche_site_age_days: 220 },
+  }, mHuang, { env });
+  assert.equal(revSeo2.item.review_stage, 'product_qa');
+  assert.equal(revSeo2.item.suggested_reviewer, 'Antigravity 或 Dun（需补位授权）');
+
+  // Landun cannot self-review QA on own discovery
+  assert.throws(
+    () => claimKeyword({ id: f2.item.id }, mLandun, { env }),
+    (err) => err.status === 403 && err.code === 'self_review_forbidden',
+  );
+
+  const cDun2 = claimKeyword({ id: f2.item.id }, mDun, { env });
+  const revQa2 = reviewKeyword({
+    id: f2.item.id,
+    claim_id: cDun2.claim.claim_id,
+    key: 'dun-qa-2',
+    verdict: 'to_owner',
+    reason: 'Feasible MVP',
+    evidence_url: 'https://example.com/qa-dun-2',
+  }, mDun, { env });
+  assert.equal(revQa2.item.status, 'owner_review');
+  assert.equal(revQa2.item.review_stage, 'owner_review');
+  assert.equal(revQa2.item.suggested_reviewer, '站长');
+
+  // When Dun did SEO on a Landun discovery, product_qa suggests Antigravity specifically
+  const f3 = discoverKeyword({
+    keyword: 'landun found parser',
+    key: 'ld-found-2',
+    category: 'tool',
+    intent: 'Parse structured logs locally',
+    source_url: 'https://example.com/ld-found-2',
+    evidence_summary: 'GitHub issue spike',
+  }, mLandun, { env });
+  const cDunSeo = claimKeyword({ id: f3.item.id }, mDun, { env });
+  const revDunSeo = reviewKeyword({
+    id: f3.item.id,
+    claim_id: cDunSeo.claim.claim_id,
+    key: 'dun-seo-3',
+    verdict: 'pass_to_qa',
+    seo_class: 'b_aged',
+    reason: 'SERP gap verified',
+    evidence_url: 'https://example.com/serp-dun-3',
+    metrics: { niche_site_age_days: 200 },
+  }, mDun, { env });
+  assert.equal(revDunSeo.item.review_stage, 'product_qa');
+  assert.equal(revDunSeo.item.suggested_reviewer, 'Antigravity（需补位授权）');
+
+  // Legacy same-role different token self-review blocked (simulated legacy huangdou discovery on disk)
+  const storePath = path.join(dir, 'keyword-pool.json');
+  const disk = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+  disk.items.push({
+    ...disk.items[0],
+    id: 'kw_legacy_hd_disc',
+    discovery_key: 'legacy-hd-disc',
+    dedup_key: 'legacy hd disc::us::en',
+    keyword: 'legacy hd disc',
+    normalized_keyword: 'legacy hd disc',
+    discovered_by: '黄豆儿',
+    discovered_by_role: 'huangdou',
+    discovered_by_id: 'tok_huang_old_1',
+    discovered_by_agent_key: undefined,
+    discovered_by_token_id: undefined,
+    status: 'discovered',
+    next_owner: 'huangdou',
+    claim: null,
+    reviews: [],
+    reopen_epoch: 0,
+    version: 1,
+  });
+  fs.writeFileSync(storePath, JSON.stringify(disk, null, 2));
+  assert.throws(
+    () => claimKeyword({ id: 'kw_legacy_hd_disc' }, { id: 'tok_huang_other_2', role: 'huangdou' }, { env }),
+    (err) => err.status === 403 && err.code === 'self_review_forbidden',
+  );
+});

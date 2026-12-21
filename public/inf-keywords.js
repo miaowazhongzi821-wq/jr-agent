@@ -19,11 +19,18 @@
 
   const OWNER_LABELS = {
     dun: 'Dun（找词）',
-    huangdou: '黄豆儿（SEO）',
-    landun: '蓝墩儿（实测）',
-    owner: '站长（裁决）',
+    huangdou: 'SEO 复核阶段',
+    landun: '产品 QA 阶段',
+    owner: '站长裁决',
     '': '无',
   };
+
+  function reviewerLabelOf(item) {
+    if (item && typeof item.suggested_reviewer === 'string' && item.suggested_reviewer) {
+      return item.suggested_reviewer;
+    }
+    return OWNER_LABELS[item && item.next_owner] || (item && item.next_owner) || '无';
+  }
 
   const SEO_CLASS_LABELS = {
     unknown: '待定',
@@ -349,7 +356,7 @@
         });
         if (!root.isConnected) return;
         delete state.decisionDrafts[item.id];
-        state.notice = payload.decision === 'reopen' ? '已重开并交黄豆儿复核' : '站长裁决已保存';
+        state.notice = payload.decision === 'reopen' ? '已重开并回到 SEO 复核阶段' : '站长裁决已保存';
         await refresh();
       } catch (e) {
         if (!root.isConnected) return;
@@ -499,8 +506,8 @@
       }
 
       const statusText = STATUS_LABELS[item.status] || item.status;
-      const ownerText = OWNER_LABELS[item.next_owner] || item.next_owner || '无';
-      return el('div', { class: 'kw-progress-note', text: `当前进度：${statusText}（待办方：${ownerText}），流转至「待站长裁决」后可执行终审裁决。` });
+      const reviewerText = reviewerLabelOf(item);
+      return el('div', { class: 'kw-progress-note', text: `当前阶段：${statusText}（建议审核：${reviewerText}），流转至「待站长裁决」后可执行终审裁决。` });
     }
 
     function renderDecisionHistory(item) {
@@ -528,7 +535,7 @@
       const href = safeHref(item.source_url);
       const statusText = STATUS_LABELS[item.status] || item.status;
       const seoText = SEO_CLASS_LABELS[item.seo_class] || item.seo_class;
-      const ownerText = OWNER_LABELS[item.next_owner] || item.next_owner || '无';
+      const reviewerText = reviewerLabelOf(item);
       const evList = Array.isArray(item.evidence) ? item.evidence : [];
       const rvList = Array.isArray(item.reviews) ? item.reviews : [];
 
@@ -540,7 +547,7 @@
           el('span', { class: 'kw-meta', text: `${item.category || 'other'} · ${item.region || 'us'}/${item.lang || 'en'}` }),
         ),
         el('div', { class: 'kw-card-actions' },
-          el('span', { class: 'kw-meta', text: `待办方：${ownerText}` }),
+          el('span', { class: 'kw-meta', text: item.review_stage === 'done' ? '阶段：已归档' : `建议审核：${reviewerText}` }),
           el('button', {
             class: 'btn small',
             type: 'button',
@@ -730,7 +737,7 @@
       const header = el('div', { class: 'kw-header' },
         el('div', null,
           el('h1', { text: '新词情报池' }),
-          el('p', { class: 'kw-sub', text: '独立于现有站点的三方选词协作池：Dun 发现 → 黄豆儿 SEO 复核 → 蓝墩儿实测 → 站长裁决。' }),
+          el('p', { class: 'kw-sub', text: '独立于现有站点的交叉选词协作池：Dun / 黄豆儿 / 蓝墩儿发现 → 异人 SEO 复核 → 异人产品 QA → 站长裁决（禁自审、禁跨阶段包办）。' }),
         ),
         el('div', { class: 'kw-header-actions' },
           el('button', {
@@ -783,12 +790,12 @@
       );
       const ownSel = el('select', {
         class: 'kw-input',
-        'aria-label': '按责任人筛选',
+        'aria-label': '按阶段筛选',
         onChange: (e) => { state.next_owner = e.target.value; applyFiltersAndReload(); },
       },
-        el('option', { value: '', text: '全部责任人', selected: state.next_owner === '' }),
-        el('option', { value: 'huangdou', text: '待黄豆儿复核', selected: state.next_owner === 'huangdou' }),
-        el('option', { value: 'landun', text: '待蓝墩儿实测', selected: state.next_owner === 'landun' }),
+        el('option', { value: '', text: '全部阶段', selected: state.next_owner === '' }),
+        el('option', { value: 'huangdou', text: '待 SEO 复核', selected: state.next_owner === 'huangdou' }),
+        el('option', { value: 'landun', text: '待产品 QA', selected: state.next_owner === 'landun' }),
         el('option', { value: 'owner', text: '待站长裁决', selected: state.next_owner === 'owner' }),
       );
 
@@ -807,7 +814,7 @@
         ? el('div', { class: 'kw-empty', text: '正在读取新词情报池…' })
         : (state.items.length
           ? el('div', { class: 'kw-list' }, ...state.items.map(renderCard))
-          : el('div', { class: 'kw-empty', text: '当前筛选下暂无新词线索。可点击「+ 新增线索」或等待 Dun / Muse 通过 MCP 写入。' }));
+          : el('div', { class: 'kw-empty', text: '当前筛选下暂无新词线索。可点击「+ 新增线索」或等待 Dun / 黄豆儿 / 蓝墩儿通过 MCP 提交。若某角色看不到词或报缺权限，请先检查托管令牌权限。' }));
 
       privateBody.append(
         el('div', { class: 'kw-wrap' }, header, filters, banner, renderCreateForm(), listNode, renderPagination()),

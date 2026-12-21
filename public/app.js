@@ -248,7 +248,7 @@ const tdDisplayTitle = (x) => {
   return stripped || raw;
 };
 const tdProposerLabel = (x) => String(x?.dispatch?.proposer_label || x?.proposer_label || '未知').trim() || '未知';
-const tdAssigneeLabel = (x) => String(x?.dispatch?.assignee_label || x?.assignee_label || '站长').trim() || '站长';
+const tdAssigneeLabel = (x) => String(x?.dispatch?.assignee_label || x?.assignee_label || (x?.assignee === 'owner' ? '站长' : '待分配')).trim() || '待分配';
 const tdStateLabel = (x) => {
   const catFallback = (typeof tdCat === 'function' ? tdCat(x)?.label : '') || '待处理';
   return tdNormalizeStateLabel(x?.dispatch?.state_label || x?.category?.label || catFallback, catFallback);
@@ -1911,9 +1911,22 @@ const TD_KINDS = [
 ];
 const tdKind = (x) => (x.state === 'claimed' ? 'run' : x.state === 'blocked' ? 'block' : x.ready ? 'ready'
   : x.state === 'waiting' ? 'wait' : x.executor === 'human' || x.kind === 'decide' ? 'you' : 'miss');
-// 这件事该谁动手：you 是你（你来做的、卡住的、可能做完了要确认的、到期了还没人接的），agent 是能接或正在做的，空的是在等或缺信息。项目页也按它分
+// 这件事该谁动手：you 是你（受保护人工锁、明确指派给站长、或到期无人接），agent 是已交由 Agent 执行/审批/验收的，空的是在等或缺信息。项目页也按它分
 const tdWho = (x) => {
-  if (x.state === 'proposed' || x.maybe_done) return 'you';
+  const d = x?.dispatch || null;
+  const actor = d?.next_actor || d?.assignee || x?.assignee || null;
+  if (d?.block_code === 'awaiting_owner_publish_confirm' || d?.block_code === 'explicit_owner_lock' || d?.block_code === 'owner_operation' || d?.block_code === 'owner_major_decision') {
+    return 'you';
+  }
+  if (x.state === 'proposed') {
+    if (d?.approval_tier === 'owner' || actor === 'owner') return 'you';
+    return actor && actor !== 'owner' ? 'agent' : 'you';
+  }
+  if (x.maybe_done) {
+    if (actor === 'owner') return 'you';
+    return actor ? 'agent' : 'you';
+  }
+  if (d?.state === 'publish_review') return 'agent';
   const k = tdKind(x);
   if (k === 'ready' || k === 'run') return 'agent';
   return k === 'you' || k === 'block' || (x.due && x.due <= today()) ? 'you' : '';
@@ -1922,13 +1935,13 @@ const tdWho = (x) => {
 const TD_CATS = [
   ['ready', '可执行', 'good', '已指派，无等待或阻塞', 'var(--cc3)'],
   ['claimed', '执行中', '', '负责人处理中', 'var(--cc1)'],
-  ['publish_review', '待Dot评审', 'now', '发布前改动，等 Dot 评审通过后由原 Muse 发布', 'var(--now)'],
+  ['publish_review', '待Dun评审', 'now', 'AGY 提交精确版本，等 Dun 独立评审（正式发布前仍按保护规则确认）', 'var(--now)'],
   ['data', '等数据', '', '等待搜索/流量数据到位', 'var(--cc7)'],
   ['external', '等回复', '', '等待对方回复或审核结果', 'var(--cc4)'],
   ['observe', '观察', '', '刚调整，观察期到点复测', 'var(--ink-4)'],
-  ['proposed', '待审批', 'now', '待批准后进入可执行队列', 'var(--now)'],
-  ['maybe_done', '待验收', 'now', '已提交完成证据，待确认关闭', 'var(--now)'],
-  ['devin', '阻塞', 'now', '需本人操作、拍板或补信息', 'var(--now)'],
+  ['proposed', '待审批', 'now', '普通提案由独立 Agent 互批；受保护人工锁单保留站长确认', 'var(--now)'],
+  ['maybe_done', '待验收', 'now', '已提交完成证据，待指定验收人独立确认', 'var(--now)'],
+  ['devin', '阻塞', 'now', '受保护人工锁、角色不匹配或待补信息', 'var(--now)'],
 ];
 const TD_ASSIGNEES = [
   ['all', '全部负责人'],
@@ -2119,7 +2132,9 @@ function paintTodoPage(o = state.overview) {
       ${evidence ? `<div class="tquote">${esc(evidence)}</div>` : ''}
       <div class="td-meta"><a class="meta" href="#/entry/${esc(x.maybe_done?.entry_id || x.entry_id || '')}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}</a></div>
       ${tdEditForm(x)}</div>
-      <div class="tacts"><button class="btn small" data-task-confirm="${esc(x.id)}">确认做完了</button><button class="text-btn" data-task-dismiss="${esc(x.id)}">还没做完</button></div>
+      <div class="tacts">${tdWho(x) === 'agent'
+        ? `<span class="meta">待 ${esc(x.dispatch?.reviewer_label || tdAssigneeLabel(x))} 独立验收</span>`
+        : `<button class="btn small" data-task-confirm="${esc(x.id)}">确认做完了</button><button class="text-btn" data-task-dismiss="${esc(x.id)}">还没做完</button>`}</div>
     </div>`;
   };
   // agent 提的：标题和完成标准露在外面，做什么、花多少、为什么收起来
@@ -2141,7 +2156,9 @@ function paintTodoPage(o = state.overview) {
       </details>` : ''}
       <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.by ? ` · ${esc(SOURCE[x.by] || x.by)} 提的` : ''}</a></div>
       ${tdEditForm(x)}</div>
-      <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
+      <div class="tacts">${tdWho(x) === 'agent'
+        ? `<span class="meta">待 ${esc(x.dispatch?.approver_label || tdAssigneeLabel(x))} 独立复核</span><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button>`
+        : `<button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button>`}</div>
     </div>`;
   const draw = (x) => (x.state === 'proposed' ? askCard(x) : x.maybe_done ? maybeCard(x) : x.dispatch?.state === 'publish_review' ? `<div class="tcard td-row" id="td-${esc(x.id)}"><div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>${tdTriad(x)}${tdWhy(x)}${x.dispatch?.publish_evidence ? `<div class="tquote">${esc(x.dispatch.publish_evidence)}</div>` : ''}<div class="td-meta"><span class="meta">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.dispatch?.publish_revision ? ` · 版本 ${esc(x.dispatch.publish_revision)}` : ''}</span></div></div></div>` : card(x));
   const want = T.sec === 'all' ? TD_CATS : TD_CATS.filter(([k]) => k === T.sec);
@@ -2340,7 +2357,13 @@ function pjNeeds(o) {
   };
   const TAG = { run: (x) => `${x.claimed_by || 'agent'} 在做`, block: () => '卡住了', wait: () => '在等', miss: () => '缺信息' };
   const put = (n, who, x, rank, tag = '') => n[who].push({ id: x.id, tick: x.state !== 'proposed' && !x.maybe_done, text: x.text, due: x.due || null, captured: x.captured || '', rank, tag });
-  for (const x of o.todos.proposed || []) put(get(x.project || PJ_NONE), 'you', x, 2, '等批');
+  for (const x of o.todos.proposed || []) {
+    const who = tdWho(x);
+    const label = who === 'agent'
+      ? `待 ${x.dispatch?.approver_label || tdAssigneeLabel(x)} 审批`
+      : '待站长确认';
+    put(get(x.project || PJ_NONE), who || 'you', x, 2, label);
+  }
   for (const x of [...o.todos.overdue, ...o.todos.today, ...o.todos.upcoming, ...o.todos.undated]) {
     const n = get(x.project || PJ_NONE);
     const k = tdKind(x);
@@ -2348,8 +2371,10 @@ function pjNeeds(o) {
     const hot = Boolean(x.due && x.due <= o.today);
     if (hot) n.due += 1;
     if (!who) n[k] += 1;
-    else if (x.maybe_done) put(n, who, x, hot ? 0 : 3, '可能做完了，等你确认');
-    else put(n, who, x, hot ? 0 : k === 'block' ? 1 : x.due ? 4 : 5, TAG[k]?.(x));
+    else if (x.maybe_done) {
+      const revLabel = x.dispatch?.reviewer_label || (who === 'agent' ? tdAssigneeLabel(x) : '你');
+      put(n, who, x, hot ? 0 : 3, `待 ${revLabel} 验收`);
+    } else put(n, who, x, hot ? 0 : k === 'block' ? 1 : x.due ? 4 : 5, TAG[k]?.(x));
   }
   const by = (x, y) => x.rank - y.rank || String(x.due || '').localeCompare(String(y.due || '')) || y.captured.localeCompare(x.captured);
   for (const n of map.values()) for (const k of ['you', 'agent']) n[k].sort(by);

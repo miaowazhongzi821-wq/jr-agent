@@ -2,10 +2,10 @@
 // 供后台 UI、src/server.mjs、src/task-dispatch.mjs 与 integrations/dot-mcp 共用。
 
 export const BUILTIN_AGENTS = Object.freeze([
-  { key: 'huangdou', label: '黄豆儿', roleSummary: 'SEO 运营', builtin: true },
-  { key: 'landun', label: '蓝墩儿', roleSummary: '产品运营', builtin: true },
-  { key: 'antigravity', label: 'Antigravity', roleSummary: '技术开发与执行', builtin: true },
-  { key: 'dun', label: 'Dun', roleSummary: '综合研究与执行', builtin: true },
+  { key: 'huangdou', label: '黄豆儿', roleSummary: 'SEO 运营负责人（仅非开发）', builtin: true },
+  { key: 'landun', label: '蓝墩儿', roleSummary: '产品与质量负责人（仅非开发）', builtin: true },
+  { key: 'antigravity', label: 'Antigravity', roleSummary: '主力开发工程师', builtin: true },
+  { key: 'dun', label: 'Dun', roleSummary: '独立开发工程师与技术审查', builtin: true },
 ]);
 
 export const BUILTIN_AGENT_KEYS = Object.freeze(BUILTIN_AGENTS.map(a => a.key));
@@ -108,7 +108,7 @@ export const POLICY_PRESETS = Object.freeze([
     label: 'SEO 复核（黄豆儿）',
     capabilities: [
       'sites.read', 'traffic.read', 'alerts.read',
-      'keywords.read', 'keywords.review.seo',
+      'keywords.read', 'keywords.discover', 'keywords.review.seo',
       'tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report',
       'lessons.read', 'lessons.propose', 'growth.submit',
     ],
@@ -118,10 +118,15 @@ export const POLICY_PRESETS = Object.freeze([
     label: '产品复核（蓝墩儿）',
     capabilities: [
       'sites.read', 'traffic.read', 'alerts.read',
-      'keywords.read', 'keywords.review.qa',
+      'keywords.read', 'keywords.discover', 'keywords.review.qa',
       'tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report',
       'lessons.read', 'lessons.propose', 'growth.submit',
     ],
+  },
+  {
+    id: 'keyword_dual_review',
+    label: '新词独立双审补位',
+    capabilities: ['keywords.read', 'keywords.review.seo', 'keywords.review.qa'],
   },
   {
     id: 'tech_exec',
@@ -185,6 +190,14 @@ export const TOOL_CAPABILITY_RULES = Object.freeze({
   record_site_release: ['ops.release'],
   approve_followup: ['tasks.approve'],
   reject_followup: ['tasks.approve'],
+  agent_list: ['tasks.read'],
+  agent_inbox: ['tasks.read'],
+  agent_thread: ['tasks.read'],
+  agent_result: ['tasks.read'],
+  agent_send: ['tasks.propose', 'tasks.report'],
+  agent_reply: ['tasks.propose', 'tasks.report'],
+  agent_ack: ['tasks.propose', 'tasks.report'],
+  agent_claim: ['tasks.propose', 'tasks.report'],
 });
 
 export const AUDITABLE_DISPATCH_ACTIONS = Object.freeze(Object.keys(DISPATCH_ACTION_CAPABILITY));

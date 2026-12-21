@@ -5,7 +5,7 @@ import { dirs } from '../../src/config.mjs';
 import { Index } from '../../src/store.mjs';
 import { projectNames, addProject } from '../../src/projects.mjs';
 import { proposeTask, taskDispatch, withFileLock } from '../../src/tasks.mjs';
-import { ASSIGNEES, WAIT_KINDS, normalizeCheckAt, isValidAssignee } from '../../src/task-dispatch.mjs';
+import { ASSIGNEES, WAIT_KINDS, WORK_TYPES, normalizeCheckAt, isValidAssignee } from '../../src/task-dispatch.mjs';
 import { CUSTOM_AGENT_KEY_RE } from './mcp-policy.mjs';
 import { listMcpAgents } from './mcp-tokens.mjs';
 import { redact } from '../../src/redact.mjs';
@@ -72,6 +72,11 @@ const taskSummary = t => {
     due: t.due || null,
     proposer: d.proposer,
     proposer_label: d.proposer_label,
+    work_type: d.work_type,
+    work_type_label: d.work_type_label,
+    suggested_assignee: d.suggested_assignee,
+    owner_confirmed_at: d.owner_confirmed_at,
+    owner_confirmed_revision: d.owner_confirmed_revision,
     assignee: d.assignee,
     assignee_label: d.assignee_label,
     owner_assignee: d.owner_assignee,
@@ -99,6 +104,7 @@ const taskSummary = t => {
     review_id: d.review_id,
     review_evidence: d.review_evidence ? clean(d.review_evidence) : null,
     blocked_by: d.blocked_by,
+    owner_lock_source: d.owner_lock_source || null,
     tag: d.tag,
     tag_label: d.tag_label,
     actionable: d.actionable,
@@ -185,7 +191,13 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   }
   const waitEvent = input.wait_event ? boundedText(input.wait_event, 'wait_event', 300) : undefined;
   const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
-  const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || reviewPolicy !== undefined || reviewer !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
+  const workType = input.work_type === undefined || input.work_type === null || input.work_type === ''
+    ? undefined
+    : String(input.work_type).trim();
+  if (workType !== undefined && !WORK_TYPES.includes(workType)) {
+    throw new Error(`work_type must be one of: ${WORK_TYPES.join(', ')}.`);
+  }
+  const hasNewDispatch = workType !== undefined || assignee !== undefined || blockedBy !== undefined || reviewPolicy !== undefined || reviewer !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;
   const trustedProposer = isValidAssignee(proposedBy) && proposedBy !== 'owner' ? proposedBy : null;
   const autoOpen = Boolean(trustedProposer && reviewPolicy === 'direct' && blockedBy !== 'owner' && assignee !== 'owner');
 
@@ -193,7 +205,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   return withFileLock(path.join(dirs.state, 'dot-irmaa-mcp'), 'Dot IRMAA operations', () => {
     if (!projectNames().includes(resolved.project)) addProject({ name: resolved.project });
     const sig = hasNewDispatch
-      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null, ...(reviewPolicy !== undefined || reviewer !== undefined ? [reviewPolicy || null, reviewer || null] : []), ...(publishRequired !== undefined ? [publishRequired] : [])]
+      ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null, ...(reviewPolicy !== undefined || reviewer !== undefined ? [reviewPolicy || null, reviewer || null] : []), ...(publishRequired !== undefined ? [publishRequired] : []), ...(workType !== undefined ? [workType] : [])]
       : [title, detail, criteria, due || null];
     const mark = markerOf(
       'proposal:' + (resolved.domain === LEGACY_SITE ? '' : resolved.domain + ':') + key,
@@ -213,6 +225,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
       project: resolved.project,
       kind: 'check',
       executor: 'agent',
+      ...(workType ? { work_type: workType } : {}),
       ...(assignee ? { assignee } : {}),
       ...(blockedBy ? { blocked_by: blockedBy } : {}),
       ...(reviewPolicy ? { review_policy: reviewPolicy } : {}),

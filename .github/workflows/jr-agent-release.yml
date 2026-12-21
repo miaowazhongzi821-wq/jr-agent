@@ -2,7 +2,7 @@ name: Publish inf-agent stable release
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'review/inf-peer-hub-v1036']
     paths:
       - 'Dockerfile'
       - '.dockerignore'
@@ -28,12 +28,12 @@ on:
 permissions: {}
 
 concurrency:
-  group: jr-agent-stable-release
+  group: ${{ github.ref == 'refs/heads/main' && 'jr-agent-stable-release' || format('jr-agent-verify-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
   verify:
-    if: github.repository == 'miaowazhongzi821-wq/jr-agent' && github.ref == 'refs/heads/main'
+    if: github.repository == 'miaowazhongzi821-wq/jr-agent' && (github.ref == 'refs/heads/main' || (github.event_name == 'push' && github.ref == 'refs/heads/review/inf-peer-hub-v1036'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --test test/core.test.mjs test/guard.test.mjs test/gfs-workspace.test.mjs test/projects-gfs.test.mjs test/gfs-site-registry.test.mjs integrations/dot-mcp/gfs-portfolio.test.mjs integrations/dot-mcp/mcp-tokens.test.mjs integrations/dot-mcp/mcp-manage.test.mjs integrations/dot-mcp/keyword-pool-mcp.test.mjs integrations/dot-mcp/task-dispatch-mcp.test.mjs test/keyword-pool.test.mjs test/keyword-pool-api.test.mjs test/tasks.test.mjs test/task-dispatch.test.mjs test/inf-growth.test.mjs test/system-update-*.test.mjs test/projects.test.mjs test/project-search-states.test.mjs test/gsc.test.mjs test/bing.test.mjs test/hub.test.mjs test/search-connect-diagnostics.test.mjs
+          node --test test/core.test.mjs test/guard.test.mjs test/gfs-workspace.test.mjs test/projects-gfs.test.mjs test/gfs-site-registry.test.mjs integrations/dot-mcp/gfs-portfolio.test.mjs integrations/dot-mcp/mcp-tokens.test.mjs integrations/dot-mcp/mcp-manage.test.mjs integrations/dot-mcp/keyword-pool-mcp.test.mjs integrations/dot-mcp/task-dispatch-mcp.test.mjs integrations/dot-mcp/peer-hub.test.mjs integrations/dot-mcp/peer-hub-mcp.test.mjs integrations/dot-mcp/task-handoff.test.mjs test/keyword-pool.test.mjs test/keyword-pool-api.test.mjs test/tasks.test.mjs test/task-dispatch.test.mjs test/team-policy.test.mjs test/inf-growth.test.mjs test/system-update-*.test.mjs test/projects.test.mjs test/project-search-states.test.mjs test/gsc.test.mjs test/bing.test.mjs test/hub.test.mjs test/search-connect-diagnostics.test.mjs
           node --check scripts/jr-update-host.mjs
 
       - name: Verify overview columns and loading in desktop and mobile Chromium
@@ -124,10 +124,22 @@ jobs:
           '
           "${compose[@]}" exec -T ui node --input-type=module -e '
             import assert from "node:assert/strict";
+            import fs from "node:fs";
             const kp = await import("./src/keyword-pool.mjs");
             const td = await import("./src/task-dispatch.mjs");
+            const tp = await import("./src/team-policy.mjs");
+            const mp = await import("./integrations/dot-mcp/mcp-policy.mjs");
+            const ph = await import("./integrations/dot-mcp/peer-hub.mjs");
+            const th = await import("./integrations/dot-mcp/task-handoff.mjs");
             assert.equal(typeof kp.listKeywordPool, "function");
             assert.equal(typeof td.buildDispatch, "function");
+            assert.equal(typeof tp.inferEffectiveWorkType, "function");
+            assert.equal(typeof mp.getPolicyCatalog, "function");
+            assert.equal(typeof ph.registerPeerHubTools, "function");
+            assert.equal(typeof th.buildHandoffReceipt, "function");
+            assert.equal(fs.existsSync("./integrations/dot-mcp/peer-agy-once.mjs"), false);
+            assert.equal(fs.existsSync("./integrations/dot-mcp/peer-hub.test.mjs"), false);
+            assert.equal(fs.existsSync("./integrations/dot-mcp/task-handoff.test.mjs"), false);
           '
           "${compose[@]}" exec -T ui test -f scripts/migrate-task-dispatch.mjs
           docker build -f docker/Dockerfile.update-host -t jr-update-helper-smoke .

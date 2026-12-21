@@ -513,6 +513,7 @@ function isSameActorIdentity(who, recordId, recordRole, recordAgentKey = null, r
   if (who.tokenId && recordTokenId && recordTokenId === who.tokenId) return true;
   if (recordAgentKey && (recordAgentKey === who.id || (who.role !== 'agent' && recordAgentKey === who.role))) return true;
   if (who.role === 'agent' && recordRole && recordRole === who.id) return true;
+  if (who.role !== 'agent' && recordRole && recordRole === who.role) return true;
   return false;
 }
 
@@ -755,6 +756,48 @@ function sanitizeDecision(dec) {
   };
 }
 
+/** Pure projection of the workflow review stage without altering stored status/next_owner. */
+function projectReviewStage(item) {
+  const status = item?.status;
+  if (TERMINAL_STATUSES.has(status)) return 'done';
+  if (status === 'owner_review') return 'owner_review';
+  if (status === 'product_qa') return 'product_qa';
+  if (status === 'needs_evidence') return 'needs_evidence';
+  return 'seo_review';
+}
+
+/**
+ * Pure projection of a non-sensitive suggested reviewer label for the current stage/round.
+ * Never grants authorization or mutates assignment; avoids suggesting the discoverer or
+ * the same-round SEO reviewer for QA.
+ */
+function projectSuggestedReviewer(item, currentEpoch = 0) {
+  const stage = projectReviewStage(item);
+  if (stage === 'done') return '';
+  if (stage === 'owner_review') return '站长';
+
+  const discByHuangdou = item.discovered_by_role === 'huangdou' || item.discovered_by_agent_key === 'huangdou';
+  const discByLandun = item.discovered_by_role === 'landun' || item.discovered_by_agent_key === 'landun';
+
+  if (stage === 'seo_review' || stage === 'needs_evidence') {
+    if (discByHuangdou) return 'Antigravity 或 Dun（需补位授权）';
+    return '黄豆儿';
+  }
+
+  // stage === 'product_qa'
+  if (!discByLandun) return '蓝墩儿';
+
+  const roundSeoReviews = (item.reviews || []).filter(
+    (r) => (r.reopen_epoch || 0) === currentEpoch && (r.by_stage === 'huangdou' || (!r.by_stage && r.by_role === 'huangdou')),
+  );
+  const lastSeo = roundSeoReviews[roundSeoReviews.length - 1];
+  const seoByDun = lastSeo && (lastSeo.by_role === 'dun' || lastSeo.by_agent_key === 'dun');
+  const seoByAgy = lastSeo && lastSeo.by_agent_key === 'antigravity';
+  if (seoByDun) return 'Antigravity（需补位授权）';
+  if (seoByAgy) return 'Dun（需补位授权）';
+  return 'Antigravity 或 Dun（需补位授权）';
+}
+
 /**
  * Strip all internal principal IDs, idempotency keys, and claim_id from an item
  * before returning it to callers or list views.
@@ -775,6 +818,8 @@ function sanitizeItem(item, nowMs = Date.now()) {
     discovered_by: displayActorName(item.discovered_by_role, item.discovered_by),
     status: item.status,
     next_owner: item.next_owner,
+    review_stage: projectReviewStage(item),
+    suggested_reviewer: projectSuggestedReviewer(item, currentEpoch),
     seo_class: item.seo_class,
     claim: sanitizeClaim(item.claim, nowMs),
     evidence: (item.evidence || []).map((ev) => sanitizeEvidence(ev, currentEpoch)),

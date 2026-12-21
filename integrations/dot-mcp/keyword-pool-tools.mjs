@@ -118,7 +118,7 @@ const makeSpec = (title, description, inputSchema, readOnlyHint) => ({
 function registerKeywordPoolReadTool(register, { env, listKeywordPool }) {
   register('list_keyword_pool', makeSpec(
     'List independent new keyword pool',
-    'Read sanitized candidate new keywords across all stages (not bound to existing sites). Supports status, next_owner, q, limit, and offset pagination.',
+    'Read sanitized candidate new keywords across all stages (not bound to existing sites). Supports status, next_owner (compatibility stage field: huangdou = SEO review stage, landun = product QA stage, owner = owner decision), q, limit, and offset pagination.',
     z.object({
       status: z.enum(['discovered', 'seo_review', 'product_qa', 'owner_review', 'needs_evidence', 'approved_new', 'attached_site', 'rejected']).optional(),
       next_owner: z.enum(['dun', 'huangdou', 'landun', 'owner']).optional(),

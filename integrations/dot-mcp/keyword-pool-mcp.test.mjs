@@ -11,7 +11,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { registerKeywordPoolTools, parseActorMap, resolveKeywordPoolActor } from './keyword-pool-tools.mjs';
+import {
+  registerKeywordPoolTools,
+  registerManagedKeywordPoolTools,
+  registerDotUrlKeywordPoolTools,
+  parseActorMap,
+  resolveKeywordPoolActor,
+} from './keyword-pool-tools.mjs';
+import { POLICY_PRESETS, projectLegacyPermission } from './mcp-policy.mjs';
 import { createMcpToken } from './mcp-tokens.mjs';
 import { listKeywordPool, discoverKeyword, claimKeyword, appendKeywordEvidence, reviewKeyword } from '../../src/keyword-pool.mjs';
 
@@ -499,4 +506,193 @@ test('real multi-token SDK workflow (dun -> huangdou -> landun) on POSIX 0600 st
   const rd = await connectAs(readTok.token, 'reader');
 
   await runMultiRoleAssertions({ dun, hd, ld, rd }, dir);
+});
+
+test('managed policy presets: seo_review/product_qa discover + keyword_dual_review backup + legacy non-escalation (portable)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inf-kw-presets-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { JOT_DATA: dir };
+
+  const presetById = (id) => POLICY_PRESETS.find((p) => p.id === id);
+  const seoPreset = presetById('seo_review');
+  const qaPreset = presetById('product_qa');
+  const dualPreset = presetById('keyword_dual_review');
+  const dunPreset = presetById('dun_research');
+
+  assert.ok(seoPreset.capabilities.includes('keywords.discover'));
+  assert.ok(seoPreset.capabilities.includes('keywords.review.seo'));
+  assert.ok(qaPreset.capabilities.includes('keywords.discover'));
+  assert.ok(qaPreset.capabilities.includes('keywords.review.qa'));
+  assert.deepEqual(
+    [...dualPreset.capabilities].sort(),
+    ['keywords.read', 'keywords.review.qa', 'keywords.review.seo'],
+  );
+  assert.ok(dunPreset.capabilities.includes('keywords.discover'));
+
+  // Legacy permissions must NOT auto-expand
+  assert.deepEqual(projectLegacyPermission('contribute', 'huangdou').includes('keywords.discover'), false);
+  assert.deepEqual(projectLegacyPermission('contribute', 'landun').includes('keywords.discover'), false);
+  assert.deepEqual(projectLegacyPermission('read', 'antigravity').includes('keywords.review.seo'), false);
+  assert.deepEqual(projectLegacyPermission('dun_url', 'dun'), ['keywords.read', 'keywords.discover']);
+
+  const makeManagedClient = async (agentKey, agentLabel, tokenId, capabilities) => {
+    const mcp = new McpServer({ name: `mng-${tokenId}`, version: '0.1.0' });
+    registerManagedKeywordPoolTools((n, s, h) => mcp.registerTool(n, s, h), {
+      policy: { agentKey, agentLabel, tokenId, capabilities },
+      env,
+      handlers: { listKeywordPool, discoverKeyword, claimKeyword, appendKeywordEvidence, reviewKeyword },
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await mcp.connect(st);
+    const client = new Client({ name: tokenId, version: '1.0.0' });
+    await client.connect(ct);
+    t.after(async () => {
+      await client.close().catch(() => {});
+      await mcp.close().catch(() => {});
+    });
+    return client;
+  };
+
+  const hd = await makeManagedClient('huangdou', '黄豆儿', 'tok-hd-1', seoPreset.capabilities);
+  const ld = await makeManagedClient('landun', '蓝墩儿', 'tok-ld-1', qaPreset.capabilities);
+  const agyDual = await makeManagedClient('antigravity', 'Antigravity', 'tok-agy-dual', dualPreset.capabilities);
+  const dun = await makeManagedClient('dun', 'Dun', 'tok-dun-1', dunPreset.capabilities);
+  const ro = await makeManagedClient('antigravity', 'AGY只读', 'tok-agy-ro', presetById('readonly').capabilities);
+
+  // Verify tool exposure
+  const agyTools = (await agyDual.listTools()).tools.map((x) => x.name).sort();
+  assert.deepEqual(agyTools, ['append_keyword_evidence', 'claim_keyword', 'list_keyword_pool', 'review_keyword']);
+  const roTools = (await ro.listTools()).tools.map((x) => x.name).sort();
+  assert.deepEqual(roTools, ['list_keyword_pool']);
+
+  // Verify dun_url remains restricted to list + discover
+  const dotMcp = new McpServer({ name: 'dot-url-check', version: '0.1.0' });
+  const dotReg = registerDotUrlKeywordPoolTools(dotMcp, {
+    principal: { id: 'tok-dot-1', permission: 'dun_url', dotUrlRole: 'dun' },
+    env,
+    handlers: { listKeywordPool, discoverKeyword },
+  });
+  assert.deepEqual(dotReg.registered, ['list_keyword_pool', 'discover_keyword']);
+  await dotMcp.close().catch(() => {});
+
+  // 1) Huangdou discovers -> AGY (dual preset) SEO -> Landun QA -> owner_review
+  const d1 = await hd.callTool({
+    name: 'discover_keyword',
+    arguments: {
+      keyword: 'mcp dual preset check',
+      key: 'mcp-hd-1',
+      category: 'tool',
+      intent: 'Check preset discovery permission',
+      source_url: 'https://example.com/mcp-hd-1',
+      evidence_summary: 'Discovered by Huangdou',
+    },
+  });
+  assert.equal(d1.isError, undefined, JSON.stringify(d1));
+  const id1 = d1.structuredContent.item.id;
+  assert.equal(d1.structuredContent.item.review_stage, 'seo_review');
+  assert.equal(d1.structuredContent.item.suggested_reviewer, 'Antigravity 或 Dun（需补位授权）');
+
+  // Huangdou cannot self-claim own discovery
+  const hdSelf = await hd.callTool({ name: 'claim_keyword', arguments: { id: id1 } });
+  assert.equal(hdSelf.isError, true);
+  assert.match(hdSelf.content[0].text, /self_review_forbidden/);
+
+  const agyClaim = await agyDual.callTool({ name: 'claim_keyword', arguments: { id: id1 } });
+  assert.equal(agyClaim.isError, undefined, JSON.stringify(agyClaim));
+  const agySeo = await agyDual.callTool({
+    name: 'review_keyword',
+    arguments: {
+      id: id1,
+      claim_id: agyClaim.structuredContent.claim.claim_id,
+      key: 'mcp-agy-seo-1',
+      verdict: 'pass_to_qa',
+      seo_class: 'b_aged',
+      reason: 'Aged SERP verified',
+      evidence_url: 'https://example.com/mcp-agy-seo-1',
+      metrics: { niche_site_age_days: 260 },
+    },
+  });
+  assert.equal(agySeo.isError, undefined, JSON.stringify(agySeo));
+  assert.equal(agySeo.structuredContent.item.review_stage, 'product_qa');
+  assert.equal(agySeo.structuredContent.item.suggested_reviewer, '蓝墩儿');
+
+  // AGY cannot cross-stage into QA on same item
+  const agyCross = await agyDual.callTool({ name: 'claim_keyword', arguments: { id: id1 } });
+  assert.equal(agyCross.isError, true);
+  assert.match(agyCross.content[0].text, /cross_stage_self_review_forbidden/);
+
+  const ldClaim = await ld.callTool({ name: 'claim_keyword', arguments: { id: id1 } });
+  assert.equal(ldClaim.isError, undefined, JSON.stringify(ldClaim));
+  const ldQa = await ld.callTool({
+    name: 'review_keyword',
+    arguments: {
+      id: id1,
+      claim_id: ldClaim.structuredContent.claim.claim_id,
+      key: 'mcp-ld-qa-1',
+      verdict: 'to_owner',
+      reason: 'Product QA approved',
+      evidence_url: 'https://example.com/mcp-ld-qa-1',
+    },
+  });
+  assert.equal(ldQa.isError, undefined, JSON.stringify(ldQa));
+  assert.equal(ldQa.structuredContent.item.status, 'owner_review');
+  assert.equal(ldQa.structuredContent.item.review_stage, 'owner_review');
+  assert.equal(ldQa.structuredContent.item.suggested_reviewer, '站长');
+
+  // 2) Landun discovers -> Huangdou SEO -> Dun QA -> owner_review
+  const d2 = await ld.callTool({
+    name: 'discover_keyword',
+    arguments: {
+      keyword: 'mcp landun found idea',
+      key: 'mcp-ld-2',
+      category: 'saas',
+      intent: 'Check Landun discovery and Dun QA',
+      source_url: 'https://example.com/mcp-ld-2',
+      evidence_summary: 'Discovered by Landun',
+    },
+  });
+  assert.equal(d2.isError, undefined, JSON.stringify(d2));
+  const id2 = d2.structuredContent.item.id;
+  assert.equal(d2.structuredContent.item.suggested_reviewer, '黄豆儿');
+
+  const hdClaim2 = await hd.callTool({ name: 'claim_keyword', arguments: { id: id2 } });
+  assert.equal(hdClaim2.isError, undefined, JSON.stringify(hdClaim2));
+  const hdSeo2 = await hd.callTool({
+    name: 'review_keyword',
+    arguments: {
+      id: id2,
+      claim_id: hdClaim2.structuredContent.claim.claim_id,
+      key: 'mcp-hd-seo-2',
+      verdict: 'pass_to_qa',
+      seo_class: 'b_aged',
+      reason: 'SERP gap verified',
+      evidence_url: 'https://example.com/mcp-hd-seo-2',
+      metrics: { niche_site_age_days: 210 },
+    },
+  });
+  assert.equal(hdSeo2.isError, undefined, JSON.stringify(hdSeo2));
+
+  const dunClaim2 = await dun.callTool({ name: 'claim_keyword', arguments: { id: id2 } });
+  assert.equal(dunClaim2.isError, undefined, JSON.stringify(dunClaim2));
+  const dunQa2 = await dun.callTool({
+    name: 'review_keyword',
+    arguments: {
+      id: id2,
+      claim_id: dunClaim2.structuredContent.claim.claim_id,
+      key: 'mcp-dun-qa-2',
+      verdict: 'to_owner',
+      reason: 'QA passed by Dun',
+      evidence_url: 'https://example.com/mcp-dun-qa-2',
+    },
+  });
+  assert.equal(dunQa2.isError, undefined, JSON.stringify(dunQa2));
+  assert.equal(dunQa2.structuredContent.item.status, 'owner_review');
+
+  // Readonly client sees sanitized projection fields
+  const listed = await ro.callTool({ name: 'list_keyword_pool', arguments: { status: 'owner_review' } });
+  assert.equal(listed.isError, undefined);
+  assert.equal(listed.structuredContent.total, 2);
+  assert.equal(listed.structuredContent.items[0].review_stage, 'owner_review');
+  assert.equal(listed.structuredContent.items[0].suggested_reviewer, '站长');
+  assert.equal(listed.structuredContent.items[0].next_owner, 'owner');
 });

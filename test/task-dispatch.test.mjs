@@ -9,7 +9,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jot-dispatch-'));
 process.env.JOT_DATA = path.join(tmp, 'data');
 
 const { ensureDirs } = await import('../src/config.mjs');
-const { approveTask, convertProposalToPeer, createTask, dispatchTask, proposeTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
+const { approveTask, confirmPublishByOwner, convertProposalToPeer, createTask, dispatchTask, proposeTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
 const { buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt } = await import('../src/task-dispatch.mjs');
 
 ensureDirs();
@@ -558,7 +558,7 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
   assert.equal(revRet.dispatch.state, 'ready');
 });
 
-test('v7 发布前评审闭环：两位 Muse 发布改动须先经 Dot(dun) 评审通过后再由原 Muse 发布', () => {
+test('v7 发布前评审闭环：仅 AGY 执行发布，经 Dun(dun) 评审通过且站长确认精确版本后方可记录发布', () => {
   const now = new Date('2026-12-20T10:00:00Z');
 
   // 1. 截断真实 [dot-op:...] marker，不让后加备注误判为站长操作
@@ -576,8 +576,8 @@ test('v7 发布前评审闭环：两位 Muse 发布改动须先经 Dot(dun) 评�
   assert.equal(dMarker.owner_assignee, 'landun');
   assert.equal(dMarker.publish_required, false);
 
-  // 2. 两位 Muse 涉及实际发布的任务自动进入 publish_required 闸门，过闸前禁止 complete / handoff
-  const tPub = createTask({
+  // 2. 历史 Muse 发布单会被阻塞，不自动改派或沿用审批
+  const tLegacyMuse = createTask({
     title: '修改定价页说明并正式发布上线',
     project: 'Alpha Calc',
     kind: 'do',
@@ -586,61 +586,76 @@ test('v7 发布前评审闭环：两位 Muse 发布改动须先经 Dot(dun) 评�
     publish_required: true,
     done_when: '修改并发布上线，核验线上版本与 URL',
   }, { by: 'huangdou', now });
+  const dLegacy = taskDispatch(tLegacyMuse, { now });
+  assert.equal(dLegacy.actionable, false);
+  assert.equal(dLegacy.block_code, 'legacy_muse_release_blocked');
+  assert.throws(() => dispatchTask(tLegacyMuse.id, 'claim', { actor: 'huangdou', opKey: 'v7-leg-1', now }), /不可领取/);
+
+  // 3. 新发布单由 AGY 执行，过闸前禁止 complete / handoff
+  const tPub = createTask({
+    title: '修改定价页说明并正式发布上线',
+    project: 'Alpha Calc',
+    kind: 'do',
+    work_type: 'release',
+    executor: 'agent',
+    assignee: 'antigravity',
+    publish_required: true,
+    done_when: '修改并发布上线，核验线上版本与 URL',
+  }, { by: 'antigravity', now });
   assert.equal(taskDispatch(tPub, { now }).publish_required, true);
 
-  const clm1 = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v7-clm-1', now });
+  const clm1 = dispatchTask(tPub.id, 'claim', { actor: 'antigravity', opKey: 'v7-clm-1', now });
   assert.equal(clm1.dispatch.allowed_actions.includes('complete'), false);
   assert.equal(clm1.dispatch.allowed_actions.includes('submit_for_review'), true);
   assert.throws(() => dispatchTask(tPub.id, 'complete', {
-    actor: 'huangdou', opKey: 'v7-bypass-1', claimId: clm1.dispatch.claim_id,
-    evidence: '试图跳过 Dot 评审直接关单', now,
-  }), /Dot 评审/);
+    actor: 'antigravity', opKey: 'v7-bypass-1', claimId: clm1.dispatch.claim_id,
+    evidence: '试图跳过 Dun 评审直接关单', now,
+  }), /Dun 评审/);
   assert.throws(() => dispatchTask(tPub.id, 'handoff', {
-    actor: 'huangdou', opKey: 'v7-handoff-1', claimId: clm1.dispatch.claim_id,
-    toAssignee: 'landun', reason: '想移交绕过', now,
+    actor: 'antigravity', opKey: 'v7-handoff-1', claimId: clm1.dispatch.claim_id,
+    toAssignee: 'dun', reason: '想移交绕过', now,
   }), /不能通过 handoff/);
 
-  // 3. 提交版本 v1-draft 给 Dot 评审
+  // 4. AGY 提交版本 v1-draft 给 Dun 评审
   const sub1 = dispatchTask(tPub.id, 'submit_for_review', {
-    actor: 'huangdou', opKey: 'v7-sub-1', claimId: clm1.dispatch.claim_id,
+    actor: 'antigravity', opKey: 'v7-sub-1', claimId: clm1.dispatch.claim_id,
     revision: 'v1-draft-abc', evidence: '草稿预览链接与回滚方案已备齐', now,
   });
   assert.equal(sub1.dispatch.state, 'publish_review');
   assert.equal(sub1.dispatch.assignee, 'dun');
-  assert.equal(sub1.dispatch.owner_assignee, 'huangdou');
+  assert.equal(sub1.dispatch.owner_assignee, 'antigravity');
   assert.equal(sub1.dispatch.actionable, false);
   const revId1 = sub1.dispatch.publish_review_id;
   assert.ok(revId1?.startsWith('rev_'));
 
-  // 非 Dot（其他 Muse 或 AGY）均不可代批或退回
+  // 非 Dun 均不可代批或退回
   assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
     actor: 'landun', opKey: 'v7-bad-ld', reviewId: revId1, revision: 'v1-draft-abc',
     evidence: '蓝墩儿试图代批', now,
   }), /Dot（dun）/);
   assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
     actor: 'antigravity', opKey: 'v7-bad-agy', reviewId: revId1, revision: 'v1-draft-abc',
-    evidence: 'AGY 试图代批', now,
+    evidence: 'AGY 试图自批', now,
   }), /Dot（dun）/);
 
-  // Dot 退回修改（旧版）
+  // Dun 退回修改（旧版）
   const ret1 = dispatchTask(tPub.id, 'return_publish', {
     actor: 'dun', opKey: 'v7-ret-1', reviewId: revId1, revision: 'v1-draft-abc',
     reason: '缺少移动端截图与回滚版本号', now,
   });
   assert.equal(ret1.dispatch.state, 'ready');
   assert.equal(ret1.dispatch.state_label, '待修改');
-  assert.equal(ret1.dispatch.assignee, 'huangdou');
+  assert.equal(ret1.dispatch.assignee, 'antigravity');
 
-  // 4. 黄豆儿修改后重提 v2-draft（废弃旧 ID）
-  const clm2 = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v7-clm-2', now });
+  // 5. AGY 修改后重提 v2-draft（废弃旧 ID）
+  const clm2 = dispatchTask(tPub.id, 'claim', { actor: 'antigravity', opKey: 'v7-clm-2', now });
   const sub2 = dispatchTask(tPub.id, 'submit_for_review', {
-    actor: 'huangdou', opKey: 'v7-sub-2', claimId: clm2.dispatch.claim_id,
+    actor: 'antigravity', opKey: 'v7-sub-2', claimId: clm2.dispatch.claim_id,
     revision: 'v2-draft-def', evidence: '已补齐移动端截图与回滚点 v22', now,
   });
   const revId2 = sub2.dispatch.publish_review_id;
   assert.notEqual(revId2, revId1);
 
-  // 旧 ID 与不匹配 revision 必须被拒绝
   assert.throws(() => dispatchTask(tPub.id, 'approve_publish', {
     actor: 'dun', opKey: 'v7-old-id', reviewId: revId1, revision: 'v1-draft-abc',
     evidence: '旧评审单', now,
@@ -650,31 +665,39 @@ test('v7 发布前评审闭环：两位 Muse 发布改动须先经 Dot(dun) 评�
     evidence: '版本不匹配', now,
   }), /revision/);
 
-  // Dot 通过 v2-draft → 变为“待发布”但不关单
+  // Dun 通过 v2-draft → 仍须等待站长对精确版本确认，不可直接领取发布
   const ok2 = dispatchTask(tPub.id, 'approve_publish', {
     actor: 'dun', opKey: 'v7-ok-2', reviewId: revId2, revision: 'v2-draft-def',
-    evidence: '已核对草稿、截图与回滚点，准予黄豆儿发布', now,
+    evidence: '已核对草稿、截图与回滚点，准予提请站长确认', now,
   });
   assert.equal(ok2.task.status, 'open');
-  assert.equal(ok2.dispatch.state, 'ready');
-  assert.equal(ok2.dispatch.state_label, '待发布');
-  assert.equal(ok2.dispatch.assignee, 'huangdou');
+  assert.equal(ok2.dispatch.state, 'manual');
+  assert.equal(ok2.dispatch.block_code, 'awaiting_owner_publish_confirm');
+  assert.throws(() => dispatchTask(tPub.id, 'claim', { actor: 'antigravity', opKey: 'v7-clm-unconfirmed', now }), /不可领取/);
 
-  // 5. 蓝墩儿不能替黄豆儿发布；黄豆儿不能用旧 revision 记录发布
-  const clm3 = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v7-clm-3', now });
+  // 站长错版本确认被拒；精确版本确认后方可由 AGY 发布
+  assert.throws(() => confirmPublishByOwner(tPub.id, { reviewId: revId2, revision: 'v1-draft-abc', by: '我', now }), /不匹配/);
+  confirmPublishByOwner(tPub.id, { reviewId: revId2, revision: 'v2-draft-def', reason: '同意发布 v2-draft-def', by: '我', now });
+  const afterConfirm = taskDispatch(readTask(tPub.id), { now });
+  assert.equal(afterConfirm.state, 'ready');
+  assert.equal(afterConfirm.state_label, '待发布');
+  assert.equal(afterConfirm.assignee, 'antigravity');
+
+  // 6. AGY 领取后不能用旧 revision 记录发布；精确匹配后进入 Dun 独立验收
+  const clm3 = dispatchTask(tPub.id, 'claim', { actor: 'antigravity', opKey: 'v7-clm-3', now });
   assert.throws(() => dispatchTask(tPub.id, 'record_publish', {
-    actor: 'huangdou', opKey: 'v7-pub-badrev', claimId: clm3.dispatch.claim_id,
+    actor: 'antigravity', opKey: 'v7-pub-badrev', claimId: clm3.dispatch.claim_id,
     reviewId: revId2, revision: 'v1-draft-abc', evidence: 'https://example.com v23 已上线', now,
   }), /不一致/);
   const pubOk = dispatchTask(tPub.id, 'record_publish', {
-    actor: 'huangdou', opKey: 'v7-pub-ok', claimId: clm3.dispatch.claim_id,
+    actor: 'antigravity', opKey: 'v7-pub-ok', claimId: clm3.dispatch.claim_id,
     reviewId: revId2, revision: 'v2-draft-def', evidence: 'https://example.com v23 已上线并核验 HTTP 200', now,
   });
   assert.equal(pubOk.dispatch.publish_stage, 'published');
   assert.equal(pubOk.dispatch.state, 'maybe_done');
-  assert.equal(pubOk.dispatch.assignee, 'landun');
+  assert.equal(pubOk.dispatch.assignee, 'dun');
 
-  // 6. “发布后复查 / 仅调研”不能误触发发布前评审闸门
+  // 7. “发布后复查 / 仅调研”不能误触发发布前评审闸门
   const tObserve = createTask({
     title: '发布后复查 /about 曝光与 CTR',
     project: 'Alpha Calc',
@@ -719,7 +742,7 @@ test('v8 站长名下未结任务默认委派给 Dun 跟进，同时保留真实
     evidence: '已整理只读核对表，未改站', now,
   });
   assert.equal(rev.dispatch.state, 'maybe_done');
-  assert.equal(rev.dispatch.reviewer, 'landun');
+  assert.equal(rev.dispatch.reviewer, 'antigravity');
   assert.throws(() => dispatchTask(tOrdinary.id, 'accept', {
     actor: 'dun', opKey: 'v8-self-accept', reviewId: rev.dispatch.review_id,
     evidence: '尝试自验', now,
@@ -746,22 +769,23 @@ test('v8 站长名下未结任务默认委派给 Dun 跟进，同时保留真实
     actor: 'dun', opKey: 'v8-claim-locked', now,
   }), /不可领取/);
 
-  // 3. setTask 不能把未完成的 Muse 发布评审任务改派走
+  // 3. setTask 不能把未完成的发布评审任务改派走
   const tPub = createTask({
     title: '修改页脚文案并正式发布',
     project: 'Alpha Calc',
     kind: 'do',
+    work_type: 'release',
     executor: 'agent',
-    assignee: 'huangdou',
+    assignee: 'antigravity',
     publish_required: true,
     done_when: '修改并发布上线',
-  }, { by: 'huangdou', now });
-  const cPub = dispatchTask(tPub.id, 'claim', { actor: 'huangdou', opKey: 'v8-pub-clm', now });
+  }, { by: 'antigravity', now });
+  const cPub = dispatchTask(tPub.id, 'claim', { actor: 'antigravity', opKey: 'v8-pub-clm', now });
   dispatchTask(tPub.id, 'submit_for_review', {
-    actor: 'huangdou', opKey: 'v8-pub-sub', claimId: cPub.dispatch.claim_id,
+    actor: 'antigravity', opKey: 'v8-pub-sub', claimId: cPub.dispatch.claim_id,
     revision: 'v1-footer', evidence: '草稿截图与回滚点已备齐', now,
   });
-  assert.throws(() => setTask(tPub.id, { assignee: 'dun' }, { by: '我', now }), /发布评审流程已绑定原 Muse/);
+  assert.throws(() => setTask(tPub.id, { assignee: 'dun' }, { by: '我', now }), /发布评审流程已绑定原提交人/);
 });
 
 test('v9 三类无害调研短语不再误判 owner_operation，且保留 Dun 委派与真实授权拦截', () => {
@@ -791,7 +815,7 @@ test('v9 三类无害调研短语不再误判 owner_operation，且保留 Dun �
     evidence: '已整理只读审计结论，未改站', now,
   });
   assert.equal(r1.dispatch.state, 'maybe_done');
-  assert.equal(r1.dispatch.reviewer, 'landun');
+  assert.equal(r1.dispatch.reviewer, 'antigravity');
 
   // 2. 禁止购买加速档：“付费加速档严禁购买” → 无显式 assignee，保留 Dun 委派且可领取
   const tNoFast = createTask({
@@ -952,6 +976,82 @@ test('v10 推断不再持久化为显式人工锁，且支持站长受控纠错�
   assert.equal(dConv.owner_assignee, 'dun');
   // 二次提交拒绝
   assert.throws(() => convertProposalToPeer(pLegacy.id, { by: '我', now }), /不符合/);
+});
+
+test('v7 业务分析短语去误判：付费墙/付费需求/零发布走同伴互批，真实锁仍保留', () => {
+  const now = new Date('2026-12-21T08:00:00Z');
+
+  // 1. 分析“付费墙事件/付费需求/付费转化卡点”且“零线上改动、零发布 / 无改站/发布/真实付款”
+  const pPaywall = proposeTask({
+    title: '[产品QA] 付费墙曝光与付费需求转化卡点复核',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    done_when: '给出付费墙为0的定性结论与单变量修复提案。无改站/发布/真实付款。',
+    context: '只读核对付费漏斗、付费事件与付费卡点。零线上改动、零发布。',
+  }, { by: 'huangdou', proposedBy: 'huangdou', autoOpen: false, now });
+  const dPaywall = taskDispatch(pPaywall, { now });
+  assert.equal(dPaywall.approval_tier, 'peer');
+  assert.equal(dPaywall.review_policy, 'direct');
+  assert.equal(dPaywall.publish_required, false);
+  assert.equal(dPaywall.owner_lock_source, null);
+  assert.equal(dPaywall.next_actor, 'dun'); // proposer=huangdou, executor=landun -> independent peer dun
+
+  // 2. 真实付款动作即使出现“付费墙”字样仍须保留站长硬锁
+  const pRealPay = createTask({
+    title: '排查付费墙并完成付款续费',
+    kind: 'do',
+    executor: 'agent',
+    done_when: '付款 $29 开通月付并更新配置',
+  }, { by: 'landun', now });
+  const dRealPay = taskDispatch(pRealPay, { now });
+  assert.equal(dRealPay.approval_tier, 'owner');
+  assert.equal(dRealPay.owner_lock_source, 'inferred_operation');
+
+  // 3. 显式 blocked_by: owner 仍标 explicit
+  const pExplicit = createTask({
+    title: '[只读核对] 线上文案复查',
+    kind: 'check',
+    executor: 'agent',
+    blocked_by: 'owner',
+    done_when: '只读核对，零发布',
+  }, { by: 'landun', now });
+  const dExplicit = taskDispatch(pExplicit, { now });
+  assert.equal(dExplicit.approval_tier, 'owner');
+  assert.equal(dExplicit.owner_lock_source, 'explicit');
+  assert.equal(dExplicit.blocked_by, 'owner');
+
+  // 4. 混合句回归：不得因前半句否定而吞掉后半句的真实发布/付款/登录
+  for (const [title, doneWhen, wantTier, wantPublish] of [
+    ['无改站，发布到线上', '先检查再发布到线上', 'peer', true],
+    ['零线上改动、发布到线上', '零线上改动后发布到线上', 'peer', true],
+    ['零发布，随后正式发布', '先记录，随后正式发布', 'peer', true],
+    ['无付款，登录', '无付款，但需要扫码登录', 'owner', false],
+    ['请购买付费墙服务', '完成付费墙分析后请付款购买', 'owner', false],
+  ]) {
+    const tMix = createTask({
+      title,
+      kind: 'do',
+      executor: 'agent',
+      assignee: 'antigravity',
+      done_when: doneWhen,
+    }, { by: 'landun', now });
+    const dMix = taskDispatch(tMix, { now });
+    assert.equal(dMix.approval_tier, wantTier, title);
+    assert.equal(dMix.publish_required, wantPublish, title);
+  }
+
+  // 5. 持久化但无 explicit 标记的旧锁标为 persisted_legacy
+  const pLegacySrc = createTask({
+    title: '旧锁卡片',
+    kind: 'check',
+    executor: 'agent',
+    status: 'proposed',
+    proposed_by: 'landun',
+    owner_required: true,
+    done_when: '只读核查',
+  }, { by: 'landun', now });
+  assert.equal(taskDispatch(pLegacySrc, { now }).owner_lock_source, 'persisted_legacy');
 });
 
 test.after(() => {
