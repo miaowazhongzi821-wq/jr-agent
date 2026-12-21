@@ -409,7 +409,17 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
   await urlClient.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}?token=${dunFullUrl.token}`)));
   t.after(async () => { await urlClient.close().catch(() => {}); });
   const dunTools = (await urlClient.listTools()).tools;
-  assert.deepEqual(dunTools.map(x => x.name).sort(), ['dispatch_followup', 'list_keyword_pool', 'list_ops_work', 'list_site_work', 'discover_keyword'].sort());
+  assert.deepEqual(dunTools.map(x => x.name).sort(), [
+    'agent_inbox',
+    'agent_list',
+    'agent_result',
+    'agent_thread',
+    'discover_keyword',
+    'dispatch_followup',
+    'list_keyword_pool',
+    'list_ops_work',
+    'list_site_work',
+  ]);
   assert.deepEqual(dunTools.map(x => x.name).sort(), bearerToolNames);
   const dispatchTool = dunTools.find(x => x.name === 'dispatch_followup');
   assert.deepEqual(dispatchTool.inputSchema.properties.action.enum, ['claim', 'release', 'handoff']);
