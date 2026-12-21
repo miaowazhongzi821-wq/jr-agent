@@ -408,18 +408,21 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
   const urlClient = new Client({ name: 'dun-managed-url', version: '1.0.0' });
   await urlClient.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}?token=${dunFullUrl.token}`)));
   t.after(async () => { await urlClient.close().catch(() => {}); });
-  const dunTools = (await urlClient.listTools()).tools;
-  assert.deepEqual(dunTools.map(x => x.name).sort(), [
+  const expectedReadOnlyTools = [
     'agent_inbox',
     'agent_list',
     'agent_result',
     'agent_thread',
-    'discover_keyword',
-    'dispatch_followup',
     'list_keyword_pool',
     'list_ops_work',
     'list_site_work',
-  ]);
+  ];
+  const dunTools = (await urlClient.listTools()).tools;
+  assert.deepEqual(dunTools.map(x => x.name).sort(), [
+    ...expectedReadOnlyTools,
+    'discover_keyword',
+    'dispatch_followup',
+  ].sort());
   assert.deepEqual(dunTools.map(x => x.name).sort(), bearerToolNames);
   const dispatchTool = dunTools.find(x => x.name === 'dispatch_followup');
   assert.deepEqual(dispatchTool.inputSchema.properties.action.enum, ['claim', 'release', 'handoff']);
@@ -443,7 +446,7 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
     expectedRevision: 1,
   }, env);
   const afterDrop = (await urlClient.listTools()).tools.map(x => x.name).sort();
-  assert.deepEqual(afterDrop, ['list_keyword_pool', 'list_ops_work', 'list_site_work'].sort());
+  assert.deepEqual(afterDrop, expectedReadOnlyTools);
 
   await assertToolRejected(() => urlClient.callTool({
     name: 'discover_keyword',
