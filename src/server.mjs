@@ -52,7 +52,8 @@ import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, save
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
 import { authConfig, checkLogin, clearCookie, cookieValue, makeSession, sessionCookie, verifySession } from './auth.mjs';
-import { approveTask, confirmMaybe, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, todoCategory, todoComplexity } from './tasks.mjs';
+import { approveTask, confirmMaybe, convertProposalToPeer, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, todoCategory, todoComplexity } from './tasks.mjs';
+import { canConvertLegacyOwnerProposalToPeer } from './task-dispatch.mjs';
 
 ensureDirs();
 const PUBLIC = path.join(ROOT, 'public');
@@ -278,6 +279,8 @@ function taskRow(t, customLabels = null) {
     publish_reviewer: dispatch.publish_reviewer,
     publish_reviewer_label: dispatch.publish_reviewer_label,
     publish_reviewed_by: dispatch.publish_reviewed_by,
+    can_convert_to_peer: canConvertLegacyOwnerProposalToPeer(full),
+    updated_at: full.updated_at || null,
     publish_review_reason: dispatch.publish_review_reason,
     reviewer: dispatch.reviewer,
     reviewer_label: dispatch.reviewer_label,
@@ -943,6 +946,14 @@ const routes = [
     else if (body.dismiss) t = dismissMaybe(id);
     else if (body.approve) t = approveTask(id);
     else if (body.reject) t = rejectTask(id);
+    else if (body.convert_to_peer) {
+      t = convertProposalToPeer(id, {
+        by: '我',
+        expectUpdatedAt: typeof body.expect_updated_at === 'string' ? body.expect_updated_at : null,
+        reason: typeof body.reason === 'string' ? body.reason : '',
+        doneWhen: typeof body.done_when === 'string' ? body.done_when : null,
+      });
+    }
     else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我' });
     else if (body.fields && typeof body.fields === 'object') {
       await assertKnownCustomAssignee(body.fields.assignee);

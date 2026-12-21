@@ -143,11 +143,14 @@ export function formatBjTime(raw) {
   return `${map.year}-${map.month}-${map.day} ${hh}:${map.minute}`;
 }
 
+const NEGATED_LIST_RE = /(?:禁止|严禁|不得|勿|不准|不可)\s*(?:进行|执行|做|买|购买)?\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站)(?:\s*[、，,/]\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站))+/gi;
+
 function stripNonActionClauses(raw) {
   return String(raw || '')
     .replace(DEFERRED_RELEASE_RE, ' ')
     .replace(CONDITIONAL_PAID_SKIP_RE, ' ')
     .replace(READONLY_CRAWLER_TOKEN_RE, ' ')
+    .replace(NEGATED_LIST_RE, ' ')
     .replace(NEGATED_CONSTRAINT_RE, ' ');
 }
 
@@ -164,7 +167,7 @@ export function extractOriginalContext(rawContext) {
 }
 
 const ACTUAL_PUBLISH_ACTION_RE = /(?:正式)?(?:发布|上线|部署|推送到线上|线上发布|publish(?:ing)?\s+(?:live|changes?|the\s+site|to\s+prod)|deploy(?:ing)?\s+(?:to\s+prod|live|changes?)|go\s+live)/i;
-const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
+const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|(?:编辑|平台|人工|目录)?\s*审核后\s*上线|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
 
 /** 判定是否为需要走「Dot 评审通过后再由原 Muse 发布」的真实发布任务 */
 export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
@@ -195,6 +198,9 @@ export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
 
 const STOP_ON_PAID_RE = /(?:若|如|遇到|或|且)?\s*涉及\s*付费(?:\s*\/\s*私有路径)?\s*时\s*停止/gi;
 const NO_PAID_FAST_TRACK_RE = /付费加速档\s*(?:严禁|禁止|不得|不)\s*购买/gi;
+const THIRD_PARTY_PAID_OPTION_FORBIDDEN_RE = /(?:站内|页面|平台|目录|网站|表单|该站|本站)?\s*(?:有|提供|包含|设|存在|带有)?\s*付费\s*(?:Featured|Spotlight|Sponsor(?:ed)?|Premium|Pro|置顶|推广|加速|跳队|加急|插队)(?:\s*\/\s*(?:Featured|Spotlight|Sponsor(?:ed)?|Premium|Pro|置顶|推广|加速|跳队|加急|插队))*\s*(?:位|档|选项|通道|服务)?\s*[，,、；;\s]*(?:(?:严禁|禁止|不得|切勿|不要|不|勿)\s*(?:购买|买|选|使用|走|付费|跳队|加急|插队)(?:\s*[，,、；;\s]*只走免费(?:队列|通道|收录|表单|提交)?)?|只走免费(?:队列|通道|收录|表单|提交))/gi;
+const FREE_NO_ACCOUNT_RE = /(?:浏览|查看|访问|阅读|免注册|提交|填表|使用)?\s*(?:无需|不用|不必|不需|免)\s*(?:任何)?\s*(?:Google\s*登录|账号密码|账号|账户|登录|扫码)/gi;
+const CONDITIONAL_STOP_SKIP_RE = /(?:如|如果|若|遇|遇到)(?:果)?(?:要求|需要|强制|仅限|涉及)?[^。；;\n]{0,14}(?:付费|付款|登录|Google\s*登录|发邮件|验证)[^。；;\n]{0,12}(?:就|则|时)?\s*(?:跳过|放弃|不提交|不做|不发|停止)/gi;
 const COMPETITOR_PRICING_CTX_RE = /(?:替代|对比|alternative|竞品)/i;
 const COMPETITOR_PLAN_CTX_RE = /(?:订阅|免费|demo|tickets|plan|pricing|积分)/i;
 const COMPETITOR_NO_LIFETIME_RE = /无终身授权(?=[，,。；;、\s]|$)/gi;
@@ -209,6 +215,9 @@ function stripBenignResearchOwnerPhrases(origContext, t) {
   if (!isResearchKind) return s;
   s = s.replace(STOP_ON_PAID_RE, ' ');
   s = s.replace(NO_PAID_FAST_TRACK_RE, ' ');
+  s = s.replace(THIRD_PARTY_PAID_OPTION_FORBIDDEN_RE, ' ');
+  s = s.replace(FREE_NO_ACCOUNT_RE, ' ');
+  s = s.replace(CONDITIONAL_STOP_SKIP_RE, ' ');
   const fullMeta = `${t?.title || ''} ${t?.done_when || ''} ${s}`;
   if (COMPETITOR_PRICING_CTX_RE.test(fullMeta) && COMPETITOR_PLAN_CTX_RE.test(fullMeta)) {
     s = s.replace(COMPETITOR_NO_LIFETIME_RE, ' ');
@@ -235,11 +244,28 @@ function textMatchesOwnerOp(t, opts = {}) {
 /** 是否仅因历史调研正文中的无害短语而被旧版误判为 owner_operation */
 function isLegacyResearchFalsePositiveOwnerOp(t) {
   if (t?.owner_required === true || t?.blocked_by === 'owner') return false;
-  if (t?.status !== 'open') return false;
+  if (t?.status !== 'open' && t?.status !== 'proposed') return false;
   if (t?.kind !== 'check' && t?.kind !== 'research') return false;
   if (t?.publish_required === true) return false;
   return textMatchesOwnerOp(t, { normalizeResearchContext: false })
     && !textMatchesOwnerOp(t, { normalizeResearchContext: true });
+}
+
+/** 仅用于站长管理页判断是否允许显式纠错「历史误判的待审批提案转同伴复核」；绝不在运行时自动绕过 owner_required */
+export function canConvertLegacyOwnerProposalToPeer(t) {
+  if (!t || t.status !== 'proposed') return false;
+  if (t.owner_required !== true || t.owner_required_source === 'explicit') return false;
+  if (t.blocked_by === 'owner' || t.owner_major_decision === true || t.publish_required === true) return false;
+  if (t.kind !== 'check' && t.kind !== 'research') return false;
+  if (t.assignee === 'owner') return false;
+  if (t.escalation?.active || t.maybe_done || t.publish_review) return false;
+  const proposerKey = t.proposed_by && isValidAssignee(t.proposed_by) && t.proposed_by !== 'owner' ? t.proposed_by : null;
+  if (!proposerKey) return false;
+  const sim = { ...t, owner_required: false, owner_required_source: null };
+  if (isOwnerMajorDecisionTask(sim)) return false;
+  if (isActualPublishTask(sim, { ownerAssignee: isValidAssignee(t.assignee) ? t.assignee : null })) return false;
+  return textMatchesOwnerOp(sim, { normalizeResearchContext: false })
+    && !textMatchesOwnerOp(sim, { normalizeResearchContext: true });
 }
 
 export function isOwnerOperationTask(t) {

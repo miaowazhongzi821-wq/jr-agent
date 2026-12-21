@@ -2129,6 +2129,16 @@ function paintTodoPage(o = state.overview) {
       ${tdWhy(x)}
       ${x.done_when ? `<div class="td-dw">完成标准：${esc(x.done_when)}</div>` : ''}
       ${x.context ? `<details class="kb-fold"><summary>做什么、花多少、为什么</summary><div class="tctx">${esc(x.context)}</div></details>` : ''}
+      ${x.can_convert_to_peer ? `<details class="td-edit-fold"><summary>历史误判纠错：转同伴复核</summary>
+        <form class="td-edit-grid" data-td-convert-peer-form="${esc(x.id)}" data-updated-at="${esc(x.updated_at || '')}">
+          <label class="span2">纠正后的完成标准（留空则保留原标准；仅限只读核查范围，原标准会留痕审计）<textarea name="done_when" rows="3" maxlength="1000" placeholder="例如：仅只读核对既有记录与公开收录状态，禁止重投、登录、发信、付费、互链。"></textarea></label>
+          <label class="span2">纠错说明（可选）<input type="text" name="reason" maxlength="200" placeholder="如：原正文系禁止购买付费位的否定说明"></label>
+          <div class="td-edit-actions">
+            <button type="submit" class="btn small">确认转同伴复核</button>
+            <span class="td-err" data-td-convert-err="${esc(x.id)}"></span>
+          </div>
+        </form>
+      </details>` : ''}
       <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.by ? ` · ${esc(SOURCE[x.by] || x.by)} 提的` : ''}</a></div>
       ${tdEditForm(x)}</div>
       <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
@@ -4938,6 +4948,39 @@ document.addEventListener('click', async (ev) => {
 });
 
 document.addEventListener('submit', async (ev) => {
+  const convertForm = ev.target?.closest?.('[data-td-convert-peer-form]');
+  if (convertForm) {
+    ev.preventDefault();
+    const id = convertForm.dataset.tdConvertPeerForm;
+    const errEl = document.querySelector(`[data-td-convert-err="${id}"]`);
+    if (errEl) errEl.textContent = '';
+    const doneWhen = String(convertForm.elements.namedItem('done_when')?.value ?? '').trim();
+    const reason = String(convertForm.elements.namedItem('reason')?.value ?? '').trim();
+    if (!window.confirm(`确认将 ${id} 从站长审批转为独立同伴复核吗？此操作仅清除历史误判锁定（不直接批准或执行）。`)) {
+      return;
+    }
+    const submitBtn = convertForm.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await api(`/api/task/${id}`, {
+        method: 'PATCH',
+        body: {
+          convert_to_peer: true,
+          expect_updated_at: convertForm.dataset.updatedAt || null,
+          reason,
+          ...(doneWhen ? { done_when: doneWhen } : {}),
+        },
+      });
+      toast(`${id} 已转入独立同伴审批队列`);
+      refreshSoon();
+      return renderTodos();
+    } catch (err) {
+      if (errEl) errEl.textContent = err.message || '操作失败';
+      else toast(err.message || '操作失败');
+      if (submitBtn) submitBtn.disabled = false;
+    }
+    return;
+  }
   const form = ev.target?.closest?.('[data-td-edit-form]');
   if (!form) return;
   ev.preventDefault();

@@ -13,7 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
+import { ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -124,6 +124,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     ...(fields.blocked_by === 'owner' ? { blocked_by: 'owner' } : { blocked_by: null }),
     ...(fields.owner_major_decision === true ? { owner_major_decision: true } : {}),
     ...(fields.owner_required === true ? { owner_required: true } : {}),
+    ...(fields.owner_required === true && fields.owner_required_source === 'explicit' ? { owner_required_source: 'explicit' } : {}),
     ...(typeof fields.publish_required === 'boolean' ? { publish_required: fields.publish_required } : {}),
     review_policy: REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null,
     reviewer: isValidAssignee(fields.reviewer) && fields.reviewer !== 'owner' ? fields.reviewer : null,
@@ -1090,16 +1091,17 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
   const rp = REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null;
   const effectivePolicy = resolveReviewPolicy({ ...fields, review_policy: rp });
   const majorDecision = isOwnerMajorDecisionTask(fields);
-  const ownerOp = isOwnerOperationTask(fields) || fields.blocked_by === 'owner';
+  const explicitOwnerOp = fields.owner_required === true || fields.blocked_by === 'owner';
+  const inferredOwnerOp = isOwnerOperationTask(fields);
   const pubRequired = typeof fields.publish_required === 'boolean' ? fields.publish_required : null;
-  const requiresOwner = majorDecision || ownerOp;
+  const requiresOwner = majorDecision || explicitOwnerOp || inferredOwnerOp;
   const shouldOpen = Boolean(autoOpen && effectivePolicy !== 'release' && !pubRequired && !requiresOwner && fields.kind !== 'decide');
   const card = createTask({
     title,
     status: shouldOpen ? 'open' : 'proposed',
     context: String(fields.context || '').trim().slice(0, 4000),
     ...(majorDecision ? { owner_major_decision: true } : {}),
-    ...(ownerOp ? { owner_required: true } : {}),
+    ...(explicitOwnerOp ? { owner_required: true, owner_required_source: 'explicit' } : {}),
     ...(pubRequired !== null ? { publish_required: pubRequired } : {}),
     ...(effectivePolicy === 'release' ? { review_policy: 'release' } : (rp ? { review_policy: rp } : {})),
     ...(proposedBy ? { proposed_by: proposedBy } : {}),
@@ -1146,6 +1148,38 @@ export function rejectTask(id, { by = '我', reason, op, guard = null, now = new
     delete t.escalation;
     markReview(t, 'reject', { by, reason, op, now });
   }, { by, what: `打回，不做${reason ? `：${String(reason).slice(0, 200)}` : ''}`, now });
+}
+
+/**
+ * 仅限站长管理页面显式确认调用：把历史误判锁定为站长审批的调研提案转回同伴独立审批队列。
+ * 绝不直接批准/关单、绝不清除显式人工锁（owner_required_source === 'explicit' 或 blocked_by === 'owner'）。
+ */
+export function convertProposalToPeer(id, { by = '我', expectUpdatedAt = null, reason = '', doneWhen = null, now = new Date() } = {}) {
+  return updateTask(id, (t) => {
+    if (expectUpdatedAt && t.updated_at !== expectUpdatedAt) {
+      throw bad('这张卡刚刚已被修改，请刷新后重试', 409);
+    }
+    if (!canConvertLegacyOwnerProposalToPeer(t)) {
+      throw bad('这张卡不符合历史误判转同伴复核的条件', 409);
+    }
+    const nextDoneWhen = typeof doneWhen === 'string' && doneWhen.trim() ? doneWhen.trim().slice(0, 1000) : null;
+    if (nextDoneWhen) {
+      const sim = { ...t, owner_required: false, owner_required_source: null, done_when: nextDoneWhen };
+      if (isOwnerOperationTask(sim) || isOwnerMajorDecisionTask(sim) || isActualPublishTask(sim, { ownerAssignee: isValidAssignee(t.assignee) ? t.assignee : null })) {
+        throw bad('新的完成标准仍包含需站长操作/重大决策或发布动作，不能转同伴复核', 400);
+      }
+      if (t.done_when && t.done_when !== nextDoneWhen) {
+        t.context = [t.context, `站长纠错前完成标准：${t.done_when}`].filter(Boolean).join('\n\n');
+      }
+      t.done_when = nextDoneWhen;
+    }
+    delete t.owner_required;
+    delete t.owner_required_source;
+    const note = String(reason || '').trim().slice(0, 200);
+    if (note) {
+      t.context = [t.context, `站长转同伴复核说明：${note}`].filter(Boolean).join('\n\n');
+    }
+  }, { by, what: `纠错转同伴复核（清除历史误判锁定）${doneWhen && String(doneWhen).trim() ? '并更新完成标准' : ''}`, now });
 }
 
 // ---------- 自动整理：新建、合并、关闭 ----------

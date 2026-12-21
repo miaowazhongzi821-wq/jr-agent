@@ -9,8 +9,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jot-dispatch-'));
 process.env.JOT_DATA = path.join(tmp, 'data');
 
 const { ensureDirs } = await import('../src/config.mjs');
-const { approveTask, createTask, dispatchTask, proposeTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
-const { buildDispatch, normalizeCheckAt } = await import('../src/task-dispatch.mjs');
+const { approveTask, convertProposalToPeer, createTask, dispatchTask, proposeTask, readTask, recordReplyEvent, setTask, taskDispatch } = await import('../src/tasks.mjs');
+const { buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt } = await import('../src/task-dispatch.mjs');
 
 ensureDirs();
 
@@ -857,6 +857,101 @@ test('v9 三类无害调研短语不再误判 owner_operation，且保留 Dun �
 
   // 5. manual 状态默认 next_action 不得提示“按完成标准执行”
   assert.ok(!/按完成标准执行/.test(dRealAuth.next_action));
+});
+
+test('v10 推断不再持久化为显式人工锁，且支持站长受控纠错历史误判提案转同伴复核', () => {
+  const now = new Date('2026-12-21T10:15:00+08:00');
+
+  // 1. 匿名复现：新提案含第三方付费 Featured/Spotlight 严禁购买 + 浏览无需账号 → 不落盘 owner_required，蓝提黄批 Dun 负责
+  const pClean = proposeTask({
+    title: '同行外链候选：免费目录收录评估',
+    kind: 'check',
+    executor: 'agent',
+    review_policy: 'release',
+    context: '核对：Submit 免费提交、编辑审核后上线，浏览无需账号；站内有付费Featured/Spotlight位，严禁购买，只走免费队列。\n\n[dot-op:77777777777777777777777777777777:88888888888888888888888888888888]\n\n黄豆儿 补充：此前站长已完成 Google 登录，本次先查重。',
+    done_when: '复核后决定是否免费提交；不买付费位、不互链；提交后记录 listing URL/状态/rel。',
+  }, { by: 'landun', proposedBy: 'landun', now });
+  const reloaded = readTask(pClean.id);
+  assert.equal(reloaded.owner_required, undefined);
+  assert.equal(reloaded.owner_required_source, undefined);
+  const dClean = taskDispatch(reloaded, { now });
+  assert.equal(dClean.state, 'proposed');
+  assert.equal(dClean.owner_assignee, 'dun');
+  assert.equal(dClean.delegated_from_owner, true);
+  assert.equal(dClean.approval_tier, 'peer');
+  assert.equal(dClean.approver, 'huangdou');
+  assert.deepEqual(dClean.allowed_actions, ['approve_followup', 'reject_followup', 'escalate']);
+  const approved = approveTask(pClean.id, { by: 'huangdou', reason: '独立同伴批准先只读查重', now });
+  const dApproved = taskDispatch(approved, { now });
+  assert.equal(dApproved.state, 'ready');
+  assert.equal(dApproved.assignee, 'dun');
+  assert.equal(dApproved.actionable, true);
+
+  // 2. 同句后段含真实正向付款/Google 登录/凭据仍必须拦在站长层
+  const pMixed = proposeTask({
+    title: '同行外链候选：需本人登录',
+    kind: 'check',
+    executor: 'agent',
+    review_policy: 'release',
+    context: '站内有付费Featured/Spotlight位，严禁购买，只走免费队列；但表单必须完成 Google 登录并付款 $10。',
+    done_when: '完成后记录回执',
+  }, { by: 'landun', proposedBy: 'landun', now });
+  const dMixed = taskDispatch(readTask(pMixed.id), { now });
+  assert.equal(dMixed.approval_tier, 'owner');
+  assert.equal(dMixed.approver, 'owner');
+  assert.equal(readTask(pMixed.id).owner_required, undefined); // 推断不落盘为显式锁
+
+  // 3. 显式 blocked_by=owner 或 owner_required_source=explicit 永不允许转同伴复核
+  const pExplicit = proposeTask({
+    title: '同行外链候选：人工指定锁定',
+    kind: 'check',
+    executor: 'agent',
+    review_policy: 'release',
+    owner_required: true,
+    context: '站内有付费Featured/Spotlight位，严禁购买，只走免费队列。',
+    done_when: '仅只读核查',
+  }, { by: 'landun', proposedBy: 'landun', now });
+  assert.equal(readTask(pExplicit.id).owner_required_source, 'explicit');
+  assert.equal(canConvertLegacyOwnerProposalToPeer(readTask(pExplicit.id)), false);
+  assert.throws(() => convertProposalToPeer(pExplicit.id, { by: '我', now }), /不符合/);
+
+  // 4. 历史遗留误判（有 owner_required: true 但无 owner_required_source）：确认前仍拦，管理员显式纠错后转同伴且留痕
+  const pLegacy = createTask({
+    title: '同行外链候选：历史遗留误判',
+    kind: 'check',
+    executor: 'agent',
+    status: 'proposed',
+    proposed_by: 'landun',
+    review_policy: 'release',
+    owner_required: true,
+    context: '核对：Submit 免费提交、编辑审核后上线，浏览无需账号；站内有付费Featured/Spotlight位，严禁购买，只走免费队列。',
+    done_when: '原完成标准：交次日免费提交并记录 URL',
+  }, { by: 'landun', now });
+  assert.equal(taskDispatch(pLegacy, { now }).approval_tier, 'owner');
+  assert.equal(canConvertLegacyOwnerProposalToPeer(pLegacy), true);
+  // 防陈旧校验
+  assert.throws(() => convertProposalToPeer(pLegacy.id, { by: '我', expectUpdatedAt: '2020-01-01T00:00:00+08:00', now }), /已被修改/);
+  // 新完成标准若仍包含真实付款则拒绝
+  assert.throws(() => convertProposalToPeer(pLegacy.id, {
+    by: '我', expectUpdatedAt: pLegacy.updated_at, doneWhen: '付款购买 Featured 席位', now,
+  }), /仍包含/);
+  // 合法纠错：清除遗留误判锁、留痕原完成标准、转为同伴审批（不直接批准）
+  const converted = convertProposalToPeer(pLegacy.id, {
+    by: '我',
+    expectUpdatedAt: pLegacy.updated_at,
+    doneWhen: '仅只读核对既往提交与公开收录状态，禁止重投、登录、发信、付费、互链。',
+    reason: '原正文系禁止购买付费位的否定说明',
+    now,
+  });
+  assert.equal(converted.status, 'proposed');
+  assert.equal(converted.owner_required, undefined);
+  assert.ok(converted.context.includes('站长纠错前完成标准：原完成标准：交次日免费提交并记录 URL'));
+  const dConv = taskDispatch(converted, { now });
+  assert.equal(dConv.approval_tier, 'peer');
+  assert.equal(dConv.approver, 'huangdou');
+  assert.equal(dConv.owner_assignee, 'dun');
+  // 二次提交拒绝
+  assert.throws(() => convertProposalToPeer(pLegacy.id, { by: '我', now }), /不符合/);
 });
 
 test.after(() => {
