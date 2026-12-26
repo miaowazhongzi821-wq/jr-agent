@@ -44,7 +44,7 @@ const { proposeTask, approveTask, rejectTask, updateTask, readTask, taskDispatch
 const { ASSIGNEES, WAIT_KINDS } = await import('../../src/task-dispatch.mjs');
 const { redact } = await import('../../src/redact.mjs');
 const { projectNames, addProject } = await import('../../src/projects.mjs');
-const { listLessons, proposeExternalLesson } = await import('../../src/lessons.mjs');
+const { listLessons, proposeExternalLesson, reviewLessonPeer, canPeerReviewLesson } = await import('../../src/lessons.mjs');
 import { listKeywordPool, discoverKeyword, claimKeyword, appendKeywordEvidence, reviewKeyword } from '../../src/keyword-pool.mjs';
 ensureDirs();
 
@@ -55,6 +55,7 @@ const limitArg = z.number().int().min(1).max(20).default(10);
 const small = z.string().trim().min(1).max(900);
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const taskIdArg = z.string().regex(/^T-\d{4,}$/);
+const lessonIdArg = z.string().regex(/^L-\d{4,}$/);
 const assigneeArg = z.string().trim().min(1).max(40).refine(v => isValidAssignee(v), {
   message: 'Invalid assignee',
 });
@@ -415,7 +416,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       };
     }));
   registerToolGuarded('list_playbook', spec('List confirmed playbook lessons',
-    'Read only human-confirmed lessons/playbooks (never candidate, doubted, stale, or rejected). Returns bounded summary fields only, never private notes or logs.',
+    'Read confirmed lessons/playbooks (peer-reviewed by an independent agent or confirmed by the owner; never candidate, doubted, stale, or rejected). Returns bounded summary fields only, never private notes or logs.',
     z.object({
       site: siteArg.optional(),
       q: z.string().trim().max(120).optional(),
@@ -452,7 +453,59 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
           source_url: l.source_url || null,
           projects: l.projects || [],
           tags: l.tags || [],
+          by: l.by ? clean(l.by) : null,
+          reviewed_by: l.reviewed_by ? clean(l.reviewed_by) : null,
         }));
+      return { site: resolved?.domain || null, items };
+    }));
+  registerToolGuarded('list_lesson_candidates', spec('List candidate or doubted lessons awaiting peer review',
+    'Read candidate and doubted lessons awaiting independent peer review (1 independent non-proposer agent approval promotes to confirmed playbook). Returns can_review for the current caller.',
+    z.object({
+      site: siteArg.optional(),
+      q: z.string().trim().max(120).optional(),
+      reviewable_only: z.boolean().optional(),
+      limit: z.number().int().min(1).max(50).default(20),
+    }).strict(), true),
+    wrap(({ site: domain, q, reviewable_only: reviewableOnly = false, limit }) => {
+      const resolved = domain ? resolveOpsSite(domain) : null;
+      const needle = q ? q.trim().toLowerCase() : '';
+      const actorCtx = { actorKey: trustedActorRole, actorName: principalName };
+      const items = listLessons()
+        .filter(l => l.status === 'candidate' || l.status === 'doubted')
+        .filter(l => {
+          if (!resolved) return true;
+          const ps = (l.projects || []).map(p => String(p).toLowerCase());
+          if (!ps.length) return true;
+          return ps.includes(resolved.domain)
+            || ps.includes(resolved.project.toLowerCase())
+            || ps.includes(resolved.label.toLowerCase());
+        })
+        .filter(l => {
+          if (!needle) return true;
+          const hay = [l.title, l.when, l.do, l.why, l.stop, ...(l.tags || [])].filter(Boolean).join(' ').toLowerCase();
+          return hay.includes(needle);
+        })
+        .map(l => ({
+          id: l.id,
+          status: l.status,
+          revision: l.updated_at || null,
+          title: clean(l.title),
+          kind: l.kind,
+          when: l.when ? clean(l.when) : null,
+          action: clean(l.do),
+          why: l.why ? clean(l.why) : null,
+          stop: l.stop ? clean(l.stop) : null,
+          source_url: l.source_url || null,
+          external: Boolean(l.external),
+          projects: l.projects || [],
+          tags: l.tags || [],
+          by: l.by ? clean(l.by) : null,
+          proposed_by: l.proposed_by || null,
+          can_review: canPeerReviewLesson(l, actorCtx),
+          wrong_in: (l.wrong_in || []).slice(-3).map(w => ({ reason: clean(w.reason || ''), at: w.at || null })),
+        }))
+        .filter(l => !reviewableOnly || l.can_review)
+        .slice(0, limit);
       return { site: resolved?.domain || null, items };
     }));
   if (isManaged) {
@@ -485,7 +538,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
   }
   if (isManaged ? hasCap('lessons.propose') : canContribute) {
   registerToolGuarded('propose_lesson', spec('Propose a candidate lesson from a public source',
-      'Submit an externally sourced lesson candidate for human review. Always stored as candidate (external=true) and never auto-confirmed. Requires a public http(s) source_url without credentials or secret query parameters.',
+      'Submit an externally sourced lesson candidate for independent peer review (1 non-proposer agent confirmation promotes it to confirmed playbook). Requires a public http(s) source_url without credentials or secret query parameters.',
       z.object({
         site: siteArg.optional(),
         key: extKeyArg,
@@ -508,8 +561,43 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
           source_url: v.source_url,
           stop: v.stop !== undefined ? safe(v.stop) : undefined,
           by: principalName,
+          proposedBy: trustedActorRole || null,
         });
-        return { id: out.lesson.id, status: 'candidate', duplicate: out.duplicate };
+        return { id: out.lesson.id, status: out.lesson.status, duplicate: out.duplicate };
+      }));
+  }
+  if (isManaged ? (hasCap('lessons.review') || hasCap('lessons.propose')) : canContribute) {
+    registerToolGuarded('review_lesson', spec('Peer-review a candidate or doubted lesson',
+      'Independently confirm, reject, or mark stale a candidate/doubted lesson submitted by another agent. Self-review is strictly forbidden; 1 independent peer confirmation promotes the lesson to confirmed playbook immediately. Idempotent per key.',
+      z.object({
+        lesson_id: lessonIdArg,
+        action: z.enum(['confirm', 'reject', 'stale']),
+        key: extKeyArg,
+        reason: z.string().trim().min(4).max(300),
+        by: z.string().trim().min(1).max(40).optional(),
+      }).strict(), false),
+      wrap(v => {
+        if (isManaged && v.by !== undefined) {
+          throw new Error('Managed tokens derive reviewer identity automatically; omit by.');
+        }
+        const reviewerName = isManaged ? principalName : safe((v.by || principalName || 'agent').trim());
+        if (reviewerName === '我' || /^owner$/i.test(reviewerName) || reviewerName === '站长') {
+          throw new Error('Agent review must record the agent as reviewer, not the owner.');
+        }
+        const out = reviewLessonPeer(v.lesson_id, {
+          action: v.action,
+          reason: safe(v.reason),
+          by: reviewerName,
+          reviewerKey: trustedActorRole || null,
+          opKey: v.key,
+        });
+        return {
+          id: out.lesson.id,
+          status: out.lesson.status,
+          reviewed_by: out.lesson.reviewed_by ? clean(out.lesson.reviewed_by) : null,
+          review_reason: out.lesson.review_reason ? clean(out.lesson.review_reason) : null,
+          duplicate: out.duplicate,
+        };
       }));
   }
   if (isManaged ? hasCap('growth.submit') : canContribute) {

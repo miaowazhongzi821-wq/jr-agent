@@ -60,7 +60,7 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
   const call=(name,args)=>c.callTool({name,arguments:args});
   const v={site:'irmaacalc.xyz',version:7,release_date:'2030-03-01',changes:'试点示例发布',verified:'模拟验收通过；此条只写入测试数据。'};
   const names=(await c.listTools()).tools.map(x=>x.name).sort();
-  assert.deepEqual(names,['approve_followup','list_alerts','list_gfs_portfolio','list_opportunities','list_ops_work','list_playbook','list_site_work','note_followup','propose_followup','propose_lesson','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release','reject_followup','submit_growth']);
+  assert.deepEqual(names,['approve_followup','list_alerts','list_gfs_portfolio','list_lesson_candidates','list_opportunities','list_ops_work','list_playbook','list_site_work','note_followup','propose_followup','propose_lesson','read_gfs_portfolio_site','read_site_series','read_site_snapshot','record_site_release','reject_followup','review_lesson','submit_growth']);
 
   await t.test('snapshot read returns unconfigured data sources without treating them as zero',async()=>{
     const input={site:'irmaacalc.xyz',start_date:'2026-11-18',end_date:'2026-12-15'};
@@ -222,5 +222,35 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
     await c.close();await stop();await start();c=await startupClient();
     const retry=await call('record_site_release',v);
     assert.equal(retry.structuredContent.entry_id,releaseId);assert.equal(retry.structuredContent.duplicate,true);
+  });
+  await t.test('lessons peer review: propose -> list_lesson_candidates -> reject self -> 1 peer confirm -> list_playbook',async()=>{
+    const prop=await call('propose_lesson',{
+      site:v.site,key:'mcp-peer-lesson-1',title:'只读排查不挂发布闸门',
+      when:'创建只读 GEO 或收录排查任务时',
+      action:'在验收标准中明确标出仅只读排查不改站',
+      why:'避免误触发发布前评审闸门造成任务积压',
+      source_url:'https://developers.google.com/search/docs/fundamentals/seo-starter-guide',
+    });
+    assert.ok(!prop.isError,JSON.stringify(prop));
+    const lid=prop.structuredContent.id;
+    assert.equal(prop.structuredContent.status,'candidate');
+    const cands=(await call('list_lesson_candidates',{site:v.site})).structuredContent;
+    assert.ok(cands.items.some(x=>x.id===lid));
+    // 自审被拒（主令牌 by=主令牌）
+    assert.equal((await call('review_lesson',{lesson_id:lid,action:'confirm',key:'rev-self',reason:'尝试自己审核自己'})).isError,true);
+    // 冒充站长被拒
+    assert.equal((await call('review_lesson',{lesson_id:lid,action:'confirm',key:'rev-owner',by:'我',reason:'冒充站长审核'})).isError,true);
+    // 独立同伴 1 位确认即生效
+    const ok=await call('review_lesson',{lesson_id:lid,action:'confirm',key:'rev-peer-1',by:'蓝墩儿',reason:'已核对官方文档，口径准确无误'});
+    assert.ok(!ok.isError,JSON.stringify(ok));
+    assert.equal(ok.structuredContent.status,'confirmed');
+    assert.equal(ok.structuredContent.reviewed_by,'蓝墩儿');
+    assert.equal(ok.structuredContent.duplicate,false);
+    // 同 key 重试幂等
+    const dup=await call('review_lesson',{lesson_id:lid,action:'confirm',key:'rev-peer-1',by:'蓝墩儿',reason:'已核对官方文档，口径准确无误'});
+    assert.equal(dup.structuredContent.duplicate,true);
+    // 立刻进入 Playbook
+    const pb=(await call('list_playbook',{site:v.site})).structuredContent;
+    assert.ok(pb.items.some(x=>x.id===lid && x.reviewed_by==='蓝墩儿'));
   });
 });

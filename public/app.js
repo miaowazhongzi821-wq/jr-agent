@@ -2178,7 +2178,7 @@ function paintTodoPage(o = state.overview) {
 const lessonPending = (o) => (o?.lessons ? (o.lessons.candidate || 0) + (o.lessons.doubted || 0) : 0);
 const LS_PAGE = 30;
 const LS_KINDS = [['pitfall', 'var(--cc2)'], ['playbook', 'var(--cc1)'], ['habit', 'var(--cc7)']];
-const LS_SECS = [['review', '等你过目'], ['confirmed', '确认的'], ['old', '过时和划掉']];
+const LS_SECS = [['review', '待同伴互审'], ['confirmed', '确认的'], ['old', '过时和划掉']];
 
 function lessonCard(l, d) {
   const chips = [
@@ -2203,7 +2203,10 @@ function lessonCard(l, d) {
   const extLink = l.source_url && /^https?:\/\//i.test(l.source_url)
     ? `<a href="${esc(l.source_url)}" target="_blank" rel="noopener noreferrer">${esc(l.source_url)}</a>`
     : '';
-  const extInfo = (l.external || l.source_url || l.stop) ? `<div class="ls-ext-meta">${l.external ? '<span class="tchip">外部提交 · 需人工确认</span>' : ''}${l.by ? `<span>提交者：${esc(SOURCE[l.by] || l.by)}</span>` : ''}${extLink ? `<span>来源：${extLink}</span>` : ''}</div>${l.stop ? `<div class="ls-stop-box"><b>停止条件：</b>${esc(l.stop)}</div>` : ''}` : '';
+  const peerRev = l.reviewed_by
+    ? `<span>审核：${esc(SOURCE[l.reviewed_by] || l.reviewed_by)}${l.review_reason ? `（${esc(l.review_reason)}）` : ''}</span>`
+    : '';
+  const extInfo = (l.external || l.source_url || l.stop || peerRev) ? `<div class="ls-ext-meta">${l.external ? `<span class="tchip">${l.status === 'confirmed' ? '外部提交 · 已互审确认' : '外部提交 · 待同伴互审'}</span>` : ''}${l.by ? `<span>提交者：${esc(SOURCE[l.by] || l.by)}</span>` : ''}${peerRev}${extLink ? `<span>来源：${extLink}</span>` : ''}</div>${l.stop ? `<div class="ls-stop-box"><b>停止条件：</b>${esc(l.stop)}</div>` : ''}` : '';
   // 收起时一行：标题、小标签，下面一行“怎么做”；点开才看什么情况、因为、出处
   return `<article class="ls-card" data-lesson="${esc(l.id)}">
     <details class="ls-fold">
@@ -2265,9 +2268,9 @@ function paintLessons() {
   const tiles = kbTiles([
     { label: '全部', value: kbN(live.length), unit: '条', sub: LS_KINDS.map(([k]) => `${esc(d.kinds[k])} <b>${live.filter((l) => l.kind === k).length}</b>`).join(' · '),
       mix: LS_KINDS.map(([k, c]) => ({ v: live.filter((l) => l.kind === k).length, c, name: d.kinds[k] })) },
-    tile('confirmed', { label: '确认的', value: kbN(n.confirmed), unit: '条', sub: 'agent 接活时优先带上' }),
-    tile('review', { label: '等你过目', value: kbN(groups.review.length), unit: '条', tone: groups.review.length ? 'now' : 'dim', sub: '没确认的每次最多带 2 条' }),
-    tile('review', { label: '被说不对', value: kbN(n.doubted), unit: '条', tone: n.doubted ? 'over' : 'dim', sub: n.doubted ? '在“等你过目”最前面' : '没有', on: false }),
+    tile('confirmed', { label: '确认的', value: kbN(n.confirmed), unit: '条', sub: '同伴互审或站长确认，接活优先带上' }),
+    tile('review', { label: '待同伴互审', value: kbN(groups.review.length), unit: '条', tone: groups.review.length ? 'now' : 'dim', sub: '1 位独立 Agent 核验通过即生效' }),
+    tile('review', { label: '被说不对', value: kbN(n.doubted), unit: '条', tone: n.doubted ? 'over' : 'dim', sub: n.doubted ? '在“待同伴互审”最前面' : '没有', on: false }),
     { label: '用上过', value: kbN(used), unit: '次', sub: `${usedBy} 条用上过` },
   ], { hero: true });
 
@@ -2306,9 +2309,9 @@ function paintLessons() {
     : '<div class="kb-empty">这一组没有</div>';
 
   const lede = !d.lessons.length
-    ? '还没有经验。待办与运营日志不会自动成为知识；Agent 通过 propose_lesson 提交候选，确认后才进入手册。'
-    : `确认的 <b>${n.confirmed}</b> 条${groups.review.length ? `，<b>${kbN(groups.review.length)}</b> 条等你过目` : ''}${n.doubted ? `，<b class="over">${n.doubted}</b> 条被说不对` : ''}。`;
-  view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>知识中心</h1></div><p class="lede" title="确认的 agent 接活时优先带上；没确认的也会带，但外部提交的候选必须人工确认后才生效。">${lede}</p></div>
+    ? '还没有经验。待办与运营日志不会自动成为知识；Agent 通过 propose_lesson 提交候选，由 1 位非提交者 Agent 核验通过后自动进入手册。'
+    : `确认的 <b>${n.confirmed}</b> 条${groups.review.length ? `，<b>${kbN(groups.review.length)}</b> 条待同伴互审` : ''}${n.doubted ? `，<b class="over">${n.doubted}</b> 条被说不对` : ''}（1 位独立 Agent 互审通过即生效，无需人工逐条确认）。`;
+  view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>知识中心</h1></div><p class="lede" title="Agent 提交的候选经验由 1 位独立同伴通过 review_lesson 核验后自动生效，站长可随时覆写。">${lede}</p></div>
     <div class="inf-knowledge-bar"><a class="btn small" href="#/sop">查看 SOP</a>${state.overview?.setup?.gfsWorkspace ? '<a class="btn small" href="#/team">Muse 学习与提示词</a>' : ''}</div>
     <div class="ls-board">
       <div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div>

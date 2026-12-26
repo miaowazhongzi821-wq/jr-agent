@@ -26,9 +26,56 @@ export const LESSON_STATUS_CN = { candidate: '候选', confirmed: '确认', doub
 // 带进提示词的只有这两种；有疑问的等你复核，过时的、划掉的不再带
 const ACTIVE = new Set(['candidate', 'confirmed']);
 // tags 不存：每次按文字现算，词表改了旧卡也跟着变
-const ORDER = ['id', 'title', 'kind', 'status', 'when', 'do', 'why', 'stop', 'source_url', 'ext_key', 'external', 'projects', 'sources', 'by', 'used_in', 'wrong_in',
+const ORDER = ['id', 'title', 'kind', 'status', 'when', 'do', 'why', 'stop', 'source_url', 'ext_key', 'external', 'projects', 'sources', 'by', 'proposed_by', 'reviewed_by', 'review_reason', 'review_op', 'used_in', 'wrong_in',
   'created_at', 'updated_at', 'confirmed_at', 'last_seen_at', 'last_used_at', 'log'];
 const LOG_MAX = 40;
+
+const ACTOR_ALIASES = new Map([
+  ['huangdou', 'huangdou'],
+  ['黄豆儿', 'huangdou'],
+  ['黄豆', 'huangdou'],
+  ['muse 1', 'huangdou'],
+  ['muse1', 'huangdou'],
+  ['landun', 'landun'],
+  ['蓝墩儿', 'landun'],
+  ['蓝墩', 'landun'],
+  ['muse 2', 'landun'],
+  ['muse2', 'landun'],
+  ['dun', 'dun'],
+  ['dot', 'dun'],
+  ['antigravity', 'antigravity'],
+  ['agy', 'antigravity'],
+]);
+
+/** 归一化 Agent 身份标识（兼容历史经验卡仅存中文名，防止同人不同别名自审） */
+export function resolveLessonActorKey(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s || s === '我' || /^owner$/i.test(s) || s === '站长') return null;
+  const lower = s.toLowerCase();
+  if (ACTOR_ALIASES.has(lower)) return ACTOR_ALIASES.get(lower);
+  if (/^agent_[0-9a-f]{12,16}$/i.test(s)) return lower;
+  return null;
+}
+
+function sameLessonActor(proposerRaw, proposerKeyRaw, reviewerName, reviewerKey) {
+  const pKey = resolveLessonActorKey(proposerKeyRaw) || resolveLessonActorKey(proposerRaw);
+  const rKey = resolveLessonActorKey(reviewerKey) || resolveLessonActorKey(reviewerName);
+  if (pKey && rKey) return pKey === rKey;
+  const pNorm = String(proposerKeyRaw || proposerRaw || '').trim().toLowerCase();
+  const rNorm = String(reviewerKey || reviewerName || '').trim().toLowerCase();
+  return Boolean(pNorm && rNorm && pNorm === rNorm);
+}
+
+export function canPeerReviewLesson(l, { actorKey = null, actorName = null } = {}) {
+  if (!l || (l.status !== 'candidate' && l.status !== 'doubted')) return false;
+  const effectiveKey = resolveLessonActorKey(actorKey) || resolveLessonActorKey(actorName);
+  const effectiveName = String(actorName || actorKey || '').trim();
+  if (!effectiveKey && (!effectiveName || effectiveName === '我' || /^owner$/i.test(effectiveName) || effectiveName === '站长')) {
+    return false;
+  }
+  return !sameLessonActor(l.by, l.proposed_by, effectiveName, effectiveKey);
+}
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const clean = (v, n) => {
@@ -125,6 +172,10 @@ export function createLesson(fields, { by = '我', what = '新建', now = new Da
     projects: [...new Set(fields.projects || [])],
     sources: [...new Set(fields.sources || [])],
     by: fields.by || by,
+    ...(fields.proposed_by ? { proposed_by: String(fields.proposed_by).trim() } : {}),
+    ...(fields.reviewed_by ? { reviewed_by: String(fields.reviewed_by).trim() } : {}),
+    ...(fields.review_reason ? { review_reason: clean(fields.review_reason, 300) } : {}),
+    ...(fields.review_op ? { review_op: String(fields.review_op).trim() } : {}),
     used_in: [],
     wrong_in: [],
     created_at: fields.created_at || localIso(now),
@@ -384,18 +435,87 @@ export function applyLessons(entry, { proposals = [], now = new Date(), text, pr
   return out;
 }
 
-// ---------- 你来过目：确认、改、划掉 ----------
+// ---------- 经验审核：站长覆写 + 同伴 1 位独立互审（禁自批） ----------
 
-export function reviewLesson(id, { action, by = '我', now = new Date() } = {}) {
+export function reviewLesson(id, { action, by = '我', reason = null, now = new Date() } = {}) {
   const to = { confirm: 'confirmed', reject: 'rejected', stale: 'stale', reopen: 'candidate' }[action];
   if (!to) throw bad('只能确认（confirm）、划掉（reject）、标过时（stale）或放回候选（reopen）');
+  const cleanReason = reason ? clean(reason, 300) : null;
   return updateLesson(id, (l) => {
     l.status = to;
     if (to === 'confirmed') {
       l.confirmed_at = localIso(now);
-      l.wrong_in = []; // 你复核过了，以前说它不对的那几次不再算
+      l.wrong_in = []; // 复核过了，以前说它不对的那几次不再算
     }
-  }, { by, what: { confirm: '确认了', reject: '划掉了', stale: '标成过时', reopen: '放回候选' }[action], now });
+    if (to === 'candidate') {
+      delete l.reviewed_by;
+      delete l.review_reason;
+      delete l.review_op;
+    } else {
+      l.reviewed_by = by;
+      if (cleanReason) l.review_reason = cleanReason;
+    }
+  }, { by, what: `${{ confirm: '确认了', reject: '划掉了', stale: '标成过时', reopen: '放回候选' }[action]}${cleanReason ? `：${cleanReason.slice(0, 160)}` : ''}`, now });
+}
+
+const PEER_REVIEW_ACTIONS = { confirm: 'confirmed', reject: 'rejected', stale: 'stale' };
+const peerReviewDigest = (action, opKey, reason, by) => {
+  const h = crypto.createHash('sha256').update(JSON.stringify([action, reason, by])).digest('hex').slice(0, 24);
+  return `${action}:${opKey}:${h}`;
+};
+
+/**
+ * 同伴独立互审外部/候选经验：1 位非提交者 Agent 核验通过即直接转 confirmed（立即可进 Playbook），
+ * 强制禁止自批、必填理由、按 opKey 幂等。
+ */
+export function reviewLessonPeer(id, { action, reason, by, reviewerKey = null, opKey, now = new Date() } = {}) {
+  const to = PEER_REVIEW_ACTIONS[action];
+  if (!to) throw bad('同伴审核只能选择 confirm（确认）、reject（划掉）或 stale（过时）');
+  const key = typeof opKey === 'string' ? opKey.trim() : '';
+  if (!EXT_KEY_RE.test(key)) throw bad('Invalid key (must match /^[a-zA-Z0-9._:-]{1,90}$/).');
+  const reviewer = String(by || '').trim().slice(0, 60);
+  if (!reviewer || reviewer === '我' || /^owner$/i.test(reviewer) || reviewer === '站长') {
+    throw bad('Agent review must record a non-owner agent reviewer.', 400);
+  }
+  const normalizedReviewerKey = resolveLessonActorKey(reviewerKey) || resolveLessonActorKey(reviewer);
+  if (reviewerKey && (/^owner$/i.test(String(reviewerKey).trim()) || String(reviewerKey).trim() === '我')) {
+    throw bad('Agent review must record a non-owner agent reviewer.', 400);
+  }
+  const cleanReason = clean(reason, 300);
+  if (!cleanReason || cleanReason.length < 4) {
+    throw bad('reason must be 4..300 characters.');
+  }
+  const sig = peerReviewDigest(action, key, cleanReason, reviewer);
+  const keyPrefix = `${action}:${key}:`;
+
+  return withFileLock(lessonPath(id), `同伴审核经验 ${id}`, () => {
+    const l = readLesson(id);
+    if (sameLessonActor(l.by, l.proposed_by, reviewer, normalizedReviewerKey)) {
+      throw bad('Proposer cannot review their own lesson.', 403);
+    }
+    if (l.review_op && l.review_op.startsWith(keyPrefix)) {
+      if (l.review_op !== sig) throw bad('Operation key already used with a different review.', 409);
+      return { lesson: l, duplicate: true };
+    }
+    if (l.status !== 'candidate' && l.status !== 'doubted') {
+      if (l.status === to) {
+        return { lesson: l, duplicate: true };
+      }
+      throw bad(`Lesson is already settled as ${l.status}.`, 409);
+    }
+    l.status = to;
+    if (to === 'confirmed') {
+      l.confirmed_at = localIso(now);
+      l.wrong_in = [];
+    }
+    l.reviewed_by = reviewer;
+    l.review_reason = cleanReason;
+    l.review_op = sig;
+    l.updated_at = localIso(now);
+    pushLog(l, reviewer, `同伴${{ confirm: '确认', reject: '划掉', stale: '标过时' }[action]}：${cleanReason.slice(0, 160)}`, now);
+    writeAtomic(lessonPath(id), toFile(l));
+    return { lesson: l, duplicate: false };
+  });
 }
 
 export function editLesson(id, fields, { by = '我', now = new Date() } = {}) {
@@ -654,9 +774,9 @@ const normCmp = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 /**
  * Create (or idempotently replay) an externally proposed lesson.
- * Always enters as status='candidate', external=true, and NEVER auto-promotes.
+ * Enters as status='candidate', external=true; 1 independent peer agent (non-proposer) can confirm via reviewLessonPeer.
  */
-export function proposeExternalLesson({ site, key, title, when, action, why, source_url, stop, by = 'agent', now = new Date() } = {}) {
+export function proposeExternalLesson({ site, key, title, when, action, why, source_url, stop, by = 'agent', proposedBy = null, now = new Date() } = {}) {
   const extKey = typeof key === 'string' ? key.trim() : '';
   if (!EXT_KEY_RE.test(extKey)) throw bad('Invalid key (must match /^[a-zA-Z0-9._:-]{1,90}$/).');
   const requireText = (v, field, max) => {
@@ -713,6 +833,7 @@ export function proposeExternalLesson({ site, key, title, when, action, why, sou
       projects,
       sources: [],
       by: actor,
+      ...(proposedBy ? { proposed_by: String(proposedBy).trim() } : (resolveLessonActorKey(actor) ? { proposed_by: resolveLessonActorKey(actor) } : {})),
       notes: `外部来源：${cleanUrl}`,
     }, { by: actor, what: '外部提议候选经验', now });
     return { lesson, duplicate: false };

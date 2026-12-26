@@ -76,8 +76,13 @@ const DEFAULT_SHIFT_TIME = {
   owner: '09:00:00+08:00',
 };
 
-// 先剔除否定式约束与非执行态限定（如“不付款”“不买付费档”“无需登录”“发布另行批准”“仅研究”），再检测是否确需站长介入
-const NEGATED_CONSTRAINT_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需|再|准|可|允许|购买|买)?\s*(?:买|购买)?\s*(?:付费档?|付款|买链|充值|收费|互链|登录|扫码|授权|改站|发布|上线|删站|迁移生产)/gi;
+// 先剔除否定式约束与非执行态限定（如“不付款”“不买付费位”“不真实付款”“严禁付费买链”“无需登录”“发布另行批准”“仅研究”），再检测是否确需站长介入
+const NEGATED_CONSTRAINT_RE = /(?:不|无|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需|再|准|可|允许|购买|买|选|做|走)?\s*(?:买|购买|选|真实)?\s*(?:付费买链|付费[位档]|付费推广|付费加速|付费|付款|买链|充值|收费|互链|账号密码|账号|登录|扫码|授权|改站|发布|上线|删站|迁移生产)/gi;
+const ZERO_NO_ACTION_SLASH_RE = /(?:零|无|不)(?:线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信|TDH|AdSense)(?:\s*\/\s*(?:线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信|TDH|AdSense))+(?=$|[\s。；;，,、）)])/gi;
+const ZERO_NO_ACTION_SINGLE_RE = /(?:零|无|不)(?:线上改动|改站|代码改动|真实付款|发布|上线|部署|付款)(?=$|[\s。；;，,、）)])/gi;
+const ANALYTICAL_PAID_OBJECT_RE = /付费(?:墙|需求|转化|漏斗|事件|卡点|占比|路径|率|意愿|意愿度|到注册|曝光|下载入口|差异|方案|模式|门槛|体验)/gi;
+const PAID_ACTION_CONTEXT_RE = /(?:购买|买|开通|充值|续费|支付|付款|完成|办理|付费\$|\$\s*\d|¥\s*\d)[^。；\n]{0,10}付费(?:墙|需求|转化|漏斗|事件|卡点|下载入口|方案)/i;
+const CONDITIONAL_FUTURE_PROPOSAL_RE = /(?:若|如果)[^。；\n]{0,45}再提案[^。；\n]{0,50}/gi;
 const DEFERRED_RELEASE_RE = /(?:发布|上线|改站|改代码|改配置|部署|推送|发邮件|邮件|提交|付费)\s*(?:需|要|请|应|则|一律|均)?\s*(?:另行|单独|再|重新)\s*(?:批准|审批|申请|确认|提案)/gi;
 const READONLY_CRAWLER_TOKEN_RE = /(?:robots(?:\.txt)?|爬虫|crawler|user[- ]?agent|ua|四类|各类)[^。；，,;、\n]{0,16}\btoken\b|\btoken\b[^。；，,;、\n]{0,12}(?:allow|disallow|未命名|爬虫|crawler|robots)/gi;
 const HARD_OWNER_OP_RE = /本人(验证|登录|操作|确认|拍板)|扫码登录|人机验证|CAPTCHA|2FA|二次验证|Google\s*登录|账号密码|(?<!不|非|免)付款|(?<!不|非|免)付费(?!\s*(?:档则|档就|档就跳|要求就跳))|买链|充[值费]|授权(?!范围)|OAuth|密钥|API\s*Key|Access\s*Token|Auth\s*Token|Session\s*Token|Bearer\s*Token|Cookie|删站|迁移生产|不可逆/i;
@@ -143,15 +148,22 @@ export function formatBjTime(raw) {
   return `${map.year}-${map.month}-${map.day} ${hh}:${map.minute}`;
 }
 
-const NEGATED_LIST_RE = /(?:禁止|严禁|不得|勿|不准|不可)\s*(?:进行|执行|做|买|购买)?\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站)(?:\s*[、，,/]\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站))+/gi;
+const NEGATED_LIST_RE = /(?:禁止|严禁|不得|勿|不准|不可)\s*(?:进行|执行|做|买|购买|选)?\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付费买链|付费[位档]|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站)(?:\s*[、，,/]\s*(?:重投|重复提交|提交|登录|扫码|发信|发邮件|付费买链|付费[位档]|付款|付费|买链|充值|收费|互链|授权|改站|发布|上线|删站))+/gi;
 
-function stripNonActionClauses(raw) {
-  return String(raw || '')
+function stripNonActionClauses(raw, { stripAnalyticalPaid = false } = {}) {
+  let s = String(raw || '')
     .replace(DEFERRED_RELEASE_RE, ' ')
     .replace(CONDITIONAL_PAID_SKIP_RE, ' ')
+    .replace(CONDITIONAL_FUTURE_PROPOSAL_RE, ' ')
     .replace(READONLY_CRAWLER_TOKEN_RE, ' ')
+    .replace(ZERO_NO_ACTION_SLASH_RE, ' ')
+    .replace(ZERO_NO_ACTION_SINGLE_RE, ' ')
     .replace(NEGATED_LIST_RE, ' ')
     .replace(NEGATED_CONSTRAINT_RE, ' ');
+  if (stripAnalyticalPaid && !PAID_ACTION_CONTEXT_RE.test(s)) {
+    s = s.replace(ANALYTICAL_PAID_OBJECT_RE, ' ');
+  }
+  return s;
 }
 
 /** 只提取原始提案正文（截断真实 [dot-op:...] marker、旧 HTML marker 及后续补充备注，防止后加 note 改变授权级别） */
@@ -167,7 +179,7 @@ export function extractOriginalContext(rawContext) {
 }
 
 const ACTUAL_PUBLISH_ACTION_RE = /(?:正式)?(?:发布|上线|部署|推送到线上|线上发布|publish(?:ing)?\s+(?:live|changes?|the\s+site|to\s+prod)|deploy(?:ing)?\s+(?:to\s+prod|live|changes?)|go\s+live)/i;
-const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|(?:编辑|平台|人工|目录)?\s*审核后\s*上线|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
+const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|(?:编辑|平台|人工|目录)?\s*审核后\s*上线|(?:列出|列明|明确|说明|标注|评估|建议|汇报)[^。；\n]{0,18}(?:需站长确认的)?(?:发布|上线|打勾)|发布(?:项|清单|建议|计划|规划)|上线清单|launch_tick|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
 
 /** 判定是否为需要走「Dot 评审通过后再由原 Muse 发布」的真实发布任务 */
 export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
@@ -237,8 +249,19 @@ function taskFullText(t, { normalizeResearchContext = true } = {}) {
 }
 
 function textMatchesOwnerOp(t, opts = {}) {
-  const text = stripNonActionClauses(taskFullText(t, opts));
-  return HARD_OWNER_OP_RE.test(text);
+  const origRaw = extractOriginalContext(t?.context);
+  const orig = opts.normalizeResearchContext !== false
+    ? stripBenignResearchOwnerPhrases(origRaw, t)
+    : origRaw;
+  const analyticalPart = stripNonActionClauses(
+    `${t?.title || ''} ${t?.done_when || ''} ${orig}`,
+    { stripAnalyticalPaid: true },
+  );
+  const statusPart = stripNonActionClauses(
+    `${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''}`,
+    { stripAnalyticalPaid: false },
+  );
+  return HARD_OWNER_OP_RE.test(`${analyticalPart} ${statusPart}`);
 }
 
 /** 是否仅因历史调研正文中的无害短语而被旧版误判为 owner_operation */
@@ -578,9 +601,15 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     state = wait.kind === 'data' ? 'waiting_data' : 'observing';
     reason = `${WAIT_KIND_CN[wait.kind]}：${formatBjTime(wait.nextCheckAt)} 后由 ${assigneeLabel} 检查`;
   } else if (wait.kind === 'manual') {
-    state = 'manual';
-    blockCode = 'manual_wait';
-    reason = wait.event || cleanText(t?.blocked_reason, 260) || '需手动解除阻塞';
+    if (checkDue && wait.nextCheckAt && isAgentAssignee(assignee)) {
+      state = 'ready';
+      actionable = true;
+      reason = `已到约定复核时间 ${formatBjTime(wait.nextCheckAt)}，自动恢复可执行`;
+    } else {
+      state = 'manual';
+      blockCode = 'manual_wait';
+      reason = wait.event || cleanText(t?.blocked_reason, 260) || '需手动解除阻塞';
+    }
   } else if (wait.kind === 'none' && (wait.invalidCheckAt || (wait.nextCheckAt && !checkDue))) {
     state = 'observing';
     reason = wait.invalidCheckAt

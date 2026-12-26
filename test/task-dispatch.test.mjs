@@ -954,6 +954,95 @@ test('v10 推断不再持久化为显式人工锁，且支持站长受控纠错�
   assert.throws(() => convertProposalToPeer(pLegacy.id, { by: '我', now }), /不符合/);
 });
 
+test('v11 分析性付费对象/否定买链/条件后续提案不误锁站长，到期 manual_wait 自动解封，只读清单不误触发发布闸门', () => {
+  const now = new Date('2026-12-26T21:30:00+08:00');
+
+  // 1. 分析性“付费墙/付费需求/不真实付款/付费下载入口”不再误判 owner_operation
+  const tPaywall = proposeTask({
+    title: '[产品QA] frostpost付费墙曝光与seal失败复核',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    context: '核查付费墙查看事件为0、POP付费需求与付费下载入口展示是否清晰，不真实付款，无改站/发布/真实付款。',
+    done_when: '产出只读结论与单变量建议，无改站/发布/真实付款。',
+  }, { by: 'huangdou', proposedBy: 'huangdou', now });
+  const dPaywall = taskDispatch(readTask(tPaywall.id), { now });
+  assert.equal(dPaywall.approval_tier, 'peer');
+  assert.equal(dPaywall.block_code, null);
+  assert.equal(dPaywall.blocked_by, null);
+
+  // 2. “严禁付费买链”“不选付费位”“免费无登录”不再残留买链/付费误判
+  const tDirs = proposeTask({
+    title: '[GFS上线清单] 导航站外链核查与dirs收口',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    context: '只走免费无登录表单，不选付费位，严禁付费买链，不互链。',
+    done_when: '输出外链现状表与免费目录候选清单（严禁付费买链），列明需站长确认的发布/打勾项。',
+  }, { by: 'antigravity', proposedBy: 'antigravity', now });
+  const dDirs = taskDispatch(readTask(tDirs.id), { now });
+  assert.equal(dDirs.approval_tier, 'peer');
+  assert.equal(dDirs.publish_required, false);
+
+  // 3. 条件性后续提案（“若连续曝光<10再提案(需站长账号截图或授权)”）不锁当前只读复测
+  const tCond = proposeTask({
+    title: '[流量异动] longrest GSC展示近零只读复测',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    done_when: '只读复测并横向对照；若连续结算日曝光仍<10，再提案GSC索引只读深挖(需站长账号截图或授权)。无改站/发布/TDH/AdSense。',
+  }, { by: 'huangdou', proposedBy: 'huangdou', now });
+  const dCond = taskDispatch(readTask(tCond.id), { now });
+  assert.equal(dCond.approval_tier, 'peer');
+
+  // 4. wait_kind=manual 且已过 next_check_at（且无 blocked_by=owner / status=blocked）自动恢复可执行
+  const tManualDue = createTask({
+    title: '同行外链候选：GameHub 免费收录复核',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    wait_kind: 'manual',
+    next_check_at: '2026-12-26T03:10:00+08:00',
+    done_when: '站内查重后走免费队列提交并记录 URL',
+  }, { by: 'landun', now });
+  const dManualDue = taskDispatch(tManualDue, { now });
+  assert.equal(dManualDue.state, 'ready');
+  assert.equal(dManualDue.actionable, true);
+  assert.equal(dManualDue.block_code, null);
+
+  // 未到期的 manual_wait 或显式 blocked_by=owner 仍保持阻塞
+  const tManualFuture = createTask({
+    title: '同行外链候选：未到复核时间',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'landun',
+    wait_kind: 'manual',
+    next_check_at: '2026-12-27T03:10:00+08:00',
+    done_when: '到点复核',
+  }, { by: 'landun', now });
+  assert.equal(taskDispatch(tManualFuture, { now }).state, 'manual');
+
+  // 5. setTask 支持管理员清除历史 owner_required 与误挂 pending publish_review
+  const tStuck = createTask({
+    title: '[GFS上线清单] jepa.click GEO调研',
+    project: 'Alpha Calc',
+    kind: 'check',
+    executor: 'agent',
+    assignee: 'huangdou',
+    owner_required: true,
+    publish_required: true,
+    done_when: '输出 GEO 调研报告并列明需站长确认的发布/打勾项',
+  }, { by: 'antigravity', now });
+  const cleaned = setTask(tStuck.id, { owner_required: false, publish_required: false }, { by: '我', now });
+  assert.equal(cleaned.owner_required, undefined);
+  assert.equal(cleaned.publish_required, false);
+  const dCleaned = taskDispatch(cleaned, { now });
+  assert.equal(dCleaned.state, 'ready');
+  assert.equal(dCleaned.publish_required, false);
+});
+
 test.after(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });

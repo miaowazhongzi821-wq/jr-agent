@@ -109,12 +109,12 @@ test('MCP 服务：只读令牌看不到写工具，可写与主令牌全工具'
     finally { await c.close(); }
   };
   const writeTools = ['approve_followup', 'note_followup', 'propose_followup', 'propose_lesson',
-    'record_ops_release', 'record_ops_result', 'record_site_release', 'reject_followup', 'submit_growth'];
-  const contributeAllowed = ['list_playbook', 'note_followup', 'propose_followup', 'propose_lesson', 'submit_growth'];
+    'record_ops_release', 'record_ops_result', 'record_site_release', 'reject_followup', 'review_lesson', 'submit_growth'];
+  const contributeAllowed = ['list_lesson_candidates', 'list_playbook', 'note_followup', 'propose_followup', 'propose_lesson', 'review_lesson', 'submit_growth'];
   const contributeDenied = ['approve_followup', 'record_ops_release', 'record_ops_result', 'record_site_release', 'reject_followup'];
 
   const roTools = await toolsFor(ro.token);
-  assert.ok(roTools.includes('list_ops_work') && roTools.includes('list_site_work') && roTools.includes('list_playbook'));
+  assert.ok(roTools.includes('list_ops_work') && roTools.includes('list_site_work') && roTools.includes('list_playbook') && roTools.includes('list_lesson_candidates'));
   assert.deepEqual(roTools.filter(n => writeTools.includes(n)), []);
 
   const ctTools = await toolsFor(ct.token);
@@ -450,4 +450,118 @@ test('独立授权策略：自定义 Agent、Bearer/URL 同权、在线改权实
     assert.ok(!JSON.stringify(r).includes('badact1'));
     assert.ok(!JSON.stringify(r).includes('should fail'));
   }
+});
+
+test('MCP 服务：知识中心 1 位独立同伴全自动互审（禁自审、确认后直入 Playbook、老令牌兼容）', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'inf-mcp-lesson-review-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const env = { JOT_DATA: dir };
+
+  // 模拟线上既有托管令牌（仅有 lessons.read + lessons.propose，无需手改配置即拥有 review_lesson）
+  const hdTok = createMcpToken({
+    name: '黄豆儿',
+    agentKey: 'huangdou',
+    transport: 'bearer',
+    capabilities: ['lessons.read', 'lessons.propose'],
+  }, env);
+  const ldTok = createMcpToken({
+    name: '蓝墩儿',
+    agentKey: 'landun',
+    transport: 'bearer',
+    capabilities: ['lessons.read', 'lessons.review'],
+  }, env);
+  const roTok = createMcpToken({
+    name: '只读',
+    agentKey: 'dun',
+    transport: 'bearer',
+    capabilities: ['lessons.read'],
+  }, env);
+
+  const sock = net.createServer();
+  await new Promise((resolve, reject) => { sock.once('error', reject); sock.listen(0, '127.0.0.1', resolve); });
+  const { port } = sock.address();
+  await new Promise(resolve => sock.close(resolve));
+  const baseUrl = `http://127.0.0.1:${port}/mcp`;
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
+    env: { ...process.env, JOT_DATA: dir, DOT_MCP_PORT: String(port) },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  t.after(async () => { if (child.exitCode === null) { const e = once(child, 'exit'); child.kill(); await e; } });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Server not ready')), 7000);
+    child.stderr.on('data', b => { if (b.toString().includes('pilot ready')) { clearTimeout(timer); resolve(); } });
+    child.once('exit', code => { clearTimeout(timer); reject(new Error('Server exited ' + code)); });
+  });
+
+  const connect = async (token, name) => {
+    const c = new Client({ name, version: '1.0.0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(baseUrl), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }));
+    t.after(async () => { await c.close().catch(() => {}); });
+    return c;
+  };
+  const hd = await connect(hdTok.token, 'hd');
+  const ld = await connect(ldTok.token, 'ld');
+  const ro = await connect(roTok.token, 'ro');
+
+  // 只读令牌能看候选但拿不到 review_lesson
+  const roNames = (await ro.listTools()).tools.map(x => x.name).sort();
+  assert.deepEqual(roNames, ['list_lesson_candidates', 'list_playbook']);
+
+  // 黄豆儿提交外部候选经验
+  const prop = await hd.callTool({
+    name: 'propose_lesson',
+    arguments: {
+      key: 'peer-rev-demo-1',
+      title: '跨年不人为刷发布日期',
+      when: '跨年更新页面标题或元数据时',
+      action: '仅在正文有实质性新内容时再更新 dateModified 与 lastmod',
+      why: 'Google 文档明示无实质变更刷日期会降低日期信号可信度',
+      source_url: 'https://developers.google.com/search/docs/appearance/publication-dates',
+    },
+  });
+  assert.equal(prop.isError, undefined);
+  const propData = JSON.parse(prop.content[0].text);
+  assert.equal(propData.status, 'candidate');
+
+  // 黄豆儿看候选列表：can_review=false，尝试自审被拒绝
+  const hdCand = JSON.parse((await hd.callTool({ name: 'list_lesson_candidates', arguments: {} })).content[0].text);
+  assert.equal(hdCand.items.length, 1);
+  assert.equal(hdCand.items[0].can_review, false);
+  const selfRev = await hd.callTool({
+    name: 'review_lesson',
+    arguments: { lesson_id: propData.id, action: 'confirm', key: 'self-1', reason: '尝试自己通过自己的候选' },
+  });
+  assert.equal(selfRev.isError, true);
+
+  // 蓝墩儿看候选列表：can_review=true，核验通过后 1 位即直接转 confirmed 并立即可见于 list_playbook
+  const ldCand = JSON.parse((await ld.callTool({ name: 'list_lesson_candidates', arguments: { reviewable_only: true } })).content[0].text);
+  assert.equal(ldCand.items.length, 1);
+  assert.equal(ldCand.items[0].id, propData.id);
+  assert.equal(ldCand.items[0].can_review, true);
+
+  const okRev = await ld.callTool({
+    name: 'review_lesson',
+    arguments: { lesson_id: propData.id, action: 'confirm', key: 'ld-ok-1', reason: '已核对 Google 官方文档，规则准确无误' },
+  });
+  assert.equal(okRev.isError, undefined);
+  const okData = JSON.parse(okRev.content[0].text);
+  assert.equal(okData.status, 'confirmed');
+  assert.equal(okData.reviewed_by, '蓝墩儿');
+  assert.equal(okData.duplicate, false);
+
+  // 同 key 重试幂等
+  const dupRev = await ld.callTool({
+    name: 'review_lesson',
+    arguments: { lesson_id: propData.id, action: 'confirm', key: 'ld-ok-1', reason: '已核对 Google 官方文档，规则准确无误' },
+  });
+  assert.equal(dupRev.isError, undefined);
+  assert.equal(JSON.parse(dupRev.content[0].text).duplicate, true);
+
+  // 已立即进入 Playbook
+  const pb = JSON.parse((await ro.callTool({ name: 'list_playbook', arguments: {} })).content[0].text);
+  assert.equal(pb.items.length, 1);
+  assert.equal(pb.items[0].id, propData.id);
+  assert.equal(pb.items[0].reviewed_by, '蓝墩儿');
 });

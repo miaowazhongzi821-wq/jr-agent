@@ -272,3 +272,89 @@ test('页面接口：列出经验和数量，确认、改字都能存', async (t
   assert.equal((await (await patch({ fields: { title: '升级 Better Auth 先删回跳兼容' } })).json()).title, '升级 Better Auth 先删回跳兼容');
   assert.equal((await patch({ fields: { do: '' } })).status, 400);
 });
+
+test('同伴互审：1 位独立非提交者通过即确认生效，兼容中文别名防自审，支持幂等与划掉', () => {
+  const { lesson } = L.proposeExternalLesson({
+    site: 'shopapp',
+    key: 'ext-peer-1',
+    title: '外链目录先核 noindex',
+    when: '复检新上线外链目录页时',
+    action: '先查响应头 X-Robots-Tag 是否含 noindex，再决定是否计入收录外链',
+    why: '部分目录页返回 200 但带 X-Robots-Tag: noindex',
+    source_url: 'https://example.com/seo-guide',
+    by: '黄豆儿',
+  });
+  assert.equal(lesson.status, 'candidate');
+  assert.equal(lesson.proposed_by, 'huangdou');
+  assert.equal(L.canPeerReviewLesson(lesson, { actorKey: 'huangdou', actorName: '黄豆儿' }), false);
+  assert.equal(L.canPeerReviewLesson(lesson, { actorKey: 'landun', actorName: '蓝墩儿' }), true);
+
+  // 同人用不同别名也不允许自审
+  assert.throws(() => L.reviewLessonPeer(lesson.id, {
+    action: 'confirm',
+    reason: '尝试用英文键自审',
+    by: 'huangdou',
+    reviewerKey: 'huangdou',
+    opKey: 'self-op-1',
+  }), /cannot review their own lesson/i);
+
+  // 不允许冒充站长
+  assert.throws(() => L.reviewLessonPeer(lesson.id, {
+    action: 'confirm',
+    reason: '冒充站长审核',
+    by: '我',
+    opKey: 'owner-op-1',
+  }), /non-owner/i);
+
+  // 独立同伴 1 位确认即生效，并立即可被 pickLessons 选中
+  const r1 = L.reviewLessonPeer(lesson.id, {
+    action: 'confirm',
+    reason: '核验外链日志一致，规则清晰可落地',
+    by: '蓝墩儿',
+    reviewerKey: 'landun',
+    opKey: 'ld-rev-1',
+  });
+  assert.equal(r1.duplicate, false);
+  assert.equal(r1.lesson.status, 'confirmed');
+  assert.equal(r1.lesson.reviewed_by, '蓝墩儿');
+  assert.ok(L.pickLessons({ project: 'shopapp', text: '复检外链 noindex' }).some((x) => x.id === lesson.id));
+
+  // 同 opKey 同内容重试幂等；同 opKey 不同理由报 409
+  const r2 = L.reviewLessonPeer(lesson.id, {
+    action: 'confirm',
+    reason: '核验外链日志一致，规则清晰可落地',
+    by: '蓝墩儿',
+    reviewerKey: 'landun',
+    opKey: 'ld-rev-1',
+  });
+  assert.equal(r2.duplicate, true);
+  assert.throws(() => L.reviewLessonPeer(lesson.id, {
+    action: 'confirm',
+    reason: '换个完全不同的理由',
+    by: '蓝墩儿',
+    reviewerKey: 'landun',
+    opKey: 'ld-rev-1',
+  }), /different review/i);
+
+  // 另一条可被独立同伴划掉
+  const { lesson: l2 } = L.proposeExternalLesson({
+    site: 'shopapp',
+    key: 'ext-peer-2',
+    title: '无效建议示例',
+    when: '测试时',
+    action: '测试用条目',
+    why: '仅单测用',
+    source_url: 'https://example.com/bad',
+    by: '蓝墩儿',
+    proposedBy: 'landun',
+  });
+  const rej = L.reviewLessonPeer(l2.id, {
+    action: 'reject',
+    reason: '无实测证据且过于泛化，不收入手册',
+    by: 'Antigravity',
+    reviewerKey: 'antigravity',
+    opKey: 'agy-rej-1',
+  });
+  assert.equal(rej.lesson.status, 'rejected');
+  assert.equal(rej.lesson.reviewed_by, 'Antigravity');
+});

@@ -61,8 +61,9 @@ export const CAPABILITY_GROUPS = Object.freeze([
     id: 'knowledge',
     label: '经验库与运营台账',
     items: [
-      { key: 'lessons.read', label: '查看经验库', risk: 'normal', description: '读取已确认的 Playbook 经验卡' },
-      { key: 'lessons.propose', label: '提交经验总结', risk: 'normal', description: '提交外部来源候选经验（需站长确认）' },
+      { key: 'lessons.read', label: '查看经验库', risk: 'normal', description: '读取已确认 Playbook 与待同伴互审的候选经验' },
+      { key: 'lessons.propose', label: '提交经验总结', risk: 'normal', description: '提交外部来源候选经验（交由其他独立 Agent 互审确认，无需站长逐条过目）' },
+      { key: 'lessons.review', label: '互审同伴经验', risk: 'normal', description: '独立核验并确认/划掉其他 Agent 提交的候选经验（禁自审，1 位独立同伴通过即生效）' },
       { key: 'growth.submit', label: '提交增长研究', risk: 'normal', description: '提交竞品分析、QA 发现或实验记录' },
       { key: 'ops.release', label: '记录站点上线摘要', risk: 'high', description: '高风险：写入站点上线验证摘要（record_site_release，仅记 inf 台账，不改生产站）' },
       { key: 'ops.record', label: '写入运营台账（需总开关）', risk: 'high', description: '高风险：写入运营结果与发布校验（record_ops_result/release，受后台总开关控制）' },
@@ -100,7 +101,7 @@ export const POLICY_PRESETS = Object.freeze([
       'sites.read', 'traffic.read', 'alerts.read',
       'keywords.read', 'keywords.discover', 'keywords.review.seo', 'keywords.review.qa',
       'tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report',
-      'lessons.read', 'lessons.propose', 'growth.submit',
+      'lessons.read', 'lessons.propose', 'lessons.review', 'growth.submit',
     ],
   },
   {
@@ -110,7 +111,7 @@ export const POLICY_PRESETS = Object.freeze([
       'sites.read', 'traffic.read', 'alerts.read',
       'keywords.read', 'keywords.review.seo',
       'tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report',
-      'lessons.read', 'lessons.propose', 'growth.submit',
+      'lessons.read', 'lessons.propose', 'lessons.review', 'growth.submit',
     ],
   },
   {
@@ -120,7 +121,7 @@ export const POLICY_PRESETS = Object.freeze([
       'sites.read', 'traffic.read', 'alerts.read',
       'keywords.read', 'keywords.review.qa',
       'tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report',
-      'lessons.read', 'lessons.propose', 'growth.submit',
+      'lessons.read', 'lessons.propose', 'lessons.review', 'growth.submit',
     ],
   },
   {
@@ -130,7 +131,7 @@ export const POLICY_PRESETS = Object.freeze([
       'sites.read', 'traffic.read', 'alerts.read',
       'keywords.read',
       'tasks.read', 'tasks.propose', 'tasks.claim', 'tasks.report',
-      'lessons.read', 'lessons.propose', 'growth.submit',
+      'lessons.read', 'lessons.propose', 'lessons.review', 'growth.submit',
     ],
   },
   {
@@ -169,12 +170,14 @@ export const TOOL_CAPABILITY_RULES = Object.freeze({
   list_alerts: ['alerts.read'],
   list_ops_work: ['tasks.read', 'sites.read', 'alerts.read'],
   list_playbook: ['lessons.read'],
+  list_lesson_candidates: ['lessons.read'],
   list_keyword_pool: ['keywords.read'],
   discover_keyword: ['keywords.discover'],
   claim_keyword: ['keywords.review.seo', 'keywords.review.qa'],
   append_keyword_evidence: ['keywords.review.seo', 'keywords.review.qa'],
   review_keyword: ['keywords.review.seo', 'keywords.review.qa'],
   propose_lesson: ['lessons.propose'],
+  review_lesson: ['lessons.review', 'lessons.propose'],
   submit_growth: ['growth.submit'],
   record_ops_result: ['ops.record'],
   record_ops_release: ['ops.record'],
@@ -259,7 +262,7 @@ export function projectLegacyPermission(permission, mappedRole = null, { allowOp
   if (role) base.push('keywords.read');
   if (permission === 'read') return base;
 
-  const contrib = [...base, 'lessons.propose', 'growth.submit', 'tasks.propose'];
+  const contrib = [...base, 'lessons.propose', 'lessons.review', 'growth.submit', 'tasks.propose'];
   if (role === 'dun') contrib.push('keywords.discover');
   if (role === 'huangdou') contrib.push('keywords.review.seo', 'tasks.claim', 'tasks.report');
   if (role === 'landun') contrib.push('keywords.review.qa', 'tasks.claim', 'tasks.report');

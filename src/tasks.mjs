@@ -486,6 +486,18 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         if (!empty && v !== 'owner') throw bad('blocked_by 只能是 owner 或空');
         patch.blocked_by = empty ? null : 'owner';
         break;
+      case 'owner_required':
+        if (empty || v === false || v === 'false') {
+          patch.owner_required = undefined;
+          patch.owner_required_source = undefined;
+          break;
+        }
+        if (v === true || v === 'true') {
+          patch.owner_required = true;
+          patch.owner_required_source = 'explicit';
+          break;
+        }
+        throw bad('owner_required 只能是 true / false');
       case 'publish_required':
         if (empty) { patch.publish_required = null; break; }
         if (typeof v === 'boolean') patch.publish_required = v;
@@ -568,6 +580,13 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
       }
     }
     Object.assign(t, patch);
+    if ('owner_required' in patch && patch.owner_required === undefined) {
+      delete t.owner_required;
+      delete t.owner_required_source;
+    }
+    if (patch.publish_required === false && t.publish_review && t.publish_review.stage === 'pending') {
+      delete t.publish_review;
+    }
     if (patch.wait_kind && patch.wait_kind !== 'reply') {
       delete t.reply_at;
       delete t.reply_evidence;
