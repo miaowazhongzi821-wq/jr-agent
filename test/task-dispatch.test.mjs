@@ -1041,6 +1041,28 @@ test('v11 分析性付费对象/否定买链/条件后续提案不误锁站长�
   const dCleaned = taskDispatch(cleaned, { now });
   assert.equal(dCleaned.state, 'ready');
   assert.equal(dCleaned.publish_required, false);
+
+  // 6. 实测线上漏网之鱼：严禁…付款、漏斗指标(注册/付款、→付款0、付费价值/边界)、禁改代码/发布/付款、AdSense cookie、不构成发布授权、付费Featured不买
+  for (const [label, ctx] of [
+    ['严禁列表含限制词', '只读重构设计任务（严禁改站、建草稿、发布、提交索引、301/410、付款或发外链）。'],
+    ['漏斗转化分析', '漏斗观察:卡在付费墙→注册/付款;300DPI PDF输出0→付款0。印刷付费价值未被触发，诊断免费/付费边界。'],
+    ['禁斜杠列表', '禁改代码/发布/付款,修复另走Dot评审。'],
+    ['AdSense隐私说明', '实测/privacy-policy 200含AdSense cookie与opt-out说明。'],
+    ['不构成发布边界', '本卡不构成发布授权;不改TDH/AdSense。'],
+    ['后缀不买说明', '免费提交(付费Featured不买);付费即时发布不买;可选付费赞助位严禁购买;其listing为付费。'],
+  ]) {
+    const c = proposeTask({
+      title: `回归测试：${label}`,
+      kind: 'check',
+      executor: 'agent',
+      assignee: 'landun',
+      context: ctx,
+      done_when: '产出只读结论，不改站。',
+    }, { by: 'huangdou', proposedBy: 'huangdou', now });
+    const d = taskDispatch(readTask(c.id), { now });
+    assert.equal(d.approval_tier, 'peer', `${label} 不应误锁站长审批`);
+    assert.equal(d.block_code, null, `${label} 不应误判阻塞`);
+  }
 });
 
 test.after(() => {

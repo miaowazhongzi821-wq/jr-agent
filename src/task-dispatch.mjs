@@ -77,10 +77,14 @@ const DEFAULT_SHIFT_TIME = {
 };
 
 // 先剔除否定式约束与非执行态限定（如“不付款”“不买付费位”“不真实付款”“严禁付费买链”“无需登录”“发布另行批准”“仅研究”），再检测是否确需站长介入
-const NEGATED_CONSTRAINT_RE = /(?:不|无|无需|不用|不必|禁止|严禁|勿|免|非)(?:要|得|需|再|准|可|允许|购买|买|选|做|走)?\s*(?:买|购买|选|真实)?\s*(?:付费买链|付费[位档]|付费推广|付费加速|付费|付款|买链|充值|收费|互链|账号密码|账号|登录|扫码|授权|改站|发布|上线|删站|迁移生产)/gi;
-const ZERO_NO_ACTION_SLASH_RE = /(?:零|无|不)(?:线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信|TDH|AdSense)(?:\s*\/\s*(?:线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信|TDH|AdSense))+(?=$|[\s。；;，,、）)])/gi;
+const NEGATED_CONSTRAINT_RE = /(?:不|无|无需|不用|不必|禁止|严禁|禁|勿|免|非)(?:要|得|需|再|准|可|允许|购买|买|选|做|走|构成)?\s*(?:买|购买|选|真实|发布)?\s*(?:付费买链|付费[位档]|付费推广|付费加速|付费|付款|买链|充值|收费|互链|账号密码|账号|登录|扫码|授权|改站|发布|上线|删站|迁移生产)/gi;
+const ZERO_NO_ACTION_SLASH_RE = /(?:零|无|不|禁)(?:改代码|线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信|TDH|AdSense)(?:\s*\/\s*(?:改代码|线上改动|改站|改动|代码改动|发布|上线|部署|真实付款|付款|付费|登录|发信|TDH|AdSense))+(?=$|[\s。；;，,、）)])/gi;
 const ZERO_NO_ACTION_SINGLE_RE = /(?:零|无|不)(?:线上改动|改站|代码改动|真实付款|发布|上线|部署|付款)(?=$|[\s。；;，,、）)])/gi;
-const ANALYTICAL_PAID_OBJECT_RE = /付费(?:墙|需求|转化|漏斗|事件|卡点|占比|路径|率|意愿|意愿度|到注册|曝光|下载入口|差异|方案|模式|门槛|体验)/gi;
+const ANALYTICAL_PAID_OBJECT_RE = /付费(?:墙|需求|转化|漏斗|事件|卡点|占比|路径|率|意愿|意愿度|到注册|曝光|下载入口|差异|方案|模式|门槛|体验|价值|边界)/gi;
+const ANALYTICAL_FUNNEL_PAY_RE = /(?:(?:注册|输出|转化)\s*[→/]\s*付款(?=\s*[\d;；，,。]|$)|付款\s*0(?=[。；;，,\s]|$))/gi;
+const ADSENSE_COOKIE_POLICY_RE = /(?:AdSense\s*cookie|cookie\s*(?:与\s*opt-out|政策|声明|说明))/gi;
+const TRAILING_NO_BUY_PAID_RE = /(?:可选)?付费(?:Featured|Spotlight|赞助位?|即时发布|推广|置顶|Pro)[^。；，,\n()（）]{0,8}(?:严禁购买|禁止购买|不买|不选|不走)|其\s*listing\s*为付费/gi;
+const BROAD_FORBID_CLAUSE_RE = /(?:严禁|禁止)[^。；\n）)]{0,40}(?:付款|付费|买链)(?:或[^。；\n）)]{0,12})?/gi;
 const PAID_ACTION_CONTEXT_RE = /(?:购买|买|开通|充值|续费|支付|付款|完成|办理|付费\$|\$\s*\d|¥\s*\d)[^。；\n]{0,10}付费(?:墙|需求|转化|漏斗|事件|卡点|下载入口|方案)/i;
 const CONDITIONAL_FUTURE_PROPOSAL_RE = /(?:若|如果)[^。；\n]{0,45}再提案[^。；\n]{0,50}/gi;
 const DEFERRED_RELEASE_RE = /(?:发布|上线|改站|改代码|改配置|部署|推送|发邮件|邮件|提交|付费)\s*(?:需|要|请|应|则|一律|均)?\s*(?:另行|单独|再|重新)\s*(?:批准|审批|申请|确认|提案)/gi;
@@ -156,12 +160,15 @@ function stripNonActionClauses(raw, { stripAnalyticalPaid = false } = {}) {
     .replace(CONDITIONAL_PAID_SKIP_RE, ' ')
     .replace(CONDITIONAL_FUTURE_PROPOSAL_RE, ' ')
     .replace(READONLY_CRAWLER_TOKEN_RE, ' ')
+    .replace(ADSENSE_COOKIE_POLICY_RE, ' ')
+    .replace(TRAILING_NO_BUY_PAID_RE, ' ')
+    .replace(BROAD_FORBID_CLAUSE_RE, ' ')
     .replace(ZERO_NO_ACTION_SLASH_RE, ' ')
     .replace(ZERO_NO_ACTION_SINGLE_RE, ' ')
     .replace(NEGATED_LIST_RE, ' ')
     .replace(NEGATED_CONSTRAINT_RE, ' ');
   if (stripAnalyticalPaid && !PAID_ACTION_CONTEXT_RE.test(s)) {
-    s = s.replace(ANALYTICAL_PAID_OBJECT_RE, ' ');
+    s = s.replace(ANALYTICAL_PAID_OBJECT_RE, ' ').replace(ANALYTICAL_FUNNEL_PAY_RE, ' ');
   }
   return s;
 }
