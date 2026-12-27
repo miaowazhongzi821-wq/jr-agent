@@ -135,3 +135,66 @@ test('未发布的遗留混合证据只进 Dot 队列，不进普通验收', () 
   assert.equal(queue([mixed], access('landun', ['tasks.approve'])).total, 0);
   assert.deepEqual(queue([mixed], access('dun', ['tasks.approve'])).items[0].my_actions, ['approve_publish', 'return_publish']);
 });
+
+test('经验随交付轮次归因：退回不加权，独立验收后记一次，撤权/换版和失败重放安全',async()=>{
+  const {dispatchTask,createTask,readTask}=await import('../../src/tasks.mjs');
+  const {readLesson,updateLesson}=await import('../../src/lessons.mjs');
+  const {settleFeedback,playbookRefs}=await import('./task-turn.mjs');
+  const site={domain:'proof.example',project:'Proof',label:'Proof'};
+  const lesson=()=>createLesson({title:'核查档案',do:'逐项对照样本',projects:[site.domain],status:'confirmed'});
+  const good=lesson(), changed=lesson();
+  const task=createTask({title:'核查档案',project:site.project,assignee:'landun',executor:'agent',review_policy:'release'});
+  const access={canRead:true,canContribute:true};
+  const submit=n=>{
+    const held=dispatchTask(task.id,'claim',{actor:'landun',opKey:`claim-${n}`,prepareLessons:t=>playbookRefs(claimPlaybook(t,site,access),site)});
+    const args={actor:'landun',opKey:`give-${n}`,claimId:held.dispatch.claim_id,evidence:`第 ${n} 版交付`,feedbackGrant:'issued',lessonFeedback:[good,changed].map(l=>({lesson_id:l.id,outcome:'used'}))};
+    const out=dispatchTask(task.id,'complete',args);
+    assert.equal(settleFeedback({task:out.task,site,opKey:args.opKey,authorized:()=>true}).applied,0);
+    assert.equal(readLesson(good.id).used_in.length,0);
+    return {reviewId:out.dispatch.review_id,args};
+  };
+  const first=submit(1);
+  const back=dispatchTask(task.id,'return',{actor:'huangdou',opKey:'back-1',reviewId:first.reviewId,reason:'补充对照样本'});
+  assert.equal(settleFeedback({task:back.task,site,opKey:'back-1',authorized:()=>true}).applied,0);
+  const second=submit(2);
+  updateLesson(changed.id,l=>{l.do='新版本经验';});
+  const accept={actor:'huangdou',opKey:'pass-2',reviewId:second.reviewId,evidence:'复验数据通过'};
+  const done=dispatchTask(task.id,'accept',accept);
+  assert.equal(done.task.status,'done');
+  const opts={task:readTask(task.id),site,opKey:'pass-2',authorized:grant=>grant==='issued'};
+  assert.equal(settleFeedback({...opts,authorized:()=>false}).applied,0);
+  assert.equal(settleFeedback({...opts,update:()=>{throw Error('synthetic unavailable');}}).unavailable,true);
+  assert.equal(dispatchTask(task.id,'accept',accept).duplicate,true);
+  assert.equal(settleFeedback(opts).applied,1);
+  const retry=dispatchTask(task.id,'complete',second.args);
+  assert.equal(settleFeedback({...opts,task:retry.task,opKey:'give-2'}).applied,0);
+  assert.equal(settleFeedback({...opts,opKey:'give-1'}).applied,0);
+  assert.equal(readLesson(good.id).used_in.length,1);
+  assert.equal(readLesson(changed.id).used_in.length,0);
+  const receipts=readTask(task.id).dispatch_ops.filter(op=>op.delivery).map(op=>op.delivery);
+  assert.deepEqual(receipts.map(x=>x.result),['return','accept']);
+  assert.deepEqual(receipts.map(x=>x.round),[first.reviewId,second.reviewId]);
+});
+
+for(const action of ['block','defer','complete']) test(`经验：${action} 的 wrong 同键补写且立即停荐`,async()=>{
+  const {dispatchTask,createTask}=await import('../../src/tasks.mjs');
+  const {readLesson}=await import('../../src/lessons.mjs');
+  const {settleFeedback,playbookRefs}=await import('./task-turn.mjs');
+  const site={domain:`${action}.example`,project:action,label:action};
+  const lesson=createLesson({title:'规则核实',do:'复查规则',projects:[site.domain],status:'confirmed'});
+  const task=createTask({title:'规则核实',project:site.project,assignee:'landun',executor:'agent',review_policy:'release'});
+  const access={canRead:true,canContribute:true};
+  const held=dispatchTask(task.id,'claim',{actor:'landun',opKey:'claim-lease',prepareLessons:t=>playbookRefs(claimPlaybook(t,site,access),site)});
+  const args={actor:'landun',opKey:'report-block',claimId:held.dispatch.claim_id,nextCheckAt:'2099-01-01',reason:'新规则影响执行',evidence:'该条经验已失效',lessonFeedback:[{lesson_id:lesson.id,outcome:'wrong',reason:'流程已经更改'}]};
+  if(action!=='complete') assert.throws(()=>dispatchTask(task.id,action,{...args,lessonFeedback:[{lesson_id:lesson.id,outcome:'used'}]}));
+  const out=dispatchTask(task.id,action,args);
+  const opts={task:out.task,site,opKey:args.opKey,authorized:()=>true};
+  assert.equal(settleFeedback({...opts,update:()=>{throw Error('offline');}}).unavailable,true);
+  const replay=dispatchTask(task.id,action,args);
+  assert.ok(replay.duplicate);
+  assert.equal(settleFeedback({...opts,task:replay.task}).applied,1);
+  assert.equal(settleFeedback(opts).applied,0);
+  assert.equal(readLesson(lesson.id).status,'doubted');
+  assert.equal(readLesson(lesson.id).wrong_in.length,1);
+  assert.ok(!claimPlaybook(task,site,access).playbook?.some(row=>row.id===lesson.id));
+});

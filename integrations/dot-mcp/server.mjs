@@ -12,6 +12,7 @@ import {
   getActiveManagedPolicy,
   listMcpAgents,
   activeReviewers,
+  feedbackGrantHash, liveFeedbackGrant,
   recordMcpToolAudit,
 } from './mcp-tokens.mjs';
 import {
@@ -24,7 +25,7 @@ import {
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import {
   summary, projectMatches, taskMatchesSite, selectTaskQueue, dispatchActionsFor,
-  proposalDenial, lessonInScope, claimPlaybook, playbookRefs, applyClaimFeedback, CLAIM_ID_RE, REVIEW_ID_RE,
+  proposalDenial, lessonInScope, claimPlaybook, playbookRefs, settleFeedback, CLAIM_ID_RE, REVIEW_ID_RE,
 } from './task-turn.mjs';
 import { proposeInfTask, resolveOpsSite } from './inf-proposal.mjs';
 import {
@@ -676,6 +677,8 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       let packet = {};
       const out = dispatchTask(v.task_id, v.action, {
         lessonFeedback: feedback,
+        // Persist neither a credential nor the identifier of the granting token.
+        feedbackGrant: feedback ? feedbackGrantHash(principalObj.id, policy?.revision || 0) : null,
         prepareLessons: t => {
           packet = claimPlaybook(t, resolved, lessonAccess);
           return playbookRefs(packet, resolved);
@@ -707,10 +710,14 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       });
       const claimed = v.action === 'claim' && out.dispatch.claim_id;
       if (claimed && out.duplicate) packet = claimPlaybook(out.task, resolved, { ...lessonAccess, issued: out.lessonRefs });
-      const feedbackResult = feedback && !out.duplicate ? applyClaimFeedback({
-        ...lessonAccess, feedback, lessonRefs: out.lessonRefs, task: out.task, site: resolved,
-        actor: dispatchActor.role, opKey: v.op_key,
+      const settled = feedback || v.action === 'accept' || v.action === 'return' ? settleFeedback({
+        task: out.task, site: resolved, opKey: v.op_key,
+        authorized: (grant, actor) => {
+          return liveFeedbackGrant(grant, actor, effectiveWorkspaceEnv(), resolveDispatchActor);
+        },
       }) : null;
+      // Never expose another identity's lesson result to an independent reviewer.
+      const feedbackResult = feedback ? settled : null;
       return {
         site: resolved.domain,
         actor: dispatchActor.role,

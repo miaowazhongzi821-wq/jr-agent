@@ -318,6 +318,25 @@ export function activeReviewers(env = process.env, now = Date.now()) {
   });
 }
 
+// Re-check the exact grant and policy revision that issued the feedback. The
+// independent reviewer does not need, and never acquires, lesson write access.
+export const feedbackGrantHash = (id, revision) => createHash('sha256').update(`feedback:${id}:${revision}`).digest('hex');
+export function liveFeedbackGrant(grant, actor, env, resolveLegacyActor, now = Date.now()) {
+  if (!grant) return false;
+  return withDb(env, false, db => {
+    if (!db || !hasTable(db, 'mcp_tokens')) return false;
+    const agents = readAgentMap(db);
+    for (const row of db.prepare('SELECT id, permission, revoked_at, expires_at FROM mcp_tokens').all()) {
+      if (statusOf(row, now) !== 'active') continue;
+      const p = readPolicyRow(db, row.id, agents);
+      if (p?.corrupt || feedbackGrantHash(row.id, p?.revision || 0) !== grant) continue;
+      if (!p) return resolveLegacyActor({ id:row.id, permission:effectiveLegacyPermission(db, row) })?.role === actor;
+      return p.agentKey === actor && ['tasks.report','lessons.read','lessons.propose'].every(cap => p.capabilities.includes(cap));
+    }
+    return false;
+  });
+}
+
 /** 全部令牌（掩码，无明文/哈希），新的在前。 */
 export function listMcpTokens(env = process.env, now = Date.now()) {
   const legacyMap = parseLegacyActorMap(env);

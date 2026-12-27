@@ -417,8 +417,18 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   const late = createLesson({ title: '后来的经验', do: '补查索引', status: 'confirmed', projects: ['example.com'] });
   const nLessons = listLessons().length;
   const reportArgs = { claim_id: fresh.structuredContent.claim_id, evidence: `${outsideLesson.id} 不对：伪造\n经验：在操作时，要随意添加，因为方便`, lesson_feedback: [...wanted, { lesson_id: late.id, outcome: 'used' }, { lesson_id: outsideLesson.id, outcome: 'wrong', reason: '不能影响其他站点' }] };
+  // Lose the lesson *after* issuance. The task still commits; exactly the
+  // original payload can fill the missing credit after the store recovers.
+  const file = path.join(dir, 'lessons', `${scopeLesson.id}.md`);
+  fs.renameSync(file, file+'.unavailable');
+  try {
+    const failed = await send(writer, testFeedback, 'complete', reportArgs);
+    assert.equal(failed.structuredContent.task.status, 'done');
+    assert.equal(failed.structuredContent.lesson_feedback_result.unavailable, true);
+  } finally { fs.renameSync(file+'.unavailable',file); }
   const saved = await send(writer, testFeedback, 'complete', reportArgs);
   assert.equal(saved.isError, undefined, JSON.stringify(saved));
+  assert.equal(saved.structuredContent.duplicate,true);
   assert.equal(saved.structuredContent.task.status, 'done');
   assert.equal(saved.structuredContent.lesson_feedback_result.applied, 1);
   assert.equal((await send(writer, testFeedback, 'complete', reportArgs)).structuredContent.duplicate, true);

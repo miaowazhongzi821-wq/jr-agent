@@ -165,21 +165,42 @@ export const playbookRefs = (packet, site) => (packet.playbook || []).map(row =>
 
 // Called only after a successful report. The receipt is server-side; never use a
 // caller's free-form evidence as organizer input. Failures cannot undo a report.
-export function applyClaimFeedback({ task, site, actor, opKey, lessonRefs, feedback, canRead, canContribute }) {
+export function applyClaimFeedback(args) {
+  const { task, actor, canRead, canContribute } = args;
+  if (!canRead || !canContribute || task.status !== 'done' || task.done_by !== actor) return { applied: 0 };
+  return applyAuthorizedFeedback({ ...args, round: 'direct' });
+}
+
+// Called on first submission, its independent verdict, and retries of either.
+// Only the submitter can supply feedback. A verdict cannot add or edit it.
+export function settleFeedback({ task, site, opKey, authorized, update }) {
+  const receipt = task.dispatch_ops?.find(op => op.delivery && (op.key === opKey || op.delivery.verdict_key === opKey))?.delivery;
+  if (!receipt) return { applied: 0 };
+  try {
+    if (!authorized(receipt.grant, receipt.actor)) return { applied: 0 };
+    const effective = receipt.result === 'direct' || receipt.result === 'accept';
+    return applyAuthorizedFeedback({ task, site, actor: receipt.actor, round: receipt.round, lessonRefs: receipt.refs,
+      feedback: receipt.feedback.filter(row => row.outcome === 'wrong' || effective), update });
+  } catch { return { applied: 0, unavailable: true }; }
+}
+
+function applyAuthorizedFeedback({ task, site, actor, round, lessonRefs, feedback, update = updateLesson }) {
   const result = { applied: 0 };
-  if (!canRead || !canContribute || !isValidAgentKey(actor) || !taskMatchesSite(task, site)
-    || (task.maybe_done?.by || task.done_by) !== actor || !Array.isArray(lessonRefs)) return result;
+  if (!isValidAgentKey(actor) || !taskMatchesSite(task, site) || !Array.isArray(lessonRefs)) return result;
   for (const item of feedback) {
     if (!lessonRefs.some(r => r.id === item.lesson_id)) continue;
     try {
       let changed = false;
-      updateLesson(item.lesson_id, l => {
+      update(item.lesson_id, l => {
         if (l.status !== 'confirmed' || !lessonInScope(l, site) || !matchesReceipt(lessonSummary(l), site, lessonRefs)) return false;
         const used = item.outcome === 'used';
         const text = `${task.id} 经验反馈 ${l.id}：${used ? '已应用' : '待复核'}`;
-        const entry = addEntry({ text, source: 'cli', key: `task-lesson:${task.id}:${opKey}:${l.id}`,
+        const key = `task-lesson:${task.id}:${round}:${versionOf(lessonSummary(l), site)}`;
+        if (l.delivery_keys?.includes(key)) return false;
+        const entry = addEntry({ text, source: 'cli', key,
           preset: { title: text, type: '记录', project: site.project } });
         changed = applyLessonUse(l, { entryId: entry.id, used, reason: used ? null : clean(item.reason).slice(0, 300) });
+        if (changed) l.delivery_keys = [...(l.delivery_keys || []), key];
         return changed;
       }, { by: actor, what: `${task.id} 反馈：${item.outcome}` });
       if (changed) result.applied++;

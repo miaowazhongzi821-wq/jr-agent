@@ -26,7 +26,7 @@ export const LESSON_STATUS_CN = { candidate: '候选', confirmed: '确认', doub
 // 带进提示词的只有这两种；有疑问的等你复核，过时的、划掉的不再带
 const ACTIVE = new Set(['candidate', 'confirmed']);
 // tags 不存：每次按文字现算，词表改了旧卡也跟着变
-const ORDER = ['id', 'title', 'kind', 'status', 'when', 'do', 'why', 'stop', 'source_url', 'ext_key', 'external', 'projects', 'sources', 'by', 'proposed_by', 'reviewed_by', 'review_reason', 'review_op', 'used_in', 'wrong_in',
+const ORDER = ['id', 'title', 'kind', 'status', 'when', 'do', 'why', 'stop', 'source_url', 'ext_key', 'external', 'projects', 'sources', 'by', 'proposed_by', 'reviewed_by', 'review_reason', 'review_op', 'used_in', 'wrong_in', 'delivery_keys',
   'created_at', 'updated_at', 'confirmed_at', 'last_seen_at', 'last_used_at', 'log'];
 const LOG_MAX = 40;
 

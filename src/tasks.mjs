@@ -733,6 +733,7 @@ export function dispatchTask(id, action, {
   canReview = knownAgent,
   prepareLessons = null,
   lessonFeedback = null,
+  feedbackGrant = null,
   now = new Date(),
 } = {}) {
   const act = String(action || '').trim();
@@ -743,7 +744,11 @@ export function dispatchTask(id, action, {
   const key = line(opKey, 80);
   if (!key || !/^[a-zA-Z0-9_-]{4,80}$/.test(key)) throw bad('op_key 格式无效（4-80 位字母数字 _ -）');
 
-  if (lessonFeedback && !['complete', 'review', 'record_publish'].includes(act)) throw bad('只有提交执行结果时才可附带经验反馈');
+  if (lessonFeedback && (!['complete','review','record_publish','block','defer'].includes(act)
+    || !Array.isArray(lessonFeedback) || !lessonFeedback.length || lessonFeedback.length > 3
+    || new Set(lessonFeedback.map(row => row.lesson_id)).size !== lessonFeedback.length
+    || lessonFeedback.some(row => row.outcome === 'wrong' ? (line(row.reason,300)?.length || 0) < 4
+      : row.outcome !== 'used' || ['block','defer'].includes(act)))) throw bad('交付可反馈 used 或有理由的 wrong；阻塞、延期只接受有理由的 wrong');
   const payload = {
     act, who,
     ...(lessonFeedback ? { lessonFeedback } : {}),
@@ -771,6 +776,21 @@ export function dispatchTask(id, action, {
     const cx = todoComplexity(t);
     const rd = localReadiness(t, { now });
     const d = buildDispatch(t, { now, complexity: cx, readiness: rd, canReview });
+    // Write the receipt with the task state, before attempting any optional lesson I/O.
+    // A reviewer's verdict only settles the exact round the submitter authorized.
+    const recordDelivery = () => {
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      if (!lessonFeedback) return;
+      const rows = lessonFeedback.filter(row => lessonRefs.some(r => r.id === row.lesson_id));
+      if (!rows.length) return;
+      t.dispatch_ops.at(-1).delivery = {
+        actor: who, grant: feedbackGrant, round: t.review_id || claimDigest(claimId),
+        result: t.review_id ? 'pending' : (t.status === 'done' ? 'direct' : act),
+        refs: lessonRefs.filter(r => rows.some(row => row.lesson_id === r.id)),
+        feedback: rows.map(row => ({ lesson_id: row.lesson_id, outcome: row.outcome,
+          ...(row.outcome === 'wrong' ? { reason: redact(line(row.reason,300)).text } : {}) })),
+      };
+    };
     const selectReviewer = () => {
       const current = deliveryReviewer(t, who, canReview);
       if (!reviewer) return current;
@@ -791,6 +811,7 @@ export function dispatchTask(id, action, {
         lockedClaimId = t.claim_id;
         lessonRefs = hit.lesson_refs || [];
       }
+      if (hit.delivery) lessonRefs = hit.delivery.refs;
       duplicate = true;
       return false;
     }
@@ -945,6 +966,8 @@ export function dispatchTask(id, action, {
       if (!isAdmin && d.reviewer !== who) {
         throw bad(`该验收单指派给 ${d.reviewer}，${who} 无权执行 ${act}`, 403);
       }
+      const receipt = ops.find(op => op.delivery?.round === curRevId && op.delivery.actor === executorWho)?.delivery;
+      if (receipt?.result === 'pending') Object.assign(receipt, { result: act, verdict_key: key });
       if (act === 'accept') {
         const ev = line(evidence, 900);
         if (!ev || ev.length < 4) throw bad('accept 需要提供至少 4 字独立验收证据 evidence');
@@ -1057,7 +1080,7 @@ export function dispatchTask(id, action, {
       delete t.claimed_by;
       delete t.claim_until;
       delete t.claim_id;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      recordDelivery();
       return;
     }
 
@@ -1072,7 +1095,7 @@ export function dispatchTask(id, action, {
         delete t.claimed_by;
         delete t.claim_until;
         delete t.claim_id;
-        recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+        recordDelivery();
         return;
       }
       t.defer_count = (t.defer_count || 0) + 1;
@@ -1087,7 +1110,7 @@ export function dispatchTask(id, action, {
       delete t.claimed_by;
       delete t.claim_until;
       delete t.claim_id;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      recordDelivery();
       return;
     }
 
@@ -1119,7 +1142,7 @@ export function dispatchTask(id, action, {
       delete t.claimed_by;
       delete t.claim_until;
       delete t.claim_id;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      recordDelivery();
       return;
     }
 
@@ -1156,7 +1179,7 @@ export function dispatchTask(id, action, {
       delete t.claimed_by;
       delete t.claim_until;
       delete t.claim_id;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      recordDelivery();
       reviewEntryId = 'pending';
       return;
     }
@@ -1179,7 +1202,7 @@ export function dispatchTask(id, action, {
         t.evidence = ev;
         delete t.maybe_done;
         delete t.review_id;
-        recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+        recordDelivery();
         return;
       }
       const nextReviewer = selectReviewer();
@@ -1189,7 +1212,7 @@ export function dispatchTask(id, action, {
       t.reviewer = nextReviewer;
       t.maybe_done = { evidence: ev, at: localIso(now), by: who };
       t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+      recordDelivery();
       reviewEntryId = 'pending';
     }
   }, { by: who, what: `派单动作 ${act}`, now });
