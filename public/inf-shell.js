@@ -173,24 +173,30 @@
   async function mountTeam(root) {
     if (!root) return;
     root.innerHTML = `<div class="inf-team-page">
-      <div class="page-head"><div class="ph-title"><h1>AI 团队</h1></div><p class="lede">管理 Muse 与其他 Agent 的令牌、职责分工与接入提示词。新令牌默认授予全部业务权限，可随时吊销或编辑；站点生产发布与高危动作仍保留审批/互验边界。</p></div>
+      <div class="page-head"><div class="ph-title"><h1>AI 团队</h1></div><p class="lede">下列分工不表示在线状态或授权。每班按当前身份可执行的动作接单、互审与交验；生产发布与高危操作仍须满足原有审批要求。</p></div>
       <div class="inf-team-grid">
         <div class="inf-shell-card">
-          <h3><span>Muse 1 · SEO 增长运营</span><span class="inf-shell-badge">contribute</span></h3>
+          <h3><span>黄豆儿 · SEO 增长运营</span><span class="inf-shell-badge">Muse 1</span></h3>
           <div class="inf-shell-list">
             <div class="inf-shell-muted">职责：晨间学习（含哥飞论坛公开/已授权内容）、已结算数据巡检、异常分析、关键词机会、T+7/14 实验复测。</div>
-            <div class="inf-shell-muted">边界：可提待办、提候选经验、提增长观察；不能审批、不能发布、不能改老页 TDH。</div>
+            <div class="inf-shell-muted">边界：按授权提交提案、候选经验及增长观察，独立复核同伴证据；保护老页 TDH。</div>
           </div>
         </div>
         <div class="inf-shell-card">
-          <h3><span>Muse 2 · 推广与体验运营</span><span class="inf-shell-badge">contribute</span></h3>
+          <h3><span>蓝墩儿 · 推广与体验运营</span><span class="inf-shell-badge">Muse 2</span></h3>
           <div class="inf-shell-list">
             <div class="inf-shell-muted">职责：晨间学习、免费外链复检/初筛（复用共享台账）、竞品观察、产品体验测试、T+1 独立浏览器验收。</div>
             <div class="inf-shell-muted">边界：零付费、遇验证码/登录墙即停、不自动发 Reddit、游戏 Wiki 不做视频和社媒。</div>
           </div>
         </div>
         <div class="inf-shell-card">
-          <h3><span>Antigravity · 工程执行</span><span class="inf-shell-badge ok">受审批执行</span></h3>
+          <h3><span>Dun · 任务协调与发布评审</span><span class="inf-shell-badge">Dot</span></h3>
+          <div class="inf-shell-list">
+            <div class="inf-shell-muted">职责：跟进普通任务，按授权核对发布版本与回滚证据。评审通过不代表已上线。</div>
+          </div>
+        </div>
+        <div class="inf-shell-card">
+          <h3><span>Antigravity · 工程执行与独立复核</span><span class="inf-shell-badge">AGY</span></h3>
           <div class="inf-shell-list">
             <div class="inf-shell-muted">职责：接短证据单，核查冻结期/回滚点/AdSense 配置后执行建站与改造，写回版本号。</div>
             <div class="inf-shell-muted">操作：<a href="#/settings?section=workspace">前往「MCP 访问」生成/吊销令牌</a></div>

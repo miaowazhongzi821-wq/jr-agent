@@ -937,16 +937,20 @@ const routes = [
     return { ...t, readiness: readiness(t) };
   }],
   // 页面上动任务卡：勾掉 / 取消勾、确认“可能已完成”、说还没做完、不做了、补字段。都记成“我”做的
-  ['PATCH', /^\/api\/task\/(T-\d+)$/, async ({ m, body }) => {
+  ['PATCH', /^\/api\/task\/(T-\d+)$/, async ({ m, body, req }) => {
     const id = m[1];
+    // authGate also permits local/demo traffic without a configured login.
+    // Neither an audit label nor a body flag is a verified owner session.
+    const ownerAction = Boolean(!DEMO && AUTH && verifySession(AUTH, cookieValue(req)));
     let t;
-    if (body.done === true) t = finishTask(id, { evidence: '在页面上勾掉的', by: '我', record: false, ownerAction: true });
-    else if (body.done === false) t = reopenTask(id, { ownerAction: true });
+    if (body.done === true) t = finishTask(id, { evidence: '在页面上勾掉的', by: '我', record: false, ownerAction });
+    else if (body.done === false) t = reopenTask(id, { ownerAction });
     else if (body.confirm) t = confirmMaybe(id);
     else if (body.dismiss) t = dismissMaybe(id);
-    else if (body.approve) t = approveTask(id, { ownerAction: true });
-    else if (body.reject) t = rejectTask(id, { ownerAction: true });
+    else if (body.approve) t = approveTask(id, { ownerAction });
+    else if (body.reject) t = rejectTask(id, { ownerAction });
     else if (body.convert_to_peer) {
+      if (!ownerAction) throw Object.assign(new Error('请先登录站长管理页'), { status: 403 });
       t = convertProposalToPeer(id, {
         by: '我',
         expectUpdatedAt: typeof body.expect_updated_at === 'string' ? body.expect_updated_at : null,
@@ -954,11 +958,11 @@ const routes = [
         doneWhen: typeof body.done_when === 'string' ? body.done_when : null,
       });
     }
-    else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我' });
+    else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我', localOnly: !ownerAction });
     else if (body.fields && typeof body.fields === 'object') {
       await assertKnownCustomAssignee(body.fields.assignee);
       await assertKnownCustomAssignee(body.fields.reviewer);
-      t = setTask(id, body.fields, { ownerAction: true });
+      t = setTask(id, body.fields, { ownerAction, localOnly: !ownerAction });
     }
     else throw Object.assign(new Error('不知道要改什么'), { status: 400 });
     syncFromDisk();
@@ -1797,7 +1801,7 @@ const server = http.createServer(async (req, res) => {
     if (!m || method !== req.method) continue;
     try {
       const body = method === 'GET' ? null : await readJson(req);
-      return send(res, 200, await handler({ m, q: url.searchParams, body }));
+      return send(res, 200, await handler({ m, q: url.searchParams, body, req }));
     } catch (e) {
       const status = e.status || (e.code === 'ENOENT' ? 404 : e.message?.startsWith('bad id') ? 400 : 500);
       if (status >= 500) log(`error ${req.method} ${pathname}: ${e.stack || e}`);

@@ -91,3 +91,70 @@ test('提案者不能作为交付验收人，未授权 AGY 无升级动作',()=>
   assert.ok(!r.dispatch.allowed_actions.includes('escalate'));
   assert.throws(()=>T.dispatchTask(id,'escalate',{ canReview,actor:'dun',opKey:'escalate-review',reviewId:r.dispatch.review_id,reason:'需要复核样本',now }));
 });
+
+test('四方开工、交验版本和共享摘要说明一致，不从 UI 静态标签宣称在线或授权',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const source=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+  for(const file of ['AGENTS.md','docs/TASK-DISPATCH.md','docs/muse-a.md','docs/muse-b.md','integrations/dot-mcp/server.mjs']) {
+    const guide=source(file);
+    for(const term of ['my_turn','my_actions','actionable_only','shared_evidence','approve_publish','return_publish','record_publish',
+      'review_id: task.publish_review_id','revision: task.publish_revision','review_id: task.review_id','lesson_feedback']) assert.ok(guide.includes(term),`${file}: ${term}`);
+    assert.doesNotMatch(guide,/仍需人工确认关闭|交给 Antigravity 或我|三方轮询职责/);
+  }
+  const panel=source('public/inf-shell.js').split('class="inf-team-grid"')[1].split('inf-shell-private')[0];
+  for(const name of ['黄豆儿','蓝墩儿','Antigravity','Dun']) assert.ok(panel.includes(name));
+  assert.doesNotMatch(panel,/不能审批|已在线|已在岗|默认授予全部/);
+  const managedBrief=T.briefTask(create({}),{byId:new Map()});
+  assert.match(managedBrief,/my_turn.*my_actions/);
+  assert.doesNotMatch(managedBrief,/task (?:claim|done) T-/);
+});
+
+test('站长权限只来自启用登录后的有效会话，不信请求体；无登录模式仍可处理普通本地卡',{timeout:20000},async t=>{
+  const {spawn}=await import('node:child_process');
+  const {once}=await import('node:events');
+  const {createServer}=await import('node:net');
+  const {sha512crypt}=await import('../src/auth.mjs');
+  const protectedCard=create({status:'proposed',blocked_by:'owner'});
+  const ordinary=T.createTask({title:'整理本地样本',executor:'agent'});
+  const waiting=create({wait_kind:'reply',next_check_at:'2040-12-24T11:00:00+08:00'});
+  for(const loginEnabled of [false,true]) {
+    const s=createServer().listen(0,'127.0.0.1');
+    await once(s,'listening');
+    const {port}=s.address();
+    s.close(); await once(s,'close');
+    const origin=`http://127.0.0.1:${port}`;
+    const env={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:root,USERPROFILE:root,JOT_PORT:String(port),JOT_DATA:root,
+      JOT_AI:'none',JOT_CONNECT_SYNC:'0',JOT_KNOWN_SECRETS:'off',JOT_WORKSPACE_MODE:'gfs',JOT_AICODING:root,JOT_BUTLER:root,JOT_CODEX_HOME:root,JOT_CLAUDE_DIR:root};
+    if(loginEnabled) env.JOT_ADMIN_PASSWORD_HASH=sha512crypt('fixture-only','$6$rounds=1000$fixture$');
+    const child=spawn(process.execPath,['src/server.mjs'],{env,stdio:['ignore','pipe','pipe']});
+    const close=async()=>{if(child.exitCode===null && child.signalCode===null){const stopped=once(child,'exit'); child.kill(); await stopped;}};
+    t.after(close);
+    await new Promise((resolve,reject)=>{
+      child.stdout.on('data',buf=>{if(buf.toString().includes(`localhost:${port}`))resolve();});
+      child.once('exit',()=>reject(Error('Fixture server exited')));
+      child.once('error',reject);
+    });
+    const headers={origin,'content-type':'application/json'};
+    const patch=(id,body)=>fetch(`${origin}/api/task/${id}`,{method:'PATCH',headers,body:JSON.stringify({by:'我',ownerAction:true,...body}),signal:AbortSignal.timeout(3000)});
+    assert.equal((await patch(protectedCard.id,{approve:true})).status,loginEnabled?401:403);
+    assert.equal(T.readTask(protectedCard.id).status,'proposed');
+    if(!loginEnabled) {
+      assert.equal((await patch(protectedCard.id,{fields:{blocked_by:null}})).status,403);
+      assert.equal((await patch(protectedCard.id,{convert_to_peer:true})).status,403);
+      assert.equal(T.readTask(protectedCard.id).blocked_by,'owner');
+      const before=T.readTask(waiting.id);
+      assert.equal((await patch(waiting.id,{reply:{evidence:'普通来信'}})).status,403);
+      assert.equal((await patch(waiting.id,{fields:{wait_kind:'reply',next_check_at:'2041-01-01T11:00:00+08:00'}})).status,403);
+      assert.deepEqual(T.readTask(waiting.id),before);
+      assert.equal((await patch(ordinary.id,{done:true})).status,200);
+      assert.equal(T.readTask(ordinary.id).status,'done');
+    } else {
+      const login=await fetch(`${origin}/api/auth/login`,{method:'POST',headers,body:JSON.stringify({user:'admin',password:'fixture-only'})});
+      assert.equal(login.status,200);
+      headers.cookie=login.headers.get('set-cookie').split(';')[0];
+      assert.equal((await patch(protectedCard.id,{approve:true,ownerAction:false})).status,200);
+      assert.equal(T.readTask(protectedCard.id).status,'open');
+    }
+    await close();
+  }
+});
