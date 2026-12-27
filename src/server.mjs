@@ -443,6 +443,48 @@ const chatState = (c) => {
 
 // ---------- HTTP ----------
 
+const ownerSession = req => Boolean(!DEMO && AUTH && req && verifySession(AUTH, cookieValue(req)));
+// A web response is not a dispatch credential. The same cards can appear in
+// details, PATCH results, audit results, entry todos, focus and calendar rows.
+const taskInternals = new Set(['dispatch_ops', 'shared_evidence', 'claim_id', 'claim_digest', 'lesson_refs',
+  'lesson_feedback', 'delivery_keys', 'review_op', 'review_id', 'publish_review_id', 'site_request_id']);
+function taskFields(record, parent = '') {
+  if (typeof record === 'string' && /\[dot-op:/i.test(record)) return record.replace(/\[dot-op:[^\]\n]*\]/gi, '').trimEnd();
+  if (!record || typeof record !== 'object') return record;
+  if (Array.isArray(record)) return record.map(value => taskFields(value, parent));
+  return Object.fromEntries(Object.entries(record)
+    .filter(([field]) => !taskInternals.has(field) && !(parent === 'publish_review' && field === 'id'))
+    .map(([field, value]) => [field, taskFields(value, field)]));
+}
+function managedWebTask(t) {
+  return t && (t.assignee || t.proposed_by || t.reviewer || t.dispatch_ops?.length || t.claim_id || t.shared_evidence?.length
+    || t.review_op || t.review_paused || t.defer_count || t.publish_review || t.publish_required || t.review_policy === 'release'
+    || (t.site_ref?.domain && !(t.executor === 'human' && t.site_request_id)) || /\[dot-op:/i.test(t.context));
+}
+function webProjection(req) {
+  let owner;
+  return (_key, row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    if (typeof row.id === 'string' && /^L-\d+$/.test(row.id)) {
+      const { delivery_keys, review_op, ...lesson } = row;
+      return lesson;
+    }
+    const event = typeof row.task === 'string' && /^T-\d+$/.test(row.task);
+    if (!event && !(typeof row.id === 'string' && /^T-\d+$/.test(row.id))) return row;
+    owner ??= ownerSession(req);
+    // Summary rows can lack the dispatch markers. Check the underlying card,
+    // but never rehydrate private fields from the index into a summary.
+    const stored = index.tasks.get(event ? row.task : row.id);
+    const managed = managedWebTask(stored) || ((!stored || row.sources) && managedWebTask(row));
+    if (!owner && managed) {
+      if (event) return { task: row.task, at: row.at };
+      const { id, status, state, done, due } = row;
+      return { id, status, state, done, due, ...(row.text ? { text: '托管任务（登录后查看）' } : {}) };
+    }
+    return taskFields(row);
+  };
+}
+
 function send(res, status, body, headers = {}) {
   const isBuf = Buffer.isBuffer(body);
   res.writeHead(status, {
@@ -454,7 +496,7 @@ function send(res, status, body, headers = {}) {
     'Referrer-Policy': 'no-referrer',
     ...headers,
   });
-  res.end(isBuf ? body : JSON.stringify(body));
+  res.end(isBuf ? body : JSON.stringify(body, webProjection(res.req)));
 }
 
 // 静态文件：ETag 协商缓存 + gzip（压缩结果按 mtime 缓存）。
@@ -941,7 +983,7 @@ const routes = [
     const id = m[1];
     // authGate also permits local/demo traffic without a configured login.
     // Neither an audit label nor a body flag is a verified owner session.
-    const ownerAction = Boolean(!DEMO && AUTH && verifySession(AUTH, cookieValue(req)));
+    const ownerAction = ownerSession(req);
     let t;
     if (body.done === true) t = finishTask(id, { evidence: '在页面上勾掉的', by: '我', record: false, ownerAction });
     else if (body.done === false) t = reopenTask(id, { ownerAction });

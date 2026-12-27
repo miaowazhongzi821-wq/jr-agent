@@ -109,15 +109,11 @@ test('四方开工、交验版本和共享摘要说明一致，不从 UI 静态�
   assert.doesNotMatch(managedBrief,/task (?:claim|done) T-/);
 });
 
-test('站长权限只来自启用登录后的有效会话，不信请求体；无登录模式仍可处理普通本地卡',{timeout:20000},async t=>{
+async function webFixture(t,{loginEnabled=false,demo=false}={}) {
   const {spawn}=await import('node:child_process');
   const {once}=await import('node:events');
   const {createServer}=await import('node:net');
   const {sha512crypt}=await import('../src/auth.mjs');
-  const protectedCard=create({status:'proposed',blocked_by:'owner'});
-  const ordinary=T.createTask({title:'整理本地样本',executor:'agent'});
-  const waiting=create({wait_kind:'reply',next_check_at:'2040-12-24T11:00:00+08:00'});
-  for(const loginEnabled of [false,true]) {
     const s=createServer().listen(0,'127.0.0.1');
     await once(s,'listening');
     const {port}=s.address();
@@ -126,6 +122,7 @@ test('站长权限只来自启用登录后的有效会话，不信请求体；�
     const env={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:root,USERPROFILE:root,JOT_PORT:String(port),JOT_DATA:root,
       JOT_AI:'none',JOT_CONNECT_SYNC:'0',JOT_KNOWN_SECRETS:'off',JOT_WORKSPACE_MODE:'gfs',JOT_AICODING:root,JOT_BUTLER:root,JOT_CODEX_HOME:root,JOT_CLAUDE_DIR:root};
     if(loginEnabled) env.JOT_ADMIN_PASSWORD_HASH=sha512crypt('fixture-only','$6$rounds=1000$fixture$');
+    if(demo) env.JOT_DEMO='1';
     const child=spawn(process.execPath,['src/server.mjs'],{env,stdio:['ignore','pipe','pipe']});
     const close=async()=>{if(child.exitCode===null && child.signalCode===null){const stopped=once(child,'exit'); child.kill(); await stopped;}};
     t.after(close);
@@ -136,6 +133,21 @@ test('站长权限只来自启用登录后的有效会话，不信请求体；�
     });
     const headers={origin,'content-type':'application/json'};
     const patch=(id,body)=>fetch(`${origin}/api/task/${id}`,{method:'PATCH',headers,body:JSON.stringify({by:'我',ownerAction:true,...body}),signal:AbortSignal.timeout(3000)});
+    const get=path=>fetch(origin+'/api/'+path,{headers,signal:AbortSignal.timeout(3000)});
+    const login=async()=>{
+      const result=await fetch(`${origin}/api/auth/login`,{method:'POST',headers,body:JSON.stringify({user:'admin',password:'fixture-only'})});
+      assert.equal(result.status,200);
+      headers.cookie=result.headers.get('set-cookie').split(';')[0];
+    };
+    return {patch,get,login,close};
+}
+
+test('站长权限只来自启用登录后的有效会话，不信请求体；无登录模式仍可处理普通本地卡',{timeout:20000},async t=>{
+  const protectedCard=create({status:'proposed',blocked_by:'owner'});
+  const ordinary=T.createTask({title:'整理本地样本',executor:'agent'});
+  const waiting=create({wait_kind:'reply',next_check_at:'2040-12-24T11:00:00+08:00'});
+  for(const loginEnabled of [false,true]) {
+    const {patch,login,close}=await webFixture(t,{loginEnabled});
     assert.equal((await patch(protectedCard.id,{approve:true})).status,loginEnabled?401:403);
     assert.equal(T.readTask(protectedCard.id).status,'proposed');
     if(!loginEnabled) {
@@ -149,12 +161,64 @@ test('站长权限只来自启用登录后的有效会话，不信请求体；�
       assert.equal((await patch(ordinary.id,{done:true})).status,200);
       assert.equal(T.readTask(ordinary.id).status,'done');
     } else {
-      const login=await fetch(`${origin}/api/auth/login`,{method:'POST',headers,body:JSON.stringify({user:'admin',password:'fixture-only'})});
-      assert.equal(login.status,200);
-      headers.cookie=login.headers.get('set-cookie').split(';')[0];
+      await login();
       assert.equal((await patch(protectedCard.id,{approve:true,ownerAction:false})).status,200);
       assert.equal(T.readTask(protectedCard.id).status,'open');
     }
     await close();
   }
+});
+
+const assertWebTask=(row,id,{owner=false}={})=>{
+  assert.equal(row?.id,id,'must find the actual linked task, not an empty projection');
+  assert.ok(!('dispatch_ops' in row));
+  assert.doesNotMatch(JSON.stringify(row),/dispatch_ops|claim_id|claim_digest|lesson_refs|site_request_id|shared_evidence|review_op|review_id|dot-op:|test-internal-|clm_[a-f0-9]{12}/);
+  if(!owner)assert.doesNotMatch(JSON.stringify(row),/test-private-|"(?:context|log|evidence|repo|maybe_done|review_history|publish_review|readiness)":/);
+};
+for(const mode of ['local','demo','owner']) test(`任务 Web 投影 ${mode}：详情、条目、列表和写回均不携带内部回执`,{timeout:20000},async t=>{
+  const {addEntry}=await import('../src/store.mjs');
+  const owner=mode==='owner';
+  const e=addEntry({text:`关联记录 ${mode}`,preset:{title:'关联记录',type:'记录'},now});
+  const fields={sources:[e.id],due:'2026-12-26',context:'test-private-note\n\n[dot-op:test-internal-key:test-internal-marker]',
+    done_when:'test-private-criteria',repo:'test-private-repo',site_ref:{domain:'example.org'},shared_evidence:[{samples:12,status:'verified'}]};
+  const {id}=create(fields);
+  const proposed=create({...fields,status:'proposed'});
+  const local=T.createTask({title:'本地未托管',context:'本地工作详情',executor:'human'});
+  const manual=T.createTask({title:'手工站点卡',executor:'human',site_ref:{domain:'example.org',siteId:'s_one'},site_request_id:'a'.repeat(32)});
+  const lease=T.dispatchTask(id,'claim',{actor:'landun',opKey:'live-lease'}).dispatch.claim_id;
+  T.updateTask(id,row=>{
+    row.review_op='test-internal-review';
+    row.dispatch_ops[0].delivery={grant:'test-internal-grant',feedback:[{reason:'test-internal-reason'}]};
+    row.review_history=[{action:'return',review_id:'test-internal-history',reason:'test-private-criteria'}];
+    row.publish_review={id:'test-internal-publish',stage:'returned',evidence:'test-private-evidence'};
+  });
+  const orig=T.readTask(id);
+  assert.equal(orig.claim_id,lease);
+  assert.ok(orig.dispatch_ops.length && orig.shared_evidence.length);
+  const {get,login,patch}=await webFixture(t,{loginEnabled:mode!=='local',demo:mode==='demo'});
+  const read=async path=>{const response=await get(path); assert.equal(response.status,200,path);return response.json();};
+  if(owner) {
+    for(const path of [`task/${id}`,`entry/${e.id}`,'day?date=2026-12-26','overview']) assert.equal((await get(path)).status,401,path);
+    await login();
+  }
+  const detail=await read(`task/${id}`);
+  assertWebTask(detail,id,{owner});
+  if(owner){assert.match(detail.context,/test-private-note/);assert.equal(detail.done_when,fields.done_when);assert.ok(detail.readiness);}
+  assert.equal((await read(`task/${local.id}`)).context,'本地工作详情');
+  const hand=await read(`task/${manual.id}`);
+  assert.equal(hand.site_ref.siteId,'s_one');assert.ok(!('site_request_id' in hand));
+  const entry=await read(`entry/${e.id}`);
+  const day=await read('day?date=2026-12-26');
+  const lists=[entry.todos,day.entries.find(x=>x.id===e.id).todos,day.due,Object.values((await read('overview')).todos).flat()];
+  for(const rows of lists)for(const taskId of [id,proposed.id]) assertWebTask(rows.find(x=>x.id===taskId),taskId,{owner});
+  if(owner) {
+    const edited=await patch(id,{fields:{title:'核验样本改名'}});
+    assert.equal(edited.status,200);
+    const updated=await edited.json();
+    assertWebTask(updated,id,{owner});assert.equal(updated.title,'核验样本改名');
+    const approved=await patch(proposed.id,{approve:true});
+    assert.equal(approved.status,200);assertWebTask(await approved.json(),proposed.id,{owner});
+  }
+  const after=T.readTask(id);
+  for(const key of ['claim_id','context','dispatch_ops','review_op','review_history','publish_review','shared_evidence']) assert.deepEqual(after[key],orig[key]);
 });
