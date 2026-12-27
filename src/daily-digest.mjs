@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { effectiveWorkspaceEnv } from '../integrations/dot-mcp/workspace-settings.mjs';
 import { opsSites, withDailyDb, dailyOpsRows } from '../integrations/dot-mcp/ops-ledger.mjs';
 import { isValidAgentKey } from '../integrations/dot-mcp/mcp-policy.mjs';
-import { batchHash, buildDigest, opsFacts, scopeHash, validDomain, validFact, validProject, yesterday } from './daily-facts.mjs';
+import { batchHash, buildDigest, fact, fingerprint, opsFacts, scopeHash, validDomain, validFact, validProject, yesterday } from './daily-facts.mjs';
 export { buildDigest, digestCounts, opsFacts, yesterday } from './daily-facts.mjs';
 
 const list = value => (value || '').split(',').map(s=>s.trim()).filter(Boolean);
@@ -27,6 +27,8 @@ function transaction(env,fn) {
       CREATE TABLE IF NOT EXISTS daily_upload_order (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, actor TEXT NOT NULL, batch TEXT NOT NULL,
         UNIQUE(day,actor,batch)) STRICT;
+      CREATE TABLE IF NOT EXISTS daily_firsts (
+        business_key TEXT PRIMARY KEY, day TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS daily_digest (
         day TEXT PRIMARY KEY, stage TEXT NOT NULL, text TEXT NOT NULL, coverage TEXT NOT NULL,
         refs TEXT NOT NULL, scope TEXT NOT NULL) STRICT;`);
@@ -65,7 +67,49 @@ export function recordDailyFacts(input,{actor,env=effectiveWorkspaceEnv(),now=ne
   });
 }
 
-function aggregate(db,config,day,now) {
+// A public outcome can have several identities: a work on two platforms,
+// or two queue numbers pointing to one public link. Join all aliases for
+// this batch before consulting history, so row order cannot change the count.
+function firstOutcomes(db, facts, day, seal) {
+  const parents=new Map();
+  const find=key=>{
+    let root=key;
+    while(parents.has(root) && parents.get(root)!==root) root=parents.get(root);
+    parents.set(key,root);
+    return root;
+  };
+  const grouped=facts.map(v=>{
+    if(v.kind==='live' || v.kind==='release') return [v,find(v.dedupKey)];
+    if(v.kind!=='video' || v.action.endsWith('_processing')) return [v,null];
+    const work=find(fingerprint(`video-work:${v.site}:${v.subject}`));
+    const link=find(fingerprint('video-link:'+v.evidenceRef));
+    parents.set(link,work);
+    return [v,work];
+  });
+  const lookup=db.prepare('SELECT 1 FROM daily_firsts WHERE business_key=?');
+  const insert=db.prepare('INSERT OR IGNORE INTO daily_firsts VALUES(?,?)');
+  const seen=new Set();
+  for(const key of parents.keys()) {
+    if(lookup.get(key)) seen.add(find(key));
+    // Remember aliases of previously seen works too. A new queue number
+    // attached to an old permalink must not become a new work tomorrow.
+    else if(seal) insert.run(key,day);
+  }
+  const result=[];
+  for(const [v,key] of grouped) {
+    if(key && seen.has(find(key))) continue;
+    if(v.kind!=='video') {result.push(v);continue;}
+    // A processing status may share a work/platform with a later playable
+    // receipt. Normalize both to the same slot, but never claim a public key
+    // for a processing-only receipt.
+    const work=key || fingerprint(`video-work:${v.site}:${v.subject}`);
+    if(!key && (parents.has(work) ? seen.has(find(work)) : lookup.get(work))) continue;
+    result.push(fact(v.occurredAt,v.kind,v.site,find(work),v.action,v.evidenceRef));
+  }
+  return result;
+}
+
+function aggregate(db,config,day,now,seal) {
   const start = new Date(day+'T00:00:00+08:00').toISOString();
   // Also consider a receipt recorded this morning with an explicit time yesterday.
   const {entries,partial}=dailyOpsRows(db,config.sites,start,now.toISOString());
@@ -88,7 +132,7 @@ function aggregate(db,config,day,now) {
     }
     if(!['submitted','live','release'].every(k=>kinds.has(k))) complete=false;
   }
-  return buildDigest({day,facts,coverage:complete?'complete':'partial'});
+  return buildDigest({day,facts:firstOutcomes(db,facts,day,seal),coverage:complete?'complete':'partial'});
 }
 
 export function runDigestTick({env=effectiveWorkspaceEnv(),now=new Date()}={}) {
@@ -99,7 +143,7 @@ export function runDigestTick({env=effectiveWorkspaceEnv(),now=new Date()}={}) {
   const day=yesterday(now), stage=time<'09:00'?'draft':'final';
   return transaction(env,db=>{
     if(db.prepare("SELECT 1 FROM daily_digest WHERE day=? AND stage='final'").get(day)) return {status:'final',day};
-    const result=aggregate(db,config,day,now);
+    const result=aggregate(db,config,day,now,stage==='final');
     db.prepare(`INSERT INTO daily_digest VALUES(?,?,?,?,?,?) ON CONFLICT(day) DO UPDATE SET
       stage=excluded.stage,text=excluded.text,coverage=excluded.coverage,refs=excluded.refs,scope=excluded.scope
       WHERE daily_digest.stage='draft'`).run(day,stage,result.text,result.coverage,JSON.stringify(result.refs),config.scope);

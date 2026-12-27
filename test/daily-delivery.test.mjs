@@ -417,20 +417,29 @@ function home() {
   const node = () => ({textContent:'',set innerHTML(_) {assert.fail('日报只接受纯文本');}});
   const text = node(), date = node();
   const card = {isConnected:true,querySelector:key => key === '[data-inf-day]' ? date : text};
-  let privateMode = true, now = +at('08:59');
+  let privateMode = true, now = +at('08:59'), nextId = 0;
   const document = {hidden:false, documentElement:{classList:{contains:n=>n==='pv-on' && privateMode}},
     querySelector:() => ({}), addEventListener:(event,fn)=>listeners.add(fn),removeEventListener:(event,fn)=>listeners.delete(fn)};
   const window = {};
   const context = {window,document, AbortController, Date:class extends Date {static now(){return now;}},
     MutationObserver:class {constructor(fn){this.fn=fn;} observe(){observers.add(this.fn);} disconnect(){observers.delete(this.fn);} },
-    setTimeout:(fn,ms)=>{timers.set(fn,ms);return fn;}, clearTimeout:fn=>timers.delete(fn),
+    setTimeout:(fn,ms)=>{const id=++nextId;timers.set(id,{fn,due:now+ms});return id;}, clearTimeout:id=>timers.delete(id),
     fetch:(url,{signal})=>new Promise(resolve => calls.push({signal,url,reply:(data,ok=true)=>resolve({ok,json:async()=>data})})),
   };
   runInNewContext(source('inf-shell.js'), context);
   const mount = () => window.InfShell.mountHomeSummary(card);
   const change = value => {privateMode=value; for(const fn of [...observers]) fn();};
   const hide = value => {document.hidden=value; for(const fn of [...listeners]) fn();};
-  const advance = time => {now=+time; const fn=timers.keys().next().value; timers.delete(fn); fn();};
+  const advance = time => {
+    assert.ok(+time>=now);
+    for(let n=0; n<100; n++) {
+      const job=[...timers].sort((a,b)=>a[1].due-b[1].due)[0];
+      if(!job || job[1].due>+time) {now=+time;return;}
+      const [id,{fn,due}]=job;
+      timers.delete(id);now=due;fn();
+    }
+    assert.fail('时钟未按实际到期时间向前推进');
+  };
   return {mount,change,hide,advance,text,date,card,calls,timers,listeners,observers};
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -443,7 +452,11 @@ test('GFS 首屏纯文本、移动换行、隐私模式清除并停止请求、�
   const h = home();
   h.mount(); h.mount(); h.change(false);
   assert.equal(h.calls.length,0); assert.equal(h.timers.size,1); assert.equal(h.listeners.size,1);
-  h.advance(at('09:00')); assert.equal(h.calls[0].url,'/api/inf/daily');
+  const deadline=()=>{assert.equal(h.timers.size,1);return [...h.timers.values()][0].due;};
+  const due=+at('09:00');
+  assert.equal(deadline(),due);assert.equal(h.observers.size,1);
+  h.advance(due-1);assert.equal(h.calls.length,0);
+  h.advance(due);assert.equal(h.calls.length,1);assert.equal(h.calls[0].url,'/api/inf/daily');
   h.change(true); assert.equal(h.calls[0].signal.aborted,true); assert.equal(h.timers.size,0);
   h.change(false);
   const text = '<img src=x onerror=bad()>。' + 'long'.repeat(80);
@@ -456,10 +469,34 @@ test('GFS 首屏纯文本、移动换行、隐私模式清除并停止请求、�
   h.hide(true); assert.equal(h.timers.size,0);
   h.hide(false); h.calls[3].reply(report); await flush();
   assert.equal(h.text.textContent,report.text); assert.equal(h.timers.size,1);
-  h.advance(new Date('2026-12-27T16:00:00Z'));
+  const midnight=Date.parse('2026-12-27T16:00:00Z');
+  assert.equal(deadline(),midnight);h.advance(midnight-1);assert.equal(h.text.textContent,report.text);
+  h.advance(midnight);assert.equal(h.date.textContent,'2026-12-27');
   assert.notEqual(h.text.textContent,report.text);
-  h.advance(new Date('2026-12-28T01:00:00Z')); h.calls[4].reply(report,false); await flush();
-  assert.notEqual(h.text.textContent,report.text);
+  const tomorrow=midnight+9*3600000;
+  assert.equal(deadline(),tomorrow);h.advance(tomorrow-1);assert.equal(h.calls.length,4);
+  h.advance(tomorrow);h.calls[4].reply(report,false);await flush();
+  assert.notEqual(h.text.textContent,report.text);assert.equal(deadline(),tomorrow+60000);
+  h.advance(tomorrow+59999);assert.equal(h.calls.length,5);
+  h.advance(tomorrow+60000);assert.equal(h.calls.length,6);
+  h.calls[5].reply(report);await flush();assert.notEqual(h.text.textContent,report.text);
+  assert.equal(deadline(),tomorrow+120000);
+  h.advance(tomorrow+120000);h.calls[6].reply({...report,day:'2026-12-27'});await flush();
+  assert.equal(h.text.textContent,report.text);assert.equal(deadline(),midnight+86400000);
   h.card.isConnected=false; h.change(false);
   assert.equal(h.observers.size + h.listeners.size + h.timers.size,0);
+});
+
+test('本机断网只重试发送前的同步和读取，恢复后仅投递一次',async t=>{
+  for(const code of ['ENOTFOUND','EHOSTUNREACH','ENETDOWN','EHOSTDOWN']) {
+    const {store}=fixture(t); let now=at('08:50'),sent=0;
+    const drop=()=>{ throw Object.assign(new TypeError('fetch failed'),{cause:{code}}); };
+    const replies=[drop,mockMcp(()=>({status:'ready',received:1,complete:true})),drop,mockMcp(()=>report)];
+    const worker=createDailyWorker({store,env:{...env,JOT_DAILY_SEO_ROOT:temp(t)},clock:()=>now,
+      fetchImpl:(...args)=>replies.shift()(...args),run:async(_,input)=>{ if(input){sent++;return receipt;}return recipient; }});
+    assert.equal(await worker(),'unavailable',code);assert.equal(store.haltReason(),null);
+    assert.equal(await worker(),'synced');now=at('09:00');
+    assert.equal(await worker(),'unavailable');assert.equal(store.haltReason(),null);
+    assert.equal(await worker(),'sent');assert.equal(await worker(),'sent');assert.equal(sent,1);
+  }
 });

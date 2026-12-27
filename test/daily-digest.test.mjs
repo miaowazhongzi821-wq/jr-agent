@@ -344,3 +344,89 @@ test('私有归档：不依赖流量开关、不被最近 100 条截断；权限
   chmodSync(join(server.JOT_DATA,'ops-ledger.sqlite'),0o644);
   assert.equal(readDailyDigest({env:server,now}),null);
 });
+
+test('发布与视频仅认核验事件槽，拒绝演练草稿、示例和互相矛盾的口径',async t=>{
+  const cfg=makeLocal(t);
+  const path=join(cfg.seoRoot,'reports/sites/garden.org',day+'-work','RELEASE.md');
+  const raw=readFileSync(path,'utf8');
+  for(const prefix of ['演练草稿：','示例：','并非正式发布：','计划：','演示：']) {
+    writeFileSync(path,raw.replace('主站',prefix+'主站'));
+    const out=await collectDailyFacts(cfg);
+    assert.equal(out.coverage,'partial');
+    assert.equal(digestCounts(out.facts).releases,2,prefix);
+  }
+  const [,receipt]=receipts();
+  for(const prefix of ['草稿示例：','不要把这个当真：','测试演练：','未交付：','转述：']) {
+    const got=opsFacts({day,sites,entries:[{...receipt,summary:prefix+receipt.summary}]});
+    assert.deepEqual(got.facts,[],prefix);assert.equal(got.coverage,'partial');
+  }
+  for(const tail of ['，草稿示例',' 去重正常，实际未成功发布',' 备注：暂未确认']) {
+    assert.deepEqual(opsFacts({day,sites,entries:[{...receipt,summary:receipt.summary+tail}]}).facts,[]);
+  }
+});
+
+test('补录的已核实版本按来源上线时刻，不采用登记时刻或摘要中的伪日期',()=>{
+  const row={...receipts()[0],kind:'release',key:'release-v2',releaseVersion:2,summary:`${day} 08:10 已上线`,createdAt:'2025-02-04T06:00:00.000Z'};
+  const extract=(when,item)=>opsFacts({day:when,sites,entries:[item]});
+  for(const date of [undefined,day,'not-a-date','2025-02-05T05:00:00.000Z']) {
+    assert.equal(extract(day,{...row,releaseCreatedAt:date}).facts.length,0);
+  }
+  assert.deepEqual(extract('2025-02-04',{...row,summary:'上线成功'}).facts,[]);
+  const verified={...row,summary:'版本已确认',releaseCreatedAt:'2025-02-03T15:59:59.999Z'};
+  assert.equal(extract(day,verified).facts.length,1);
+  assert.deepEqual(extract('2025-02-04',verified).facts,[]);
+});
+
+test('多作品按平台分别陈述，展示前四个项目并明确其余数量',async()=>{
+  const {fact,fingerprint:h}=await import('../src/daily-facts.mjs');
+  const works=['youtube','pinterest'].map((p,i)=>fact(day,'video','garden.org',h(`q${i}`),p,h(p)));
+  const commits=Array.from({length:6},(_,i)=>fact(day,'git',`repo${i}`,h(`sha${i}`),'committed',h(`commit${i}`)));
+  const {text}=buildDigest({day,facts:[...works,...commits],coverage:'complete'});
+  assert.match(text,/YouTube 1 条.*Pinterest 1 条/);
+  assert.doesNotMatch(text,/2 条视频已在 YouTube、Pinterest/);
+  assert.match(text,/另有 2 个项目/);
+});
+
+test('跨日、迟到和重启：仅正式归档原子消耗版本、首次公开及可播键，不预占提交或处理中', {skip:process.platform==='win32'},async t=>{
+  const {fact,fingerprint:h,batchHash,scopeHash}=await import('../src/daily-facts.mjs');
+  const server={JOT_DATA:temp(t),DOT_OPS_SITES_JSON:JSON.stringify(sites),JOT_DAILY_PROJECTS:'work'};
+  const scope=scopeHash(domains,['work']);
+  for(let i=0;i<3;i++) {
+    const at=new Date(+now+i*86400000), date=yesterday(at);
+    const opts={now:new Date(+at-60000),env:server,actor};
+    const facts=[];
+    const add=(k,s,a,ref=`${i}:${k}:${s}`)=>facts.push(fact(date,k,domains[0],k==='release'?s:h(s),a,h(ref)));
+    add('release','v2','templates');add('live','one','verified');add('video','one',i?'pinterest':'youtube','a'+i);
+    if(!i){add('submitted','two','queued');add('video','two','pinterest_processing','later');}
+    else {add('live','two','verified');add('video','two','pinterest','later');add('release','v3','editor');add('video','alias','youtube','a0');}
+    const pack={day:date,scope,coverage:'partial',facts};
+    const post={...pack,batch:batchHash(pack),index:0,total:1};
+    for(let n=0;n<2;n++) { recordDailyFacts(post,opts);assert.equal(runDigestTick(opts).status,'draft'); }
+    const db=new DatabaseSync(join(server.JOT_DATA,'ops-ledger.sqlite'));
+    try {
+      if(i===0) {
+        assert.equal(db.prepare('SELECT count(*) AS n FROM daily_firsts').get().n,0);
+        db.exec("CREATE TRIGGER reject_fix BEFORE UPDATE ON daily_digest BEGIN SELECT RAISE(ABORT,'synthetic'); END");
+        assert.throws(()=>runDigestTick({...opts,now:at}));
+        assert.equal(db.prepare('SELECT count(*) AS n FROM daily_firsts').get().n,0);
+        db.exec('DROP TRIGGER reject_fix');
+      }
+    } finally { db.close(); }
+    const finish={...opts,now:at};
+    runDigestTick(finish); const sealed=readDailyDigest(finish);runDigestTick(finish);
+    assert.deepEqual(readDailyDigest(finish),sealed);
+    assert.throws(()=>recordDailyFacts(post,opts));
+    if(i<2) {assert.match(sealed.text,/直链 1 条/);assert.match(sealed.text,/1 条视频/);}
+    if(i===0) assert.match(sealed.text,/新模板页/);
+    if(i===1) {assert.match(sealed.text,/编辑器/);assert.doesNotMatch(sealed.text,/新模板页/);}
+    if(i===2) assert.doesNotMatch(sealed.text,/编辑器|新模板页|可播放|直链/);
+  }
+});
+
+test('真实格式的时间前缀、作品名、板名与去重注记不改变核验槽位',()=>{
+  const [,yt,pin]=receipts();
+  const check=(base,summary)=>opsFacts({day,sites,entries:[{...base,summary,createdAt:day+'T03:00:00Z'}]});
+  assert.equal(digestCounts(check(yt,`${day} 08:35视频发布 queue77 A video title in 2027 YouTube已公开 Shorts可播放 评论已贴 去重Studio无同名公开草稿处理中`).facts).videos,1);
+  assert.equal(digestCounts(check(pin,`${day} 08:35视频发布 queue77 Pinterest Sample Board板已公开 带UTM外链可点击 视频处理中 去重无同名`).facts).processing,1);
+  assert.equal(check(yt,`视频发布 queue77 示例：YouTube已公开 Shorts可播放`).facts.length,0);
+});

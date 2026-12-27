@@ -85,16 +85,23 @@ function releaseReceipt(site,name,raw) {
   }
   const text=raw.replace(/[*`]/g,'').replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g,
     (_,y,m,d)=>`${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`);
-  const header=/^# [^\n]*发布记录[（(](\d{4}-\d\d-\d\d)[）)]/m.exec(text)?.[1];
+  const header=/^# (?![^\n]*(?:示例|模板示范|模拟|演练|草稿|预案))[^\n]*发布记录[（(](\d{4}-\d\d-\d\d)[）)]/m.exec(text)?.[1];
   for(const line of text.split(/\r?\n/)) {
     if(!line.includes(`https://${site}/`) && !line.includes(`(${site})`) && !line.includes(`(${site},`)) continue;
-    if(/未确认发布|未发布成功|仅预览|发布失败|未上线|计划发布|准备发布|待审批|模拟发布/.test(line)) continue;
+    // Admit a receipt only in a documented event slot, never as a quoted example.
+    const slot=line.trim().replace(/^(?:[-+] |\d+[.)、]\s*)/,'');
+    const statement=slot.replace(/零未发布草稿|无剩余草稿差异|待发布改动为?\s*0/g,'');
+    if(/未确认发布|未发布|未通过|仅预览|发布失败|未上线|计划发布|准备发布|待审批|模拟发布|并非发布|演练|(?:草稿|发布)示例|仅供示例|尚未核实/.test(statement)) continue;
     const time=/(\d{4}-\d\d-\d\d) (\d\d:\d\d)(?::(\d\d))?（北京时间）/.exec(line);
+    const dated = time && slot.startsWith(time[0]) && /^(?:站长)?确认发布后|^[，,]?\s*\[[^\]]+\]\(https:\/\//.test(slot.slice(time[0].length).trim());
+    const main = header && /^主站\s*\(([^,)]+)(?:,[^)]*)?\)\s*[:：]\s*v\d+\s*(?:→|发布到|->)\s*v\d+/i.exec(slot)?.[1]===site;
+    const home = time && slot.startsWith(`[正式首页](https://${site}/)`);
+    if (!dated && !main && !home) continue;
     const at=time ? `${time[1]}T${time[2]}:${time[3]||'00'}+08:00` : header;
     if(!eventDay(at)) continue;
     const transition=/v\d+\s*(?:→|发布到|->)\s*v([1-9]\d*)/i.exec(line)?.[1];
     if(transition && ((time && /发布后/.test(line) && /无剩余草稿差异|待发布改动为?\s*0/.test(line) && /HTTP 200|复查线上版本/.test(line)) ||
-      (header && line.includes('主站') && /零未发布草稿/.test(line) && /check\s*(?:\d+\/\d+\s*)?通过/.test(line)))) {
+      (main && /零未发布草稿/.test(line) && /check\s*(?:\d+\/\d+\s*)?通过/.test(line)))) {
       const tags=[];
       const post=text.split(`## v${transition} 发布后复核`)[1]?.split(/\n## /)[0] ?? '';
       if(/含新增模板页/.test(line) && /新模板页[^。\n]*HTTP 200/.test(post) && /模板页渲染 [1-9]\d* 张样卡/.test(post)) tags.push('templates');
@@ -108,7 +115,7 @@ function releaseReceipt(site,name,raw) {
       return {at,version:transition,action:publishedAction(tags)};
     }
     const version=/版本\s*v([1-9]\d*)/i.exec(line)?.[1];
-    if(time && version && /首次发布与验收/.test(text) && /正式首页/.test(line) && /待发布改动\s*0/.test(line) && /release\s+[a-z0-9]{5,}/i.test(line)) {
+    if(home && version && /^# (?![^\n]*(?:草稿|演练|示例))[^\n]*首次发布与验收/m.test(text) && /正式首页/.test(line) && /待发布改动\s*0/.test(line) && /release\s+[a-z0-9]{5,}/i.test(line)) {
       const tags=[],pages=/\b([1-9]\d{0,4}) 页/.exec(line)?.[1];
       if(pages && text.includes(`引擎复检 ${pages}/${pages}、0 错误`)) tags.push('launch_'+pages);
       if(/浏览器抽查：[^\n]*HTTPS 返回 200[^\n]*个人卡[^\n]*PNG 已触发下载/.test(text)) tags.push('cards');
@@ -209,7 +216,7 @@ async function call(name,args,{env=process.env,fetchImpl=fetch}) {
     if(!data) invalid();
     return data;
   } catch (err) {
-    if(err?.name==='TimeoutError' || ['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ENETUNREACH','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET'].includes(err?.cause?.code ?? err?.code)) failure='retry';
+    if(err?.name==='TimeoutError' || ['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ENOTFOUND','ENETUNREACH','EHOSTUNREACH','ENETDOWN','EHOSTDOWN','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET'].includes(err?.cause?.code ?? err?.code)) failure='retry';
     throw Object.assign(Error('Daily MCP request failed.'),{dailyFailure:failure});
   }
 }

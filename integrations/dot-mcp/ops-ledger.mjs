@@ -65,6 +65,9 @@ function withDb(root, write, action) {
       created_at TEXT NOT NULL, proposed_payload TEXT, UNIQUE(engine_id, site_id, kind, item_key)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS ops_entry_site_recent ON entries(engine_id, site_id, id DESC);
+    CREATE TABLE IF NOT EXISTS ops_release_dates (
+      entry_id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS ops_completions (
       entry_id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL
     ) STRICT;`);
@@ -87,10 +90,11 @@ export function dailyOpsRows(db, sites, start, end) {
   // A proposal's created_at is immutable and is not the date it was done.
   // Older transitions lack a completion timestamp. Never date them by guess.
   const rows = db.prepare(`SELECT engine_id,site_id,payload,created_at,
-      CASE WHEN proposed_payload IS NULL THEN created_at ELSE c.occurred_at END AS event_at
+      CASE WHEN kind='release' THEN r.occurred_at WHEN proposed_payload IS NULL THEN created_at ELSE c.occurred_at END AS event_at
     FROM entries e LEFT JOIN ops_completions c ON c.entry_id=e.id
-    WHERE (event_at >= ? AND event_at < ?) OR (event_at IS NULL AND created_at < ?)
-    ORDER BY e.id`).all(start, end, end);
+    LEFT JOIN ops_release_dates r ON r.entry_id=e.id
+    WHERE (event_at >= ? AND event_at < ?) OR (event_at IS NULL AND created_at < ? AND (kind<>'release' OR created_at >= ?))
+    ORDER BY e.id`).all(start, end, end, start);
   const entries = [];
   let partial = rows.length === 0;
   for (const row of rows) {
@@ -99,7 +103,7 @@ export function dailyOpsRows(db, sites, start, end) {
     try {
       const entry=toEntry(row, site);
       if (!row.event_at) { if(entry.result==='done') partial=true; continue; }
-      entries.push({...entry, occurredAt:row.event_at});
+      entries.push({...entry, occurredAt:row.event_at, ...(entry.kind==='release' ? {releaseCreatedAt:row.event_at} : {})});
     } catch { partial = true; }
   }
   return { entries, partial };
@@ -155,7 +159,16 @@ export function readOpsDashboard({ env = effectiveWorkspaceEnv(), engineId, site
   } catch { return { ...empty, ...issue('error', 'ops_storage_unavailable') }; }
 }
 
-export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv() } = {}) {
+// A verified retry must work even when >100 newer rows have pushed the
+// original out of the dashboard. This lookup never creates or changes a row.
+export function recordedRelease(site, key, env) {
+  const state = setup(env);
+  if (state.status !== 'ready') return false;
+  return withDb(state.root, false, db => Boolean(db.prepare(`SELECT 1 FROM entries
+    WHERE engine_id=? AND site_id=? AND kind='release' AND item_key=?`).get(site.engineId, site.siteId, key)));
+}
+
+export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv(), verifiedRelease = null } = {}) {
   const state = setup(env);
   if (state.status !== 'ready') return state;
   if (!input || !validPair(input.engineId, input.siteId)) return issue('error', 'invalid_ops_entry');
@@ -176,8 +189,16 @@ export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv() } = {
         let answer;
         if (!existing) {
           const created_at = new Date().toISOString();
-          db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)')
+          const inserted = db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)')
             .run(...values, payload, created_at);
+          // Internal verified source only; payload and dedup semantics stay unchanged.
+          const at = verifiedRelease?.releaseCreatedAt;
+          if (item.kind === 'release' && verifiedRelease?.liveVersion === item.releaseVersion
+            && typeof at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(at)
+            && Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.parse(created_at)
+            && new Date(at).toISOString().slice(0,19) === at.slice(0,19)) {
+            db.prepare('INSERT INTO ops_release_dates VALUES(?,?)').run(inserted.lastInsertRowid, new Date(at).toISOString());
+          }
           answer = { status: 'ready', entry: toEntry({ payload, created_at }, site), duplicate: false };
         } else if (existing.payload === payload || existing.proposed_payload === payload) {
           answer = { status: 'ready', entry: toEntry(existing, site), duplicate: true };

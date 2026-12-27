@@ -78,7 +78,7 @@ function videoState(platform,text) {
   const marker=platform==='youtube' ? /\bYouTube\s*(?:帖子)?已公开(?=$|[\s，,；;。])/i :
     /\bPinterest(?:[\w -]{1,64}板)?\s*(?:帖子)?已公开(?=$|[\s，,；;。])/i;
   const hit=marker.exec(text);
-  if(!hit) return null;
+  if(!hit || /(?:草稿|预演|示例|演练|测试|未确认|计划|模拟|预期|假设)\s*[:：]?\s*$/u.test(text.slice(0,hit.index))) return null;
   const tail=text.slice(hit.index+hit[0].length).trim();
   const status=tail.split(/\s+(?=评论|去重|简介)/,1)[0].split(/[\s，,；;。]+/).filter(Boolean);
   if(status.some(s=>/^(?:视频|Shorts)?(?:仍在|正在)?(?:转码|上传|编码)?处理中$/i.test(s))) return 'processing';
@@ -99,10 +99,13 @@ export function opsFacts({day, entries=[], sites=[]}) {
     const text=e.summary;
     // Historic receipts sometimes record their event time in the first field.
     const at = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(UTC|GMT|CST|Z|[+-]\d\d:\d\d)?/i.exec(text);
-    const recorded=e.occurredAt ?? e.createdAt;
+    const recorded=e.kind==='release' ? e.createdAt : e.occurredAt ?? e.createdAt;
     const zone=at?.[4]?.toUpperCase();
     const suffix=!zone || zone==='CST'?'+08:00':zone==='UTC' || zone==='GMT'?'Z':zone;
-    const occurredAt = at ? `${at[1]}T${at[2]}:${at[3]||'00'}${suffix}` : recorded;
+    // An ops release is an attestation, not a new release. Only the verified
+    // upstream version timestamp counts; neither prose nor insertion time does.
+    const occurredAt = e.kind==='release' ? e.releaseCreatedAt : at ? `${at[1]}T${at[2]}:${at[3]||'00'}${suffix}` : recorded;
+    if(e.kind==='release' && (typeof occurredAt!=='string' || !instant.test(occurredAt) || Date.parse(occurredAt)>Date.parse(recorded))) { partial=true;continue; }
     if(!eventDay(recorded) || !eventDay(occurredAt) || Date.parse(occurredAt)>Date.parse(recorded)+60000) {partial=true;continue;}
     if(eventDay(occurredAt)!==day) continue;
     const urls=e.urls.map(publicUrl).filter(Boolean);
@@ -116,12 +119,13 @@ export function opsFacts({day, entries=[], sites=[]}) {
       } else if (/提交/.test(e.title)) partial=true;
     } else if(e.kind==='data' && /^vid-pub-(youtube|pinterest)-/.test(e.key)) {
       const platform=e.key.split('-')[2];
-      const queue=/\bqueue(\d{1,12})(?!\d)/i.exec(text)?.[1] ?? /视频发布\s*queue(\d{1,12})(?!\d)/i.exec(text)?.[1];
+      const receipt=text.slice(at?.[0].length || 0).trim();
+      const queue=/^视频发布\s*queue(\d{1,12})(?=\s|[，,；;])/i.exec(receipt)?.[1];
       const link=urls.find(u=>platform==='youtube' ? u.host==='youtube.com' && /^\/shorts\/[a-zA-Z0-9_-]{11}\/?$/.test(u.path) :
         u.host==='pinterest.com' && /^\/pin\/\d{6,25}\/?$/.test(u.path));
       const state=videoState(platform,text);
-      if(!link || !queue || !state || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟|尚未确认|未能确认/.test(text)) {partial=true; continue;}
-      facts.push(fact(occurredAt,'video',site,fingerprint('queue'+queue),platform+(state==='processing'?'_processing':''),fingerprint(link.host+link.path)));
+      if(!link || !queue || !state || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟发布|演练|草稿示例|尚未确认|未能确认/.test(text)) {partial=true; continue;}
+      facts.push(fact(occurredAt,'video',site,fingerprint('queue'+queue),platform+(state==='processing'?'_processing':''),fingerprint(link.host+link.path.replace(/\/$/,''))));
     } else if(e.kind==='release' || /^vid-pub-/.test(e.key)) partial=true;
   }
   return {facts,coverage:partial || !facts.length?'partial':'complete'};
@@ -160,7 +164,7 @@ export function buildDigest({day,facts=[],coverage}) {
   if(byProject.size) lines.push([...byProject].slice(0,4).map(([project,commits])=>{
     const changes=[...new Set(commits.map(v=>topics[v.action]).filter(Boolean))];
     return `${project} 有 ${commits.length} 次代码提交`+(changes.length?'，涉及'+changes.join('、'):'');
-  }).join('；'));
+  }).join('；')+(byProject.size>4?`；另有 ${byProject.size-4} 个项目有代码提交`:''));
   const links=[];
   if(counts.submitted) links.push(`外链提交 ${counts.submitted} 条`);
   if(counts.live) {
@@ -169,7 +173,10 @@ export function buildDigest({day,facts=[],coverage}) {
     links.push(`新增公开直链 ${counts.live} 条${breakdown}`);
   }
   const videos=[];
-  if(counts.videos) videos.push(`${counts.videos} 条视频已在 ${names(false)} 公开并可播放`);
+  if(counts.videos>1 && counts.platforms>1) {
+    const perPlatform=[['youtube','YouTube'],['pinterest','Pinterest']].map(([k,name])=>`${name} ${stages.filter(s=>s===k).length} 条`);
+    videos.push(`共 ${counts.videos} 条视频公开可播放（按作品去重；${perPlatform.join('，')}）`);
+  } else if(counts.videos) videos.push(`${counts.videos} 条视频已在 ${names(false)} 公开并可播放`);
   if(counts.processing) videos.push(`${names(true)} 的帖子已公开，视频仍在处理中`);
   if(links.length) lines.push(links.join('，'));
   if(videos.length) lines.push(videos.join('；'));

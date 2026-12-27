@@ -87,3 +87,24 @@ test('configuration and local storage errors return static codes, and symlinks a
   assert.equal(recordOpsEntry(sample, { env }).reason, 'ops_storage_unavailable');
   assert.equal(readOpsDashboard({ env }).reason, 'ops_storage_unavailable');
 });
+
+test('release date comes only from the verified live version; old records and retries do not acquire insertion dates',async t=>{
+  const {recordVerifiedOpsRelease}=await import('./ops-release.mjs');
+  const env=fixture(t);
+  const input={...pair,releaseVersion:2,title:'正式上线',summary:'只作核验摘要',urls:['https://example.com/']};
+  const at='2024-12-19T15:59:59.123Z';
+  const readSite=async()=>({status:'ready',site:{id:pair.siteId,engineId:pair.engineId,domain:'example.com',status:'live',domainReady:true},release:{status:'ready',liveVersion:2,releaseCreatedAt:at}});
+  assert.equal((await recordVerifiedOpsRelease({...input,releaseCreatedAt:at},{env,readSite})).status,'error');
+  const record=await recordVerifiedOpsRelease(input,{env,readSite});
+  assert.equal(record.duplicate,false);assert.equal('releaseCreatedAt' in record.entry,false);
+  const read=(start,end)=>withDailyDb(env,true,db=>dailyOpsRows(db,sites,start,end));
+  assert.equal(read('2024-12-18T16:00:00Z','2024-12-19T16:00:00Z').entries[0].releaseCreatedAt,at);
+  assert.equal(read(record.entry.createdAt,'2099-01-01T00:00:00Z').entries.length,0);
+  for(let i=0;i<101;i++) assert.equal(recordOpsEntry({...sample,key:`other-${i}`},{env}).status,'ready');
+  const retry=()=>recordVerifiedOpsRelease(input,{env,readSite:()=>assert.fail('retry must not read remote version')});
+  assert.equal((await retry()).duplicate,true);
+  const old={...input,kind:'release',key:'release-v1',releaseVersion:1,result:'done'};
+  assert.equal(recordOpsEntry(old,{env}).duplicate,false);
+  const saved=read(record.entry.createdAt,'2099-01-01T00:00:00Z');
+  assert.equal(saved.partial,true);assert.equal(saved.entries.filter(r=>r.kind==='release').length,0);
+});
