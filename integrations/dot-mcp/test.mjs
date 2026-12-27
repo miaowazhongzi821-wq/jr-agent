@@ -112,7 +112,8 @@ test('IRMAA pilot: real calls, persistence, approval and site boundaries', async
     const a=await call('propose_followup',q);
     assert.ok(!a.isError,JSON.stringify(a));const id=a.structuredContent.task.id;
     assert.equal(readTask(id).status,'proposed');assert.equal(readiness(readTask(id)).ready,false);
-    approveTask(id);
+    assert.throws(() => approveTask(id, {by:'我'}));
+    approveTask(id, {ownerAction:true});
     const b=await call('propose_followup',q);
     assert.equal(b.structuredContent.task.id,id);assert.equal(b.structuredContent.duplicate,true);
     assert.equal(readTask(id).status,'open');

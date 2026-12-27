@@ -8,6 +8,7 @@ import { proposeTask, taskDispatch, withFileLock } from '../../src/tasks.mjs';
 import { ASSIGNEES, WAIT_KINDS, normalizeCheckAt, isValidAssignee } from '../../src/task-dispatch.mjs';
 import { CUSTOM_AGENT_KEY_RE } from './mcp-policy.mjs';
 import { listMcpAgents } from './mcp-tokens.mjs';
+import { sharedEvidence, appendEvidence, taskMatchesSite } from './task-turn.mjs';
 import { redact } from '../../src/redact.mjs';
 import { opsSites } from './ops-ledger.mjs';
 
@@ -141,6 +142,7 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   }
   const title = boundedText(input.title, 'title', 60);
   const detail = boundedText(input.detail, 'detail', 2000);
+  const shared = sharedEvidence(input.shared, detail);
   const criteria = boundedText(input.acceptance, 'acceptance', 1000);
   const due = input.due === undefined || input.due === null || input.due === '' ? undefined : validDate(input.due);
   const assignee = input.assignee && isValidAssignee(input.assignee) ? input.assignee : undefined;
@@ -198,20 +200,24 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
     const sig = hasNewDispatch
       ? [title, detail, criteria, due || null, assignee || null, blockedBy || null, waitKind || null, nextCheckAt || null, waitEvent || null, nextAction || null, ...(reviewPolicy !== undefined || reviewer !== undefined ? [reviewPolicy || null, reviewer || null] : []), ...(publishRequired !== undefined ? [publishRequired] : [])]
       : [title, detail, criteria, due || null];
+    if (input.shared !== undefined) sig.push(shared);
     const mark = markerOf(
       'proposal:' + (resolved.domain === LEGACY_SITE ? '' : resolved.domain + ':') + key,
       sig,
     );
     const ix = new Index();
     ix.refresh();
-    const existing = ix.allTasks().find(t => projectMatches(t.project, resolved) && matchesKey(t.context, mark));
+    const existing = ix.allTasks().find(t => taskMatchesSite(t, resolved) && projectMatches(t.project, resolved) && matchesKey(t.context, mark));
     if (existing) {
       if (!String(existing.context || '').includes(mark)) {
         throw new Error('Operation key already used with different follow-up content.');
       }
       return { site: resolved.domain, task: taskSummary(existing), duplicate: true };
     }
+    const collaboration = { site_ref: { domain: resolved.domain } };
+    appendEvidence(collaboration, resolved, 'proposal', shared);
     const t = proposeTask({
+      ...collaboration,
       title,
       project: resolved.project,
       kind: 'check',

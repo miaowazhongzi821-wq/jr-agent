@@ -25,6 +25,7 @@ import {
 import { recordVerifiedOpsRelease } from './ops-release.mjs';
 import {
   summary, projectMatches, taskMatchesSite, selectTaskQueue, dispatchActionsFor,
+  sharedEvidence, appendEvidence, visibleEvidence, METRICS, CHECKS,
   proposalDenial, lessonInScope, claimPlaybook, playbookRefs, settleFeedback, CLAIM_ID_RE, REVIEW_ID_RE,
 } from './task-turn.mjs';
 import { proposeInfTask, resolveOpsSite } from './inf-proposal.mjs';
@@ -62,6 +63,13 @@ const siteArg = z.string().regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a
 const limitArg = z.number().int().min(1).max(20).default(10);
 const small = z.string().trim().min(1).max(900);
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const sharedArg = z.object({
+  metric:z.enum(METRICS).optional(),status:z.enum(CHECKS).optional(),
+  start:dateArg.optional(),end:dateArg.optional(),previous_start:dateArg.optional(),previous_end:dateArg.optional(),
+  before:z.number().int().min(0).max(9999999).optional(),after:z.number().int().min(0).max(9999999).optional(),
+  samples:z.number().int().min(1).max(9999999).optional(),viewport:z.number().int().min(200).max(8192).optional(),
+  http_status:z.number().int().min(100).max(599).optional(),
+}).strict();
 const taskIdArg = z.string().regex(/^T-\d{4,}$/);
 const lessonIdArg = z.string().regex(/^L-\d{4,}$/);
 const feedbackArg = z.array(z.discriminatedUnion('outcome', [
@@ -599,6 +607,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       key: extKeyArg,
       title: z.string().trim().min(1).max(60),
       detail: z.string().trim().min(1).max(2000),
+      shared: sharedArg.optional(),
       acceptance: z.string().trim().min(1).max(1000),
       due: dateArg.optional(),
       assignee: assigneeArg.optional(),
@@ -616,7 +625,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     }));
   registerToolGuarded('note_followup', spec('Note progress on an existing IRMAA follow-up',
     'Append a sanitized evidence or progress note on any authorized-site task (collaborative across agents). Does not change task status or create reminders.',
-    z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,
+    z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,shared:sharedArg.optional(),
       release_entry_id:z.string().regex(/^\d{8}-\d{6}-[0-9a-f]{4}$/).optional()}).strict(),false),
     wrap(v=>lock(()=>{
       const resolved = resolveSite(v.site);
@@ -628,7 +637,8 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         const entry=readEntry(v.release_entry_id);
         if (!projectMatches(entry.project,resolved) || entry.source!==actor) throw new Error('Release entry is outside this integration.');
       }
-      const mark=candidate('note:'+v.task_id+':'+v.key,[msg,v.release_entry_id || null]);
+      const shared=sharedEvidence(v.shared,msg);
+      const mark=candidate('note:'+v.task_id+':'+v.key,[msg,v.release_entry_id || null,...(v.shared ? [shared] : [])]);
       let duplicate=false;
       const t=updateTask(v.task_id, t=>{
         if (!projectMatches(t.project, resolved) || !taskMatchesSite(t, resolved)) throw new Error('The requested task is outside this integration.');
@@ -637,6 +647,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
           duplicate=true;return false;
         }
         if (t.status==='dropped') throw new Error('The follow-up was cancelled.');
+        appendEvidence(t,resolved,'note',shared);
         t.context=[t.context,`${principalName} 补充：${msg}\n${mark}`].filter(Boolean).join('\n\n');
         if (v.release_entry_id) t.sources=[...new Set([...(t.sources||[]),v.release_entry_id])];
       },{by:principalName,what:'MCP added a progress note'});
@@ -722,7 +733,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         site: resolved.domain,
         actor: dispatchActor.role,
         duplicate: out.duplicate,
-        task: summary(out.task, out.dispatch),
+        task: { ...summary(out.task, out.dispatch), ...(claimed && (!isManaged || hasCap('tasks.read')) ? visibleEvidence(out.task,resolved) : {}) },
         claim_id: claimed || null,
         ...(claimed ? packet : {}),
         ...(feedbackResult ? { lesson_feedback_result: feedbackResult } : {}),

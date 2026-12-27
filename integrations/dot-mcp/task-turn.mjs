@@ -60,6 +60,63 @@ export function taskMatchesSite(t, resolved) {
   return projectMatches(t.project, resolved);
 }
 
+// Shared input is a small, typed projection, never a shortened private note.
+// The optional grammar is parsed only when a new proposal/note arrives. Old
+// context, keys, paths, personal identifiers and arbitrary strings stay private.
+export const METRICS = ['clicks','impressions','indexed','visits','links','errors'];
+export const CHECKS = ['verified','reproduced','not_reproduced','needs_data','blocked'];
+const dayFields = ['start','end','previous_start','previous_end'];
+const bounds = {before:[0,9999999],after:[0,9999999],samples:[1,9999999],viewport:[200,8192],http_status:[100,599]};
+const windowPattern = /^窗口[:：]\s*(\d{4})-(\d\d)-(\d\d)~(\d\d) vs (\d\d)-(\d\d)~(\d\d)[;；]\s*变化[:：]\s*(\d{1,7})\s*(?:->|→)\s*(\d{1,7})(?=$|[（(;；\s])/;
+export function sharedEvidence(input, freshText = '') {
+  if (input === undefined) {
+    const m = windowPattern.exec(freshText);
+    if (!m) return null;
+    const [,y,month,start,end,pm,ps,pe,before,after]=m;
+    if (pm > month) return null; // cross-year comparisons require full dates
+    try { return sharedEvidence({ start:`${y}-${month}-${start}`,end:`${y}-${month}-${end}`,
+      previous_start:`${y}-${pm}-${ps}`,previous_end:`${y}-${pm}-${pe}`,before:Number(before),after:Number(after) }); }
+    catch { return null; }
+  }
+  const reject = () => { throw Error('Invalid shared evidence. Use only the documented dates, counts and enums.'); };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) reject();
+  const fields = ['metric','status',...dayFields,...Object.keys(bounds)];
+  if (!Object.keys(input).length || Object.keys(input).some(k=>!fields.includes(k))) reject();
+  const out={};
+  for (const k of fields) {
+    if (!Object.hasOwn(input,k)) continue;
+    const v=input[k];
+    if (k==='metric') { if(!METRICS.includes(v)) reject(); }
+    else if (k==='status') { if(!CHECKS.includes(v)) reject(); }
+    else if (dayFields.includes(k)) {
+      if(typeof v!=='string' || !/^20\d\d-\d\d-\d\d$/.test(v) || !Number.isFinite(Date.parse(v)) || !new Date(v).toISOString().startsWith(v)) reject();
+    } else if (!Number.isSafeInteger(v) || v<bounds[k][0] || v>bounds[k][1]) reject();
+    out[k]=v;
+  }
+  for(const [a,b] of [['start','end'],['previous_start','previous_end'],['before','after']]) {
+    if ((a in out)!==(b in out) || (a!=='before' && out[a]>out[b])) reject();
+  }
+  return out;
+}
+export function appendEvidence(task,site,source,values) {
+  if (!values) return;
+  const prev=task.shared_evidence || [];
+  const row={domain:site.domain,source,...sharedEvidence(values)};
+  task.shared_evidence=source==='proposal' ? [row] : [
+    ...prev.filter(e=>e.source==='proposal').slice(0,1),...prev.filter(e=>e.source==='note').slice(-3),row,
+  ];
+}
+export function visibleEvidence(task,site) {
+  if (!taskMatchesSite(task,site) || !Array.isArray(task.shared_evidence)) return {};
+  const rows=[];
+  for(const row of task.shared_evidence.slice(0,5)) {
+    if (row?.domain!==site.domain || !['proposal','note'].includes(row.source)) continue;
+    const {domain,source,...values}=row;
+    try { rows.push({source,...sharedEvidence(values)}); } catch { /* malformed stored rows stay private */ }
+  }
+  return rows.length ? { shared_evidence:rows } : {};
+}
+
 // null capabilities means a legacy actor already authorized by resolveDispatchActor.
 // Legacy proposal approval is a separate tool, never implicit dispatch review access.
 export function dispatchActionsFor(role, capabilities) {
@@ -120,9 +177,10 @@ export function selectTaskQueue(tasks, { sites, access, myTurn = false, assignee
     if (!hit) continue;
     const d = taskDispatch(t, { canReview: access?.eligibleReviewer });
     if ((assignee && d.assignee !== assignee) || (actionableOnly && !d.actionable)) continue;
-    const mine = myTurn ? actionsForTask(t, d, access) : null;
+    const mine = actionsForTask(t, d, access);
     if (myTurn && !mine.length) continue;
     out.push({ ...summary(t, d), ...(!siteView ? { site: hit.domain } : {}),
+      ...(mine.length ? visibleEvidence(t,hit) : {}),
       ...(myTurn ? { my_actions: mine, allowed_actions: mine } : {}) });
   }
   if (!siteView) out.sort((a, b) => rank(a.dispatch_state) - rank(b.dispatch_state)

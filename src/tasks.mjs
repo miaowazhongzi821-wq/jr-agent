@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id', 'shared_evidence',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'defer_count', 'handoff_history', 'review_history', 'review_paused', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -148,6 +148,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     log: [],
     context: fields.context || '',
     ...(fields.site_ref ? { site_ref: fields.site_ref, site_request_id: fields.site_request_id } : {}),
+    ...(fields.shared_evidence ? { shared_evidence: fields.shared_evidence } : {}),
   };
   if (!base.title) throw bad('任务要有标题');
   pushLog(base, by, what, now);
@@ -1261,6 +1262,8 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
   const card = createTask({
     title,
     status: shouldOpen ? 'open' : 'proposed',
+    site_ref: fields.site_ref,
+    shared_evidence: fields.shared_evidence,
     context: String(fields.context || '').trim().slice(0, 4000),
     ...(majorDecision ? { owner_major_decision: true } : {}),
     ...(explicitOwnerOp ? { owner_required: true, owner_required_source: 'explicit' } : {}),

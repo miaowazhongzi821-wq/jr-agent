@@ -443,4 +443,43 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   assert.equal(disputed.structuredContent.lesson_feedback_result.applied, 1);
   const newClaim = await send(writer, build('dun'), 'claim');
   assert.deepEqual(newClaim.structuredContent.playbook.map(l => l.id), [late.id]);
+
+  // A reports a numeric anomaly, B acquires and submits it, C verifies it.
+  // No historical prose, marker, private path or note crosses the boundary.
+  const call = async (who,name,args) => {
+    const result=await who.callTool({name,arguments:{site:'example.com',...args}});
+    assert.equal(result.isError,undefined, JSON.stringify(result));
+    return result.structuredContent;
+  };
+  const proposal={key:'typed-proposal',title:'抽查对照样本',assignee:'dun',review_policy:'direct',
+    detail:'窗口：2026-12-11~17 vs 12-04~10；变化：283 -> 155（-45.2%）；私有说明 C:/local/private',acceptance:'核对窗口数据'};
+  const created=await call(cHd,'propose_followup',proposal);
+  assert.equal((await call(cHd,'propose_followup',proposal)).duplicate,true);
+  const task_id=created.task.id;
+  const note={task_id,key:'typed-note',note:'仅供本机保留的补充',shared:{status:'verified',samples:18}};
+  await call(cHd,'note_followup',note);
+  assert.equal((await call(cHd,'note_followup',note)).duplicate,true);
+  for (const shared of [{status:'verified',samples:21},{path:'C:/hidden'},{status:'verified',handle:'private'}]) {
+    const result=await cHd.callTool({name:'note_followup',arguments:{site:'example.com',...note,shared}});
+    assert.equal(result.isError,true);
+  }
+  const assertPacket=row=>{
+    assert.equal(row.shared_evidence.length,2);
+    assert.equal(row.shared_evidence[0].before,283);
+    assert.equal(row.shared_evidence[0].after,155);
+    assert.equal(row.shared_evidence[1].samples,18);
+    assert.doesNotMatch(JSON.stringify(row),/私有说明|本机保留|local|private|dot-op|context|repo/);
+  };
+  const find=items=>items.find(item=>item.id===task_id);
+  assertPacket(find((await call(cDunManaged,'list_site_work',{my_turn:true})).tasks));
+  assertPacket(find((await cDunManaged.callTool({name:'list_ops_work',arguments:{my_turn:true}})).structuredContent.task_queue));
+  for(const denied of [cRead,cHd,audit]) assert.equal('shared_evidence' in find((await call(denied,'list_site_work',{})).tasks),false);
+  const take={task_id,action:'claim',op_key:'take-typed'};
+  const taken=await call(cDunManaged,'dispatch_followup',take);
+  assertPacket(taken.task);assertPacket((await call(cDunManaged,'dispatch_followup',take)).task);
+  const report=await call(cDunManaged,'dispatch_followup',{task_id,action:'review',op_key:'submit-typed',claim_id:taken.claim_id,evidence:'独立复核样本已备齐'});
+  assert.equal(report.task.reviewer,'landun');
+  const ready=find((await call(audit,'list_site_work',{my_turn:true})).tasks);
+  assertPacket(ready);
+  assert.equal((await call(audit,'dispatch_followup',{task_id,action:'accept',op_key:'verify-typed',review_id:ready.review_id,evidence:'复核窗口与样本一致'})).task.status,'done');
 });
