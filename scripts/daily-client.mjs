@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { batchHash, disputedRelease, eventDay, fact, fingerprint, knownFeature, productionReceipt, publicUrl, publishedAction, sampleReceipt, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
+import { batchHash, disputedRelease, eventDay, fact, fingerprint, knownFeature, productionReceipt, publicUrl, publishedAction, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
 
 const invalid = () => {throw Error('Invalid daily source or request.');};
 function dir(path) {
@@ -75,6 +75,15 @@ function mainRelease(slot,site) {
   return m && m[1]===site && m[3]===m[4] ? m[2] : null;
 }
 
+// A neighbouring disclaimer qualifies this receipt, not a new heading or an
+// independent event (e.g. a different site's release or a separate feature plan).
+function releaseDisclaimer(line) {
+  const s=line.replace(/^(?:[>+*-]\s*)+/,'');
+  if(!s || /^#{1,6}\s|^(?:计划|下一步|待办|后续|下一站|另(?:一|一个)?站点?)\s*[:：]/.test(s)) return false;
+  if(/\([^)]*\.[a-z]{2,}[^)]*\)\s*[:：]\s*v\d+|^\d{4}-\d\d-\d\d\s+\d\d:\d\d|^\[正式首页\]\(https:\/\//i.test(s)) return false;
+  return disputedRelease(s);
+}
+
 // Use dated release statements, not filenames, mtime, a preview screenshot,
 // approval alone, or a general assertion of success. Ignore all other prose.
 function releaseReceipt(site,name,raw) {
@@ -93,17 +102,20 @@ function releaseReceipt(site,name,raw) {
   const text=raw.replace(/[*`]/g,'').replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g,
     (_,y,m,d)=>`${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`);
   const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  let heading='',section='';
+  const headings=[];
   for(const [i,line] of lines.entries()) {
-    if(/^# /.test(line)) { heading=line;section='';continue; }
-    if(/^##+ /.test(line)) { section=line;continue; }
+    const level=/^(#{1,6})\s+/.exec(line)?.[1].length;
+    if(level) {
+      headings.length=level;
+      headings[level-1]=line;
+      continue;
+    }
+    const heading=headings[0] || '';
     if(!line.includes(`https://${site}/`) && !line.includes(`(${site})`) && !line.includes(`(${site},`)) continue;
     // Admit a receipt only in a documented event slot, never as a quoted example.
     const slot=line.trim().replace(/^(?:[-+] |\d+[.)、]\s*)/,'');
-    if(disputedRelease(slot) || sampleReceipt(heading) || sampleReceipt(section) || /草稿|预案/.test(heading)) continue;
-    const prev=lines[i-1] || '',next=lines[i+1] || '';
-    if((sampleReceipt(prev) && /以下|如下|[:：]$/.test(prev)) ||
-       (/^(?:[-+>]\s*)?(?:附注|备注|以上|上述|说明|注[:：])/.test(next) && disputedRelease(next))) continue;
+    if(disputedRelease(slot) || headings.some(h=>disputedRelease(h) || /草稿|预案/.test(h))) continue;
+    if(releaseDisclaimer(lines[i-1] || '') || releaseDisclaimer(lines[i+1] || '')) continue;
     const header=/^# .*发布记录[（(](\d{4}-\d\d-\d\d)[）)]$/.exec(heading)?.[1];
     const time=/(\d{4}-\d\d-\d\d) (\d\d:\d\d)(?::(\d\d))?（北京时间）/.exec(line);
     const main=header && mainRelease(slot,site);

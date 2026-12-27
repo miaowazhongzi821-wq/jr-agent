@@ -552,3 +552,47 @@ test('明确为样例或非生产的运营提交和视频不计成果，正常�
     assert.equal(check({...row,environment:'production',dryRun:false}).facts.length,1);
   }
 });
+
+test('主站所属章节与紧邻说明不可否定上线，不能把下一条独立事件混入本次判断',async t=>{
+  const cfg=makeLocal(t);
+  const file=join(cfg.seoRoot,'reports/sites/garden.org',day+'-work','RELEASE.md');
+  const primary='- 主站 (garden.org)：v3 → v4（零未发布草稿，check 通过）';
+  const check=async(before,after,expected)=>{
+    writeFileSync(file,`# 发布记录（${day}）\n${before}\n${primary}\n${after}`);
+    const out=await collectDailyFacts(cfg);
+    assert.equal(out.facts.filter(f=>f.site==='garden.org'&&f.kind==='release').length,expected,`${before}/${after}`);
+    if(!expected) assert.equal(out.coverage,'partial');
+  };
+  for(const scope of ['## 草稿（尚未发布）','## 尚未正式上线','## 仅预览，未确认','## 草稿\n### 主站上线记录','以下内容尚未发布。','仅为示例，未实际发布。']) await check(scope,'',0);
+  for(const note of ['仅为示例，未实际发布。','未实际发布。','未正式上线。','此处只是示例，尚未发布。','这份记录为模拟回执。','- 本次发布待核实。','> 只是演练，请勿入账。','仍需确认发布结果。']) await check('',note,0);
+  await check('## 草稿（未上线）\n## 正式上线','## 下一轮演练',1);
+  await check('- 测试站 (other.org)：v1 → v2（尚未发布）','- 另一站 (other.org)：v2 → v3（未上线）',1);
+  await check('## 主站','- 计划：插画尚未确认导出；待提交收录。',1);
+  await check('## 正式发布','- 下一站：[另一站](https://other.org/) 尚未上线。',1);
+});
+
+test('运营事件标题与实际可播、处理状态必须一致；问句标题、去重附注不是播放状态',()=>{
+  const [,yt,pin]=receipts();
+  const check=(row,title)=>opsFacts({day,sites,entries:[{...row,title}]});
+  for(const title of ['[视频发布] YouTube 未公开，视频处理中','[视频发布] YouTube 视频处理中','YouTube 不可播放','YouTube 仅草稿','YouTube 可播放状态尚未确认','YouTube 发布失败','YouTube 已下架']) {
+    const out=check(yt,title);assert.deepEqual(out.facts,[],title);assert.equal(out.coverage,'partial');
+  }
+  assert.deepEqual(check(pin,'Pinterest 视频已可播放').facts,[]);
+  for(const title of ['[视频发布] YouTube 收益怎么计算？','YouTube 已公开 Shorts可播放','YouTube 去重Studio无同名公开草稿处理中']) assert.equal(check(yt,title).facts.length,1,title);
+  assert.equal(check(pin,'Pinterest 已公开 视频处理中').facts.length,1);
+});
+
+test('常见 demo 或 staging 布尔标记不得被正式版本回执覆盖',async t=>{
+  const cfg=makeLocal(t);
+  const file=join(cfg.seoRoot,'reports/sites/leaf.org',day+'-work','release.json');
+  const release={domain:'leaf.org',url:'https://leaf.org/',publishedAt:day+'T09:00:00Z',publishedVersion:2,liveVersion:2,status:'published',domainReady:true};
+  for(const flag of ['demo','staging','isDemo','is_staging','isSandbox','isMock']) {
+    const ops={...receipts()[0],kind:'release',key:'release-v2',releaseVersion:2,summary:'线上版本已确认',releaseCreatedAt:day+'T01:00:00Z',createdAt:day+'T08:00:00Z',[flag]:true};
+    const ledger=opsFacts({day,sites,entries:[ops]});
+    assert.deepEqual(ledger.facts,[],flag);assert.equal(ledger.coverage,'partial');
+    writeFileSync(file,JSON.stringify({...release,[flag]:true}));
+    const out=await collectDailyFacts(cfg);
+    assert.deepEqual(out.facts.filter(f=>f.kind==='release'&&f.site==='leaf.org'),[],flag);
+    assert.equal(out.coverage,'partial');
+  }
+});

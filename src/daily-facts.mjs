@@ -80,9 +80,9 @@ export function sampleReceipt(value) {
 }
 // Older verified receipts have no environment metadata. Once present, every
 // explicit indicator must agree on production; unknown values are not proof.
-const nonProductionFlags=['dryRun','dry_run','preview','isPreview','is_preview','simulated','simulation','mock','isExample','is_example','test','isTest','is_test','testMode','test_mode','sandbox'];
+const nonProductionFlags=/^(?:is_?)?(?:dry_?run|preview|simulated|simulation|mock|example|test|sandbox|demo|staging)(?:_?mode)?$/i;
 export function productionReceipt(row) {
-  if(nonProductionFlags.some(k=>Object.hasOwn(row,k) && row[k]!==false)) return false;
+  if(Object.keys(row).some(k=>nonProductionFlags.test(k) && row[k]!==false)) return false;
   if(['production','isProduction','is_production'].some(k=>Object.hasOwn(row,k) && row[k]!==true)) return false;
   return ['mode','environment','env'].every(k=>!Object.hasOwn(row,k) || (typeof row[k]==='string' &&
     /^(?:prod(?:uction)?|live|real|actual|publish(?:ed)?|release|生产|正式|正式发布|线上)$/i.test(row[k].trim())));
@@ -103,7 +103,7 @@ export function disputedRelease(value) {
 
 // Parse queue → optional title → expected platform/board → public status →
 // optional metadata. Never search a free-form note for the first positive word.
-function videoReceipt(platform,raw) {
+function videoReceipt(platform,raw,eventTitle) {
   const text=raw.normalize('NFKC').replace(/\p{Cf}/gu,'');
   if(sampleReceipt(text) || /[\r\n]/.test(text)) return null;
   const head=/^视频发布\s*queue(\d{1,12})[\s,;]+(.+)$/i.exec(text);
@@ -120,12 +120,18 @@ function videoReceipt(platform,raw) {
   const notes=status[2] || '';
   if(notes && (!/^(?:评论|简介|去重)/.test(notes) || notes.includes('?'))) return null;
   // Exempt only the actual no-duplicate phrase, not arbitrary text after it.
-  const rest=notes.replace(/去重\s*[A-Za-z]{0,24}\s*无同名(?:公开)?(?:草稿(?:处理中)?|Pin)?(?=$|[\s,;。])/gi,'');
-  const qualifiers=[title,platform==='pinterest' ? hit[2] : '',rest].join(' ');
-  const conflicting=/草稿|处理中|已公开|可播放|下架|已删除|撤回|仅预览|待发布|转码中|审核中|未公开|无法播放|不可播放|未通过|失败|\b(?:not published|not live|private|draft|pending)\b/i;
+  const dedup=/去重\s*[A-Za-z]{0,24}\s*无同名(?:公开)?(?:草稿(?:处理中)?|Pin)?(?=$|[\s,;。])/gi;
+  const qualifiers=[title,platform==='pinterest' ? hit[2] : '',notes.replace(dedup,'')].join(' ');
+  const label=String(eventTitle ?? '').normalize('NFKC').replace(/\p{Cf}/gu,'').replace(dedup,'');
+  const processing=status[1].endsWith('处理中');
+  const conflicting=/草稿|下架|已删除|撤回|仅预览|待发布|审核中|未公开|无法播放|不可播放|不能播放|未通过|失败|\b(?:not published|not live|private|draft|pending)\b/i;
   const uncertain=/(?:未|待|没|没有|无法|不能|尚需|仍需|未经)(?:能|成功|实际|正式|经|独立)?(?:发布|上线|核实|确认|播放|验证|核验|确定|证实|查证)|未知|存疑|不确定|不属实|非正式|待核|疑似/;
-  if(conflicting.test(qualifiers) || uncertain.test(qualifiers)) return null;
-  return {queue:head[1],processing:status[1].endsWith('处理中')};
+  if([qualifiers,label].some(s=>conflicting.test(s) || uncertain.test(s))) return null;
+  // A matching title may repeat the verified state; contradictory claims may
+  // neither override the receipt nor demote a playable work to processing.
+  if(/处理中|转码中|已公开|可播放/.test(qualifiers) ||
+     (processing ? /可播放|可播|播放正常/.test(label) : /处理中|转码中|上传中|编码中|\bprocessing\b/i.test(label))) return null;
+  return {queue:head[1],processing};
 }
 
 // Inf receipts: match positive, typed evidence; never use a note or an old
@@ -165,7 +171,7 @@ export function opsFacts({day, entries=[], sites=[]}) {
     } else if(e.kind==='data' && /^vid-pub-(youtube|pinterest)-/.test(e.key)) {
       const platform=e.key.split('-')[2];
       const receipt=text.slice(at?.[0].length || 0).trim();
-      const event=videoReceipt(platform,receipt);
+      const event=videoReceipt(platform,receipt,e.title);
       const link=urls.find(u=>platform==='youtube' ? u.host==='youtube.com' && /^\/shorts\/[a-zA-Z0-9_-]{11}\/?$/.test(u.path) :
         u.host==='pinterest.com' && /^\/pin\/\d{6,25}\/?$/.test(u.path));
       if(!link || !event || sampleReceipt(e.title)) {partial=true; continue;}
