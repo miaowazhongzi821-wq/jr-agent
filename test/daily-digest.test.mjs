@@ -430,3 +430,95 @@ test('真实格式的时间前缀、作品名、板名与去重注记不改变�
   assert.equal(digestCounts(check(pin,`${day} 08:35视频发布 queue77 Pinterest Sample Board板已公开 带UTM外链可点击 视频处理中 去重无同名`).facts).processing,1);
   assert.equal(check(yt,`视频发布 queue77 示例：YouTube已公开 Shorts可播放`).facts.length,0);
 });
+
+
+test('视频发布整条回执要确证：转述、模拟、疑问及冲突不能躲在标题、板名或附注中',()=>{
+  const [,yt,pin]=receipts();
+  const check=(summary,row=yt)=>opsFacts({day,sites,entries:[{...row,summary}]});
+  for(const s of [
+    '视频发布 queue77 模拟回执：YouTube已公开 Shorts可播放',
+    '视频发布 queue77 同伴转述 YouTube已公开 Shorts可播放',
+    '视频发布 queue77 测试数据 YouTube已公开 Shorts可播放',
+    '视频发布 queue77 Example only: YouTube已公开 Shorts可播放',
+    '视频发布 queue77 假如完成：YouTube已公开 Shorts可播放',
+    '转述：'+yt.summary,yt.summary+'，仅为示例',yt.summary+' 评论已贴，备注：模拟结果',
+    yt.summary+' 去重Studio无同名公开草稿处理中 备注：仅供演示',
+    yt.summary+' 简介已填，实际未确认',yt.summary+' 去重无同名，仍需核实播放',
+    yt.summary+' 去重无同名，视频已下架',yt.summary+' 去重检查：仍在处理中',
+    yt.summary+' 评论已贴，Shorts尚不可播放',yt.summary+' 简介已填，但视频未通过审核',
+    yt.summary+'？',yt.summary+' 去重无同名，实为测试回执',
+    '视频发布 queue77 YouTube已公开 视频处理中，视频可播放',
+  ]) {
+    const out=check(s);
+    assert.equal(digestCounts(out.facts).videos,0,s);
+    assert.deepEqual(out.facts,[],s);assert.equal(out.coverage,'partial',s);
+  }
+  for(const s of ['视频发布 queue77 Pinterest 模拟回执板已公开 视频处理中',pin.summary+' 去重Created无同名Pin 仅为示例',pin.summary+'，实际未确认']) {
+    const out=check(s,pin);
+    assert.deepEqual(out.facts,[],s);assert.equal(out.coverage,'partial',s);
+  }
+});
+
+test('合法视频可保留双语标题、板名、评论置顶和简介限制，以及无同名草稿去重说明',()=>{
+  const [,yt,pin]=receipts();
+  const check=(row,s)=>opsFacts({day,sites,entries:[{...row,summary:`${day} 08:35视频发布 queue77 ${s}`,createdAt:day+'T03:00:00Z'}]});
+  for(const title of ['如何计算每月收益？','How many views for $100/mo in 2027?','中文指南 | Creator Tools 101']) {
+    const result=check(yt,`${title} YouTube已公开 Shorts可播放 评论已贴未置顶(置顶需一次性验证未做) 去重Studio无同名公开草稿处理中 简介外链不可点击文本保留 非Wiki 100%Free No signup estimate not a promise`);
+    assert.equal(digestCounts(result.facts).videos,1,title);assert.equal(result.coverage,'complete');
+  }
+  for(const board of ['Free Online Tools','实用工具精选','设计 & 创作']) {
+    const result=check(pin,`创作教程 Pinterest ${board}板已公开 带UTM外链可点击 视频处理中 去重Created无同名Pin 非Wiki 100%Free No signup estimate not a promise`);
+    assert.equal(digestCounts(result.facts).processing,1,board);assert.equal(result.coverage,'complete');
+  }
+});
+
+test('版本事件整行须确证：示例、转述、冲突或未核实不构成上线',async t=>{
+  const cfg=makeLocal(t);
+  const file=join(cfg.seoRoot,'reports/sites/garden.org',day+'-work','RELEASE.md');
+  const base='主站 (garden.org)：v3 → v4（零未发布草稿，check 通过）';
+  const header=`# 发布记录（${day}）`;
+  async function check(line,heading=header) {
+    writeFileSync(file,`${heading}\n- ${line}`);
+    const out=await collectDailyFacts(cfg);
+    const counts=digestCounts(out.facts.filter(f=>f.site==='garden.org'));
+    assert.equal(counts.releases,0,line);assert.equal(out.coverage,'partial',line);
+  }
+  for(const line of [base.replace('）','，仅为示例）'),'转述：'+base,base.replace('零未发布','模拟回执，零未发布'),
+    base.replace('check','测试数据：check'),base+'。附注：环境演练',base+'，结果尚待确认',base+'，仅是发布模板',
+    base+'。实际发布状态未知',base+'（未能核实上线）',base+'。备注：示范而已',base+'。未正式发布',
+    base+'。dry run only',base+'，真实状态以复核为准',base+'，未实际发出',base.replace('check','check 2/3'),
+    base+'？',base+'。非正式发布',base+'，仅预发布环境通过']) await check(line);
+  for(const heading of [`# 测试数据 发布记录（${day}）`,header+'（仅为模拟）',header+'\n> 以下为演练示例：']) await check(base,heading);
+  writeFileSync(file,`# Garden Winter Mail 发布记录（${day}）\n- 主站 (garden.org, s_sample)：v35 → v36（修订 48，零未发布草稿，gefeisites:check 15/15 通过，0 错误 / 0 警告）。`);
+  assert.equal((await collectDailyFacts(cfg)).facts.find(f=>f.site==='garden.org'&&f.kind==='release').subject,'v36');
+});
+
+test('首发与带时刻上线不采信模拟或未确认；独立的收录与推送说明不否定发布',async t=>{
+  const cfg=makeLocal(t);
+  for(const [domain,name,marker] of [['fruit.org','acceptance.md','含新增模板页。'],['tea.org','launch.md','release abc123。']]) {
+    const file=join(cfg.seoRoot,'reports/sites',domain,day+'-work',name);
+    const raw=readFileSync(file,'utf8');
+    for(const suffix of ['附注：这是模拟回执。','以上为测试示例。','发布结果待确认。','尚未核实上线。','发布未成功。']) {
+      writeFileSync(file,raw.replace(marker,marker+suffix));
+      const out=await collectDailyFacts(cfg);
+      assert.equal(out.facts.some(f=>f.kind==='release'&&f.site===domain),false,suffix);assert.equal(out.coverage,'partial');
+    }
+    writeFileSync(file,raw.replace(marker,marker+'Bing 浏览器推送待确认；不代表 Google 收录。预览环境记录为发布前基线。未开启新服务或发布社媒。'));
+    assert.ok((await collectDailyFacts(cfg)).facts.some(f=>f.kind==='release'&&f.site===domain));
+  }
+});
+
+test('结构化版本和回执时间不能替明示模拟的记录背书',async t=>{
+  const item={...receipts()[0],kind:'release',key:'release-v2',releaseVersion:2,summary:'模拟回执：已上线',releaseCreatedAt:day+'T01:00:00Z',createdAt:day+'T08:00:00Z'};
+  const out=opsFacts({day,sites,entries:[item]});
+  assert.deepEqual(out.facts,[]);assert.equal(out.coverage,'partial');
+  const cfg=makeLocal(t);
+  const file=join(cfg.seoRoot,'reports/sites/leaf.org',day+'-work','release.json');
+  const release={domain:'leaf.org',url:'https://leaf.org/',publishedAt:day+'T09:00:00Z',publishedVersion:2,liveVersion:2,status:'published',domainReady:true};
+  for(const flag of [{dryRun:true},{mode:'simulation'},{note:'测试回执，并未发布'}]) {
+    writeFileSync(file,JSON.stringify({...release,...flag}));
+    const result=await collectDailyFacts(cfg);
+    assert.deepEqual(result.facts.filter(f=>f.kind==='release'&&f.site==='leaf.org'),[]);
+    assert.equal(result.coverage,'partial');
+  }
+});

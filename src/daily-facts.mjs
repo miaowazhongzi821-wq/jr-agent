@@ -72,17 +72,51 @@ export function validFact(v, day) {
   }
 }
 
-// A receipt has a platform publication marker, then a status, then optional
-// metadata. Future predictions and the draft-deduplication note are not states.
-function videoState(platform,text) {
-  const marker=platform==='youtube' ? /\bYouTube\s*(?:帖子)?已公开(?=$|[\s，,；;。])/i :
-    /\bPinterest(?:[\w -]{1,64}板)?\s*(?:帖子)?已公开(?=$|[\s，,；;。])/i;
-  const hit=marker.exec(text);
-  if(!hit || /(?:草稿|预演|示例|演练|测试|未确认|计划|模拟|预期|假设)\s*[:：]?\s*$/u.test(text.slice(0,hit.index))) return null;
-  const tail=text.slice(hit.index+hit[0].length).trim();
-  const status=tail.split(/\s+(?=评论|去重|简介)/,1)[0].split(/[\s，,；;。]+/).filter(Boolean);
-  if(status.some(s=>/^(?:视频|Shorts)?(?:仍在|正在)?(?:转码|上传|编码)?处理中$/i.test(s))) return 'processing';
-  return status.length===1 && /^(?:Shorts|视频)(?:已)?可播放$/i.test(status[0]) ? 'playable' : null;
+// Reject disclaimers in the entire event, including headings, titles and notes.
+// A timestamp, public URL or version alone does not make a rehearsal real.
+export function sampleReceipt(value) {
+  const text=String(value ?? '').normalize('NFKC').replace(/\p{Cf}/gu,'');
+  return /模拟|演示|演练|预演|测试|示例|样例|示范|举例|假设|假如|假想|虚构|虚拟回执|转述|据说|据称|传闻|听说|转引|仅供参考|仅作参考|非真实|并非真实|仿真|沙盒|\b(?:dry[ -]?run|simulat(?:ion|ed)|mock|fictional|demo|example|test(?:ing)?|rehearsal|unconfirmed|unverified)\b(?!\.\w)/iu.test(text);
+}
+export function disputedRelease(value) {
+  const event=String(value ?? '').normalize('NFKC').replace(/\p{Cf}/gu,'')
+    .replace(/零未发布草稿|无剩余草稿差异|待发布改动为?\s*0(?!\d)/g,'');
+  if(sampleReceipt(event)) return true;
+  // Evaluate qualifiers in their own clause: a push, indexing check or device
+  // download can still be pending even after a verified production release.
+  return event.split(/[,;。\n]/).some(part=>{
+    const s=part.trim();
+    if(/(?:未|没有|并非|非|不算|不代表|取消|待|准备|计划|预计|暂缓)(?:能|实际|正式|成功|真正|确认|核实|完成|对外|公开|生产)*(?:发布|上线)|(?:发布|上线)(?:状态|结果)?(?:未成功|失败|已?取消|已?撤回|已?回滚|未知|不明|存疑)|未通过|仅预览|预发布环境|待审批|仅是发布模板|\b(?:not published|not live|preview only|pending release)\b/i.test(s)) return true;
+    if(/推送|收录|索引|下载|设备保存|社媒/.test(s) && !/发布(?:状态|结果)|上线(?:状态|结果)/.test(s)) return false;
+    return /[?]|(?:未|待|没|无|需|无法|不能|尚需|仍需)(?:能|经|法|得到|经独立)?(?:确认|核实|核验|证实|确定|验证)|存疑|不确定|有待复核|以复核为准|未实际发出/.test(s);
+  });
+}
+
+// Parse queue → optional title → expected platform/board → public status →
+// optional metadata. Never search a free-form note for the first positive word.
+function videoReceipt(platform,raw) {
+  const text=raw.normalize('NFKC').replace(/\p{Cf}/gu,'');
+  if(sampleReceipt(text) || /[\r\n]/.test(text)) return null;
+  const head=/^视频发布\s*queue(\d{1,12})[\s,;]+(.+)$/i.exec(text);
+  if(!head) return null;
+  const marker=platform==='youtube' ? /^(?:(.{1,180}?)\s+)?YouTube\s*(?:帖子)?已公开[\s,;。]+(.+)$/i :
+    /^(?:(.{1,180}?)\s+)?Pinterest(?:\s*([\p{L}\p{N} &_.+\-]{1,64})板)?\s*(?:帖子)?已公开[\s,;。]+(.+)$/iu;
+  const hit=marker.exec(head[2]);
+  if(!hit) return null;
+  const title=hit[1] || '';
+  if(/[:;。]$|发布|可播放|已公开|处理中|回执|仅供|转发|可能|预期|预计|计划|预告|假定|如若|引述|声称/.test(title)) return null;
+  const tail=hit.at(-1).replace(/^带\s*UTM\s*外链可点击[\s,;。]+/i,'');
+  const status=/^((?:Shorts|视频)(?:已)?可播放|(?:视频|Shorts)?(?:仍在|正在)?(?:转码|上传|编码)?处理中)(?:[\s,;。]+(.*))?$/i.exec(tail);
+  if(!status) return null;
+  const notes=status[2] || '';
+  if(notes && (!/^(?:评论|简介|去重)/.test(notes) || notes.includes('?'))) return null;
+  // Exempt only the actual no-duplicate phrase, not arbitrary text after it.
+  const rest=notes.replace(/去重\s*[A-Za-z]{0,24}\s*无同名(?:公开)?(?:草稿(?:处理中)?|Pin)?(?=$|[\s,;。])/gi,'');
+  const qualifiers=[title,platform==='pinterest' ? hit[2] : '',rest].join(' ');
+  const conflicting=/草稿|处理中|已公开|可播放|下架|已删除|撤回|仅预览|待发布|转码中|审核中|未公开|无法播放|不可播放|未通过|失败|\b(?:not published|not live|private|draft|pending)\b/i;
+  const uncertain=/(?:未|待|没|没有|无法|不能|尚需|仍需|未经)(?:能|成功|实际|正式|经|独立)?(?:发布|上线|核实|确认|播放|验证|核验|确定|证实|查证)|未知|存疑|不确定|不属实|非正式|待核|疑似/;
+  if(conflicting.test(qualifiers) || uncertain.test(qualifiers)) return null;
+  return {queue:head[1],processing:status[1].endsWith('处理中')};
 }
 
 // Inf receipts: match positive, typed evidence; never use a note or an old
@@ -110,7 +144,7 @@ export function opsFacts({day, entries=[], sites=[]}) {
     if(eventDay(occurredAt)!==day) continue;
     const urls=e.urls.map(publicUrl).filter(Boolean);
     const ref=fingerprint(JSON.stringify([e.kind,e.key,urls]));
-    if(e.kind==='release' && e.key===`release-v${e.releaseVersion}` && Number.isSafeInteger(e.releaseVersion) && e.releaseVersion>0 && urls.some(u=>u.host===site)) {
+    if(e.kind==='release' && e.key===`release-v${e.releaseVersion}` && Number.isSafeInteger(e.releaseVersion) && e.releaseVersion>0 && urls.some(u=>u.host===site) && !disputedRelease(`${e.title ?? ''}\n${text}`)) {
       facts.push(fact(occurredAt,'release',site,`v${e.releaseVersion}`,'published',ref));
     } else if(e.kind==='backlink' && /^backlink-/.test(e.key) && !/recheck|existing|review/i.test(e.key) && !/复检|已有|复查|日报/.test(e.title)) {
       const submit=urls.find(u=>u.host!==site && /^\/(?:submit|add)(?:\/|$)/.test(u.path));
@@ -120,12 +154,11 @@ export function opsFacts({day, entries=[], sites=[]}) {
     } else if(e.kind==='data' && /^vid-pub-(youtube|pinterest)-/.test(e.key)) {
       const platform=e.key.split('-')[2];
       const receipt=text.slice(at?.[0].length || 0).trim();
-      const queue=/^视频发布\s*queue(\d{1,12})(?=\s|[，,；;])/i.exec(receipt)?.[1];
+      const event=videoReceipt(platform,receipt);
       const link=urls.find(u=>platform==='youtube' ? u.host==='youtube.com' && /^\/shorts\/[a-zA-Z0-9_-]{11}\/?$/.test(u.path) :
         u.host==='pinterest.com' && /^\/pin\/\d{6,25}\/?$/.test(u.path));
-      const state=videoState(platform,text);
-      if(!link || !queue || !state || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟发布|演练|草稿示例|尚未确认|未能确认/.test(text)) {partial=true; continue;}
-      facts.push(fact(occurredAt,'video',site,fingerprint('queue'+queue),platform+(state==='processing'?'_processing':''),fingerprint(link.host+link.path.replace(/\/$/,''))));
+      if(!link || !event || sampleReceipt(e.title)) {partial=true; continue;}
+      facts.push(fact(occurredAt,'video',site,fingerprint('queue'+event.queue),platform+(event.processing?'_processing':''),fingerprint(link.host+link.path.replace(/\/$/,''))));
     } else if(e.kind==='release' || /^vid-pub-/.test(e.key)) partial=true;
   }
   return {facts,coverage:partial || !facts.length?'partial':'complete'};
