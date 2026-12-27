@@ -13,7 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { AGENT_ASSIGNEES, ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, MAX_HANDOFFS, MAX_REVIEW_RETURNS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
+import { AGENT_ASSIGNEES, ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, MAX_HANDOFFS, MAX_REVIEW_RETURNS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, deliveryReviewer, isHardOwnerTask, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -25,7 +25,7 @@ export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有�
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
 const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
-  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'handoff_history', 'review_history', 'review_paused', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
+  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'defer_count', 'handoff_history', 'review_history', 'review_paused', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
 
@@ -274,10 +274,10 @@ export const TODO_CATEGORIES = [
   ['maybe_done', '待验收'],
   ['devin', '阻塞'],
 ];
-export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null, customLabels = null } = {}) {
+export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null, customLabels = null, canReview } = {}) {
   const cx = complexity || todoComplexity(t);
   const rd = r || localReadiness(t, { now });
-  return buildDispatch(t, { now, complexity: cx, readiness: rd, customLabels });
+  return buildDispatch(t, { now, complexity: cx, readiness: rd, customLabels, canReview });
 }
 export function todoCategory(t, r = readiness(t), now = new Date()) {
   const d = buildDispatch(t, { now, complexity: todoComplexity(t), readiness: r });
@@ -309,6 +309,20 @@ export function todoComplexity(t) {
 
 const hm = (iso) => String(iso || '').slice(11, 16);
 
+// A legacy CLI name is an audit label, never a dispatch credential. Re-evaluate
+// the persisted card under its lock, including old cards without dispatch_ops.
+const managed = t => Boolean(t.assignee || t.proposed_by || t.claim_id || t.dispatch_ops?.length || t.site_ref?.domain || t.reviewer || t.publish_review || t.review_paused || t.defer_count);
+function legacyGuard(t, now, { by, ownerAction = false, confirm = false, automatic = false } = {}) {
+  assertOrdinaryReview(t, now);
+  const state = taskState(t, now);
+  if (state === 'proposed') throw bad('这件还在等批', 409);
+  if (state === 'claimed' && (automatic || t.claimed_by !== by)) throw bad(`${t.claimed_by} 领着这件，${hm(t.claim_until)} 前让它做完`, 409);
+  if (managed(t) || t.publish_required || t.review_policy === 'release' || (t.maybe_done && !confirm)) throw bad('按当前派单凭据和版本处理，不能用旧入口代替领取或独立验收', 409);
+  const d = taskDispatch(confirm ? { ...t, maybe_done: null } : t, { now });
+  if (state === 'blocked' || state === 'waiting' || ((t.wait_kind || t.next_check_at) && ['waiting_data','observing','waiting_reply'].includes(d.state))
+    || (!ownerAction && (isHardOwnerTask(t) || (d.state === 'manual' && d.block_code !== 'missing_info')))) throw bad('当前仍在等待、阻塞或有人工锁', 409);
+}
+
 export function claimTask(id, { by, hours = 2, now = new Date() } = {}) {
   if (!line(by, 40)) throw bad('要写是谁领的：--by codex / claude / 你的名字');
   const h = Number(hours);
@@ -319,7 +333,7 @@ export function claimTask(id, { by, hours = 2, now = new Date() } = {}) {
     const renewing = r.state === 'claimed' && r.dispatch_state === 'claimed';
     if (!renewing && !r.ready) throw bad(`现在不能领：${whyNot(t, r)}`, 409);
     if (t.assignee && r.owner_assignee !== by) throw bad(`该任务已指派给 ${r.owner_assignee}，现在不能领`, 403);
-    if (renewing && t.claim_id) throw bad('MCP 租约不能通过旧 CLI 续领', 409);
+    if (managed(t) || t.review_policy === 'release') throw bad('受管任务不能领：改用派单入口，MCP 租约不能通过旧 CLI 续领', 409);
     delete t.claim_id;
     t.status = 'claimed';
     t.claimed_by = by;
@@ -330,6 +344,7 @@ export function claimTask(id, { by, hours = 2, now = new Date() } = {}) {
 export function releaseTask(id, { by = '我', reason, now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (t.status !== 'claimed') throw bad('这张卡没人领');
+    legacyGuard(t, now, { by });
     t.status = 'open';
     delete t.claimed_by;
     delete t.claim_until;
@@ -348,7 +363,7 @@ export function noteTask(id, text, { by = '我', now = new Date() } = {}) {
  * 做完。agent 必须带证据（提交、PR、链接、命令输出、核对结果），没有证据不算做完。
  * record 为真时顺手记一条记录，今天页、项目页能看到谁做了什么；在页面上勾掉的不记，不然时间线上全是勾选
  */
-export function finishTask(id, { evidence, by = '我', record = true, now = new Date() } = {}) {
+export function finishTask(id, { evidence, by = '我', record = true, ownerAction = false, now = new Date() } = {}) {
   const ev = String(evidence || '').trim();
   if (ev.length < 4) throw bad('要带证据才算做完：--evidence "PR 链接 / 提交号 / 线上核对结果 / 命令输出"');
   let already = false;
@@ -358,11 +373,7 @@ export function finishTask(id, { evidence, by = '我', record = true, now = new 
       already = true;
       return false;
     }
-    if (taskState(t, now) === 'claimed' && t.claimed_by !== by) throw bad(`${t.claimed_by} 领着这件，${hm(t.claim_until)} 前让它做完`, 409);
-    const dGate = buildDispatch(t, { now });
-    if (dGate.publish_required && dGate.publish_stage !== 'published') {
-      throw bad('该发布任务尚未完成 Dot 评审与发布记录，请先 submit_for_review → Dot approve_publish → record_publish', 409);
-    }
+    legacyGuard(t, now, { by, ownerAction });
     t.status = 'done';
     t.done_at = localIso(now);
     t.done_by = by;
@@ -400,7 +411,7 @@ export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) 
   const ev = String(evidence || '').trim();
   if (ev.length < 4) throw bad('要带证据才能交验收：--evidence "提交号 / 线上地址 / 核查要点"');
   const t0 = readTask(id);
-  assertOrdinaryReview(t0, now);
+  legacyGuard(t0, now, { by });
   if (['done', 'dropped', 'proposed'].includes(t0.status)) throw bad(t0.status === 'proposed' ? '这件还在等批（用户或 agent 都可批）' : '这张卡已经关了');
   if (taskState(t0, now) === 'claimed' && t0.claimed_by !== by) throw bad(`${t0.claimed_by} 领着这件，${hm(t0.claim_until)} 前让它交`, 409);
   const source = ['codex', 'claude', 'grok'].includes(by) ? by : 'cli';
@@ -412,7 +423,8 @@ export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) 
     now,
   });
   return updateTask(id, (t) => {
-    assertOrdinaryReview(t, now);
+    legacyGuard(t, now, { by });
+    if (['done','dropped'].includes(t.status) || t.updated_at !== t0.updated_at) throw bad('任务已变更，不能提交旧证据', 409);
     t.maybe_done = { evidence: ev.slice(0, 1000), entry_id: out.id, quote_found: true, at: localIso(now), by };
     t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
     t.sources = [...new Set([...t.sources, out.id])];
@@ -427,6 +439,7 @@ export function blockTask(id, { reason, by = '我', now = new Date() } = {}) {
   if (!why) throw bad('要写卡在哪：--reason "…"');
   return updateTask(id, (t) => {
     if (t.status === 'done' || t.status === 'dropped') throw bad('这张卡已经关了');
+    legacyGuard(t, now, { by });
     t.status = 'blocked';
     t.blocked_reason = why.slice(0, 500);
     delete t.claimed_by;
@@ -435,8 +448,10 @@ export function blockTask(id, { reason, by = '我', now = new Date() } = {}) {
 }
 
 /** 重新打开：页面上取消勾选、或者卡住的问题解决了 */
-export function reopenTask(id, { by = '我', now = new Date() } = {}) {
+export function reopenTask(id, { by = '我', ownerAction = false, now = new Date() } = {}) {
   return updateTask(id, (t) => {
+    if (t.status === 'proposed' || t.maybe_done || t.claim_id || (!ownerAction && (managed(t) || isHardOwnerTask(t)))) throw bad('不能通过旧入口解除派单或人工锁', 409);
+    if (ownerAction) delete t.defer_count;
     t.status = 'open';
     if (t.review_paused) { delete t.review_paused; delete t.next_action; }
     for (const k of ['done_at', 'done_by', 'evidence', 'blocked_reason', 'claimed_by', 'claim_until']) delete t[k];
@@ -446,7 +461,7 @@ export function reopenTask(id, { by = '我', now = new Date() } = {}) {
 export function confirmMaybe(id, { by = '我', now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (!t.maybe_done) throw bad('这张卡没有“可能已完成”');
-    assertOrdinaryReview(t, now);
+    legacyGuard(t, now, { by, confirm: true });
     t.status = 'done';
     t.done_at = localIso(now);
     t.done_by = by;
@@ -457,6 +472,8 @@ export function confirmMaybe(id, { by = '我', now = new Date() } = {}) {
 
 export function dismissMaybe(id, { by = '我', now = new Date() } = {}) {
   return updateTask(id, (t) => {
+    legacyGuard(t, now, { by, confirm: true });
+    delete t.review_id;
     t.maybe_done = undefined;
   }, { by, what: '还没做完', now });
 }
@@ -466,7 +483,9 @@ export function mergeTask(fromId, intoId, { by = '我', now = new Date() } = {})
   if (fromId === intoId) throw bad('不能并到自己');
   const from = readTask(fromId);
   if (from.status === 'dropped') throw bad(`${fromId} 已经是不做了`);
+  legacyGuard(from, now, { by });
   const into = updateTask(intoId, (t) => {
+    legacyGuard(t, now, { by });
     if (t.status === 'dropped') throw bad(`${intoId} 已经是不做了，换一张并`);
     t.sources = [...new Set([...t.sources, ...from.sources])];
     for (const k of ['project', 'kind', 'executor', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_for']) if (!t[k] && from[k]) t[k] = from[k];
@@ -475,6 +494,7 @@ export function mergeTask(fromId, intoId, { by = '我', now = new Date() } = {})
     if (from.status === 'done' && t.status !== 'done') Object.assign(t, { status: 'done', done_at: from.done_at, done_by: from.done_by, evidence: from.evidence });
   }, { by, what: `并入 ${fromId}（${from.title}）`, now });
   updateTask(fromId, (t) => {
+    legacyGuard(t, now, { by });
     t.status = 'dropped';
     t.merged_into = intoId;
   }, { by, what: `和 ${intoId} 是同一件，并过去了`, now });
@@ -482,7 +502,7 @@ export function mergeTask(fromId, intoId, { by = '我', now = new Date() } = {})
 }
 
 /** 补字段。空字符串表示清掉。agent 查到了仓库、完成标准，或者确认等的事已经发生，都用这个 */
-export function setTask(id, fields, { by = '我', reason, now = new Date() } = {}) {
+export function setTask(id, fields, { by = '我', reason, ownerAction = false, initialize = false, now = new Date() } = {}) {
   const patch = {};
   const changed = [];
   for (const [k, raw] of Object.entries(fields)) {
@@ -591,7 +611,17 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
   if (!changed.length) throw bad('没有要改的字段');
   let what = `改了 ${changed.join('、')}`;
   return updateTask(id, (t) => {
-    // 等批的卡用户和 agent 都能批/打回（devin 授权）：set --status open 是批准、dropped 是打回，
+    const protectedCard = managed(t) || isHardOwnerTask(t) || t.review_policy === 'release' || t.publish_required || t.maybe_done;
+    const onlyTighten = changed.every(k => (k === 'owner_required' && patch[k] === true) || (k === 'blocked_by' && patch[k] === 'owner'));
+    const scheduleLater = t.status === 'open' && !t.maybe_done && !isHardOwnerTask(t) && !t.publish_review && !t.review_paused
+      && changed.every(k => ['wait_kind','next_check_at'].includes(k)) && patch.wait_kind === t.wait_kind
+      && Date.parse(patch.next_check_at) > Math.max(+now, Date.parse(t.next_check_at) || 0);
+    if (!initialize && !ownerAction && !onlyTighten && !scheduleLater && (protectedCard || (t.status === 'claimed' && patch.status))) {
+      throw bad('派单卡或人工锁不能通过旧 CLI 修改，发布评审流程已绑定原 Muse 时不得改派', 409);
+    }
+    if (patch.status && (t.claim_id || t.maybe_done || (protectedCard && t.status === 'proposed'))) throw bad('请使用对应的领取、验收或审批入口', 409);
+    if (patch.status === 'open' && ownerAction) delete t.defer_count;
+    // 纯本地未托管提案：set --status open 是批准、dropped 是打回，
     // 批准人记 by、理由记 reason，页面上能看到是谁批的
     if (t.status === 'proposed' && (patch.status === 'open' || patch.status === 'dropped')) {
       markReview(t, patch.status === 'open' ? 'approve' : 'reject', { by, reason, now });
@@ -634,7 +664,8 @@ export function recordReplyEvent(id, { evidence, by = '我', now = new Date() } 
   if (!ev || ev.length < 2) throw bad('收到回复要填写简短证据说明');
   return updateTask(id, (t) => {
     if (['done', 'dropped'].includes(t.status)) throw bad('这张卡已关闭，不能再记录回复');
-    if (t.review_paused || (t.status === 'blocked' && t.wait_kind !== 'reply')) return false;
+    if (t.review_paused || t.defer_count >= 2 && t.status === 'blocked' || t.maybe_done || isHardOwnerTask(t)
+      || (managed(t) && (t.wait_kind !== 'reply' || t.status === 'blocked')) || (t.status === 'blocked' && t.wait_kind !== 'reply')) return false;
     t.reply_at = localIso(now);
     t.reply_evidence = ev;
     if (t.status === 'blocked' && t.blocked_by !== 'owner') {
@@ -699,6 +730,7 @@ export function dispatchTask(id, action, {
   isAdmin = false,
   scopeGuard = null,
   knownAgent = key => AGENT_ASSIGNEES.has(key),
+  canReview = knownAgent,
   prepareLessons = null,
   lessonFeedback = null,
   now = new Date(),
@@ -738,7 +770,14 @@ export function dispatchTask(id, action, {
     if (typeof scopeGuard === 'function') scopeGuard(t);
     const cx = todoComplexity(t);
     const rd = localReadiness(t, { now });
-    const d = buildDispatch(t, { now, complexity: cx, readiness: rd });
+    const d = buildDispatch(t, { now, complexity: cx, readiness: rd, canReview });
+    const selectReviewer = () => {
+      const current = deliveryReviewer(t, who, canReview);
+      if (!reviewer) return current;
+      if (!knownAgent(reviewer) || reviewer !== deliveryReviewer({ ...t, reviewer }, who, canReview)
+        || (current && current === t.reviewer && current !== reviewer)) throw bad('须由已登记、获授权且未参与本任务的独立验收人处理，不可替换原有效人选', 403);
+      return reviewer;
+    };
 
     const ops = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
     const hit = ops.find((x) => x && x.key === key);
@@ -808,6 +847,7 @@ export function dispatchTask(id, action, {
         if (d.proposer === ESCALATION_ACTOR || d.owner_assignee === ESCALATION_ACTOR) {
           throw bad('Antigravity 是提出人或执行人，不能升级给 Antigravity 自批；请由其他独立同伴处理', 409);
         }
+        if (!canReview(ESCALATION_ACTOR)) throw bad('没有获授权的独立升级人', 409);
         const eligiblePeers = [d.approver, ...(d.approver_alternates || [])].filter(Boolean);
         if (!isAdmin && !eligiblePeers.includes(who)) {
           throw bad('只有当前合格的独立同伴审批人可以升级该提案', 403);
@@ -825,9 +865,7 @@ export function dispatchTask(id, action, {
       }
       if (d.state === 'maybe_done' && t.maybe_done) {
         const executorWho = t.maybe_done.by || d.owner_assignee;
-        if (executorWho === ESCALATION_ACTOR || d.owner_assignee === ESCALATION_ACTOR) {
-          throw bad('Antigravity 是执行人，不能升级给 Antigravity 自验；请由其他独立同伴验收', 409);
-        }
+        if (!d.allowed_actions.includes('escalate')) throw bad('Antigravity 参与了提案或执行、未授权或已经升级，不能自验', 409);
         if (t.escalation && t.escalation.active && t.escalation.stage === 'maybe_done') {
           throw bad('该验收单已在升级验收状态，请勿重复升级', 409);
         }
@@ -856,7 +894,7 @@ export function dispatchTask(id, action, {
     }
 
     if (act === 'approve_publish' || act === 'return_publish') {
-      if (!isAdmin && who !== DOT_PUBLISH_REVIEWER) {
+      if (who !== DOT_PUBLISH_REVIEWER || !canReview(who)) {
         throw bad('发布前评审只能由 Dot（dun）执行，其他角色不可代批或退回', 403);
       }
       if (d.state !== 'publish_review' || !t.publish_review || t.publish_review.stage !== 'pending') {
@@ -1026,7 +1064,18 @@ export function dispatchTask(id, action, {
     if (act === 'defer') {
       const wk = WAIT_KINDS.includes(waitKind) && waitKind !== 'none' ? waitKind : 'data';
       const norm = normalizeCheckAt(nextCheckAt, { assignee: d.owner_assignee });
-      if (!norm) throw bad('defer 需要合法的 next_check_at');
+      if (!norm || Date.parse(norm) <= now.getTime()) throw bad('defer 需要合法的未来时间 next_check_at');
+      if (t.defer_count >= 2) {
+        t.status = 'blocked';
+        t.blocked_reason = '已连续延期两次，暂停本卡，未完成';
+        t.next_action = '等待新证据，继续其他任务';
+        delete t.claimed_by;
+        delete t.claim_until;
+        delete t.claim_id;
+        recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
+        return;
+      }
+      t.defer_count = (t.defer_count || 0) + 1;
       t.status = 'open';
       t.wait_kind = wk;
       t.next_check_at = norm;
@@ -1054,6 +1103,7 @@ export function dispatchTask(id, action, {
       const ev = line(evidence, 900);
       if (!ev || ev.length < 4) throw bad('submit_for_review 需要提供至少 4 字草稿/预览/回滚证据 evidence');
       t.status = 'open';
+      delete t.defer_count;
       t.publish_required = true;
       t.assignee = who;
       t.publish_review = {
@@ -1089,10 +1139,9 @@ export function dispatchTask(id, action, {
       }
       const ev = line(evidence, 900);
       if (!ev || ev.length < 4) throw bad('record_publish 需要提供线上版本/URL 核验结果 evidence');
-      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
-        ? reviewer
-        : defaultReviewerFor(who);
+      const nextReviewer = selectReviewer();
       t.status = 'open';
+      delete t.defer_count;
       t.review_policy = 'release';
       t.reviewer = nextReviewer;
       t.publish_review = {
@@ -1133,10 +1182,9 @@ export function dispatchTask(id, action, {
         recordDispatchOp(t, key, payloadHash, { at: localIso(now) });
         return;
       }
-      const nextReviewer = (reviewer && isAgentAssignee(reviewer) && reviewer !== who && reviewer !== ESCALATION_ACTOR)
-        ? reviewer
-        : defaultReviewerFor(who);
+      const nextReviewer = selectReviewer();
       t.status = 'open';
+      delete t.defer_count;
       t.review_policy = 'release';
       t.reviewer = nextReviewer;
       t.maybe_done = { evidence: ev, at: localIso(now), by: who };
@@ -1155,13 +1203,14 @@ export function dispatchTask(id, action, {
       now,
     });
     updateTask(id, (x) => {
-      if (x.maybe_done && !x.maybe_done.entry_id) x.maybe_done.entry_id = out.id;
+      if (x.review_id !== task.review_id || !x.maybe_done) return false;
+      if (!x.maybe_done.entry_id) x.maybe_done.entry_id = out.id;
       x.sources = [...new Set([...x.sources, out.id])];
     }, { now });
   }
 
   const latest = readTask(id);
-  const latestDispatch = taskDispatch(latest, { now });
+  const latestDispatch = taskDispatch(latest, { now, canReview });
   const safeClaimId = act === 'claim' && lockedClaimId && latest.status === 'claimed'
     && latest.claim_id === lockedClaimId && (isAdmin || latest.claimed_by === who)
     ? lockedClaimId
@@ -1200,7 +1249,7 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
   for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'publish_required', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
   if (!Object.keys(rest).length) return card;
   try {
-    return setTask(card.id, rest, { by, now });
+    return setTask(card.id, rest, { by, now, initialize: true });
   } catch (e) {
     fs.rmSync(taskPath(card.id), { force: true }); // 字段不合规：整张不建，免得留半张卡
     throw e;
@@ -1220,10 +1269,11 @@ function markReview(t, decision, { by, reason, op, now }) {
 }
 
 /** 批准等批的卡：用户（页面上的“我”）和 agent 都可批，批准人记 by，理由记 reason */
-export function approveTask(id, { by = '我', reason, op, guard = null, now = new Date() } = {}) {
+export function approveTask(id, { by = '我', reason, op, guard = null, ownerAction = false, now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (typeof guard === 'function') guard(t);
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
+    if (!ownerAction && typeof guard !== 'function' && (managed(t) || isHardOwnerTask(t) || t.review_policy === 'release')) throw bad('须通过受保护的审批入口核实身份', 403);
     t.status = 'open';
     markReview(t, 'approve', { by, reason, op, now });
     delete t.escalation;
@@ -1231,10 +1281,11 @@ export function approveTask(id, { by = '我', reason, op, guard = null, now = ne
 }
 
 /** 打回等批的卡：关掉不做，打回人记 by，理由记 reason */
-export function rejectTask(id, { by = '我', reason, op, guard = null, now = new Date() } = {}) {
+export function rejectTask(id, { by = '我', reason, op, guard = null, ownerAction = false, now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (typeof guard === 'function') guard(t);
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
+    if (!ownerAction && typeof guard !== 'function' && (managed(t) || isHardOwnerTask(t) || t.review_policy === 'release')) throw bad('须通过受保护的审批入口核实身份', 403);
     t.status = 'dropped';
     markReview(t, 'reject', { by, reason, op, now });
     delete t.escalation;
@@ -1397,8 +1448,10 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
       // 卡就是从这条记录里提出来的，同一条又说它做完了，说不通，不动
       if (target.sources.length && target.sources.every((s) => s === entry.id)) continue;
       const found = quoteFound(a.evidence, full);
-      const src = [...new Set([...target.sources, entry.id])];
-      const mayRecord = t => !t.review_paused && !awaitingPublication(t, now);
+      const mayRecord = t => {
+        if (['done','dropped'].includes(t.status) || !projectFits(t, project) || (t.sources.length && t.sources.every(s => s === entry.id))) return false;
+        try { legacyGuard(t, now, { automatic: true }); return true; } catch { return false; }
+      };
       if (found && AGENT_SOURCES.has(entry.source)) {
         updateTask(target.id, (t) => {
           if (!mayRecord(t)) return false;
@@ -1407,7 +1460,7 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
           t.done_at = localIso(now);
           t.done_by = '自动整理';
           t.evidence = `${a.evidence}（记录 ${entry.id}）`;
-          t.sources = src;
+          t.sources = [...new Set([...t.sources, entry.id])];
           t.maybe_done = undefined;
           delete t.claimed_by;
           delete t.claim_until;
@@ -1418,7 +1471,7 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
           out.maybe.push(target.id);
           t.maybe_done = { evidence: a.evidence, entry_id: entry.id, quote_found: found, at: localIso(now) };
           t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
-          t.sources = src;
+          t.sources = [...new Set([...t.sources, entry.id])];
         }, { by: '自动整理', what: `记录 ${entry.id} 可能说做完了，等确认`, now });
       }
       continue;
@@ -1431,6 +1484,8 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
     if (target) {
       const named = raw.includes(target.id);
       updateTask(target.id, (t) => {
+        if (managed(t) || t.maybe_done || t.status !== 'open' || isHardOwnerTask(t) || t.review_policy === 'release' || t.publish_required) return false;
+        out.merged.push(target.id);
         // 重新整理一条早就并进来的记录：只补空着的，不拿旧说法盖新说法，也不重复追加意思差不多的补充
         const again = t.sources.includes(entry.id);
         t.sources = [...new Set([...t.sources, entry.id])];
@@ -1442,7 +1497,6 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
           t.context = t.context ? `${t.context}\n\n${date} 补充：${a.context}` : a.context;
         }
       }, { by: '自动整理', what: `并入记录 ${entry.id}`, now });
-      out.merged.push(target.id);
       continue;
     }
     const t = createTask({ ...a, project, sources: [entry.id] }, { by: '自动整理', what: `从记录 ${entry.id} 提出来`, now });

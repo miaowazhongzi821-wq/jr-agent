@@ -11,6 +11,7 @@ import {
   authenticateDotUrlToken,
   getActiveManagedPolicy,
   listMcpAgents,
+  activeReviewers,
   recordMcpToolAudit,
 } from './mcp-tokens.mjs';
 import {
@@ -205,10 +206,11 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     });
   const trustedActorRole = isManaged ? policy.agentKey : (dispatchActor?.role || poolActor?.role || null);
   const allowedDispatchActions = dispatchActionsFor(dispatchActor?.role, isManaged ? capSet : null);
-  let agents;
-  const knownAgent = key => {
-    agents ??= new Set(listMcpAgents(effectiveWorkspaceEnv()).map(a => a.key));
-    return agents.has(key);
+  const knownAgent = key => listMcpAgents(effectiveWorkspaceEnv()).some(a => a.key === key);
+  // Snapshot only for one synchronous operation, never cache grants across calls.
+  const reviewAccess = () => {
+    let live;
+    return key => (live ??= activeReviewers(effectiveWorkspaceEnv())).has(key);
   };
   const taskAccess = {
     role: trustedActorRole, dispatchActions: allowedDispatchActions,
@@ -349,7 +351,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       const queue = allowTasks
         ? selectTaskQueue(index().allTasks(), {
             sites: opsSites().filter(s => domains.has(s.domain)).map(s => resolveSite(s.domain)),
-            access: taskAccess, myTurn: args.my_turn, assignee: args.assignee,
+            access: { ...taskAccess, eligibleReviewer: reviewAccess() }, myTurn: args.my_turn, assignee: args.assignee,
             actionableOnly: args.actionable_only, limit: args.task_limit || 50,
           })
         : { items: [], total: 0 };
@@ -586,7 +588,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         ? ix.all().filter(e => projectMatches(e.project, resolved) && e.source === actor).slice(0, limit)
           .map(e=>({ id:e.id,title:clean(e.title),date:e.event_date || null,summary:clean(e.summary || '') }))
         : [],
-      tasks: selectTaskQueue(ix.allTasks(), { sites: [resolved], siteView: true, myTurn: my_turn, access: taskAccess, limit }).items };
+      tasks: selectTaskQueue(ix.allTasks(), { sites: [resolved], siteView: true, myTurn: my_turn, access: { ...taskAccess, eligibleReviewer: reviewAccess() }, limit }).items };
   }));
   if (isManaged ? hasCap('tasks.propose') : canContribute) {
   registerToolGuarded('propose_followup', spec('Propose a scoped follow-up for the team',
@@ -607,7 +609,10 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       next_check_at: z.string().trim().max(40).optional(),
       wait_event: z.string().trim().max(300).optional(),
       next_action: z.string().trim().max(300).optional(),
-    }).strict(), false), wrap(v => proposeInfTask(v, principalName, { proposedBy: trustedActorRole })));
+    }).strict(), false), wrap(v => {
+      if (v.reviewer && !reviewAccess()(v.reviewer)) throw new Error('Reviewer is not authorized for independent acceptance.');
+      return proposeInfTask(v, principalName, { proposedBy: trustedActorRole });
+    }));
   registerToolGuarded('note_followup', spec('Note progress on an existing IRMAA follow-up',
     'Append a sanitized evidence or progress note on any authorized-site task (collaborative across agents). Does not change task status or create reminders.',
     z.object({site:siteArg,task_id:taskIdArg,key:opKey,note:small,
@@ -691,6 +696,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         nextAction: v.next_action ? safe(v.next_action) : null,
         isAdmin: false,
         knownAgent,
+        canReview: reviewAccess(),
         scopeGuard: (t) => {
           if (!taskMatchesSite(t, resolved)) throw new Error('The requested task is outside this site scope.');
           if (v.action === 'escalate' && t.status === 'proposed') {
@@ -709,7 +715,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         site: resolved.domain,
         actor: dispatchActor.role,
         duplicate: out.duplicate,
-        task: summary(out.task),
+        task: summary(out.task, out.dispatch),
         claim_id: claimed || null,
         ...(claimed ? packet : {}),
         ...(feedbackResult ? { lesson_feedback_result: feedbackResult } : {}),

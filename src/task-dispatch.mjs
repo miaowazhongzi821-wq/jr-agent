@@ -518,7 +518,19 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
  * - 等数据/观察/等回复：未到 next_check_at 且无 reply_at 时 actionable=false；到期或收到回复后（且无其他阻塞）才 actionable=true。
  * - 只有非硬人工、明确路由给 agent 且当前可直接领取的卡才打 tag='agent_execute'（显示“见单即办”）。
  */
-export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null, customLabels = null } = {}) {
+// A reviewer is a role with live approval access, not merely a well-formed name.
+// Exclude everyone who authored or executed the work. AGY is escalation-only.
+export function deliveryReviewer(t, executor, canReview = key => AGENT_ASSIGNEES.has(key)) {
+  // Only the structured proposer is authoritative; a local log label is not an identity.
+  const involved = new Set([executor, t.assignee, t.proposed_by, ...(t.handoff_history || []).map(h => h.from)]);
+  const eligible = key => isAgentAssignee(key) && !involved.has(key) && canReview(key);
+  const escalated = t.escalation?.active && t.escalation.stage === 'maybe_done' && t.escalation.target === ESCALATION_ACTOR;
+  if (escalated) return eligible(ESCALATION_ACTOR) ? ESCALATION_ACTOR : null;
+  return [t.reviewer, defaultReviewerFor(executor), ...PEER_APPROVER_ORDER]
+    .find(key => key !== ESCALATION_ACTOR && eligible(key)) || null;
+}
+
+export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null, customLabels = null, canReview = key => AGENT_ASSIGNEES.has(key) } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
   const { key: resolvedAssignee, explicit: assigneeExplicit } = resolveAssignee(t, complexity);
   const hardOwner = isHardOwnerTask(t);
@@ -675,25 +687,21 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const actionable = state === 'ready' && isAgentAssignee(assignee);
   const tag = actionable ? DISPATCH_TAG_EXECUTE : null;
   const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
-  const escalatedReview = state === 'maybe_done'
-    && Boolean(t?.escalation && t.escalation.active && t.escalation.stage === 'maybe_done' && t.escalation.target === ESCALATION_ACTOR)
-    && maybeBy !== ESCALATION_ACTOR
-    && assignee !== ESCALATION_ACTOR;
-  const agyProposalConflict = proposer.key === ESCALATION_ACTOR || assignee === ESCALATION_ACTOR;
-  const agyReviewConflict = maybeBy === ESCALATION_ACTOR || assignee === ESCALATION_ACTOR;
-  const rawReviewer = escalatedReview
-    ? ESCALATION_ACTOR
-    : (isValidAssignee(t?.reviewer) && t.reviewer !== (maybeBy || assignee)
-        ? t.reviewer
-        : defaultReviewerFor(maybeBy || assignee));
-  const reviewer = state === 'maybe_done' ? rawReviewer : (isValidAssignee(t?.reviewer) ? t.reviewer : defaultReviewerFor(assignee));
-  const reviewerLabel = assigneeDisplayName(reviewer, customLabels);
+  const agyProposalConflict = proposer.key === ESCALATION_ACTOR || assignee === ESCALATION_ACTOR
+    || (state === 'proposed' && !canReview(ESCALATION_ACTOR));
+  const agyReviewConflict = agyProposalConflict || maybeBy === ESCALATION_ACTOR
+    || t.handoff_history?.some(h => h.from === ESCALATION_ACTOR) || (state === 'maybe_done' && !canReview(ESCALATION_ACTOR));
+  const reviewer = state === 'maybe_done' ? deliveryReviewer(t, maybeBy || assignee, canReview)
+    : (isValidAssignee(t?.reviewer) ? t.reviewer : defaultReviewerFor(assignee));
+  const escalatedReview = state === 'maybe_done' && reviewer === ESCALATION_ACTOR;
+  const reviewerLabel = reviewer ? assigneeDisplayName(reviewer, customLabels) : '有权限的独立同伴';
+  if (state === 'maybe_done' && !reviewer) blockCode = 'no_eligible_reviewer';
   const effectiveAssignee = state === 'proposed'
     ? approvalPlan.approver
     : (state === 'publish_review'
         ? DOT_PUBLISH_REVIEWER
         : (state === 'maybe_done' ? reviewer : assignee));
-  const effectiveAssigneeLabel = assigneeDisplayName(effectiveAssignee, customLabels);
+  const effectiveAssigneeLabel = effectiveAssignee ? assigneeDisplayName(effectiveAssignee, customLabels) : reviewerLabel;
   const reviewId = state === 'maybe_done' ? (t?.review_id || computeReviewId(t.maybe_done)) : null;
   const publishReviewId = publishReview?.id || null;
 
@@ -725,6 +733,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
       return actions;
     }
     if (state === 'maybe_done') {
+      if (!reviewer) return [];
       return (escalatedReview || agyReviewConflict) ? ['accept', 'return'] : ['accept', 'return', 'escalate'];
     }
     if (needsSchedule && isAgentAssignee(assignee)) return ['schedule'];

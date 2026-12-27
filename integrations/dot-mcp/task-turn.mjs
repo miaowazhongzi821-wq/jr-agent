@@ -118,7 +118,7 @@ export function selectTaskQueue(tasks, { sites, access, myTurn = false, assignee
     if (t.status === 'dropped' || (!siteView && t.status === 'done')) continue;
     const hit = sites.find(s => taskMatchesSite(t, s));
     if (!hit) continue;
-    const d = taskDispatch(t);
+    const d = taskDispatch(t, { canReview: access?.eligibleReviewer });
     if ((assignee && d.assignee !== assignee) || (actionableOnly && !d.actionable)) continue;
     const mine = myTurn ? actionsForTask(t, d, access) : null;
     if (myTurn && !mine.length) continue;

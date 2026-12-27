@@ -477,7 +477,8 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
   }), /不能升级给 Antigravity 自批/);
 
   // 4b. 已由站长批准的重大决定允许进入执行队列；后加补充备注不改变风险等级；混合句中修改配置并发布必须判为 release
-  const tMajorApproved = approveTask(tMajor.id, { by: '我', reason: '站长确认启动新站', now });
+  assert.throws(() => approveTask(tMajor.id, { by: '我', reason: '站长确认启动新站', now }));
+  const tMajorApproved = approveTask(tMajor.id, { ownerAction: true, reason: '站长确认启动新站', now });
   assert.equal(tMajorApproved.status, 'open');
   assert.equal(taskDispatch(tMajorApproved, { now }).state, 'ready');
   assert.equal(taskDispatch(tMajorApproved, { now }).owner_assignee, 'antigravity');
@@ -525,7 +526,7 @@ test('v6 审批分级：语义误杀修复、重大重构/新站上线归站长�
   assert.equal(escOut.dispatch.assignee, 'antigravity');
   assert.equal(escOut.dispatch.escalated, true);
   assert.deepEqual(escOut.dispatch.allowed_actions, ['approve_followup', 'reject_followup']);
-  const approved = approveTask(tEscProp.id, { by: 'antigravity', reason: '保留旧口径并补注说明', now });
+  const approved = approveTask(tEscProp.id, { guard: t => assert.equal(taskDispatch(t).approver, 'antigravity'), by: 'antigravity', reason: '保留旧口径并补注说明', now });
   assert.equal(approved.escalation, undefined);
   assert.equal(approved.status, 'open');
 
@@ -881,7 +882,7 @@ test('v10 推断不再持久化为显式人工锁，且支持站长受控纠错�
   assert.equal(dClean.approval_tier, 'peer');
   assert.equal(dClean.approver, 'huangdou');
   assert.deepEqual(dClean.allowed_actions, ['approve_followup', 'reject_followup', 'escalate']);
-  const approved = approveTask(pClean.id, { by: 'huangdou', reason: '独立同伴批准先只读查重', now });
+  const approved = approveTask(pClean.id, { guard: t => assert.equal(taskDispatch(t).approver, 'huangdou'), by: 'huangdou', reason: '独立同伴批准先只读查重', now });
   const dApproved = taskDispatch(approved, { now });
   assert.equal(dApproved.state, 'ready');
   assert.equal(dApproved.assignee, 'dun');
@@ -1035,7 +1036,8 @@ test('v11 分析性付费对象/否定买链/条件后续提案不误锁站长�
     publish_required: true,
     done_when: '输出 GEO 调研报告并列明需站长确认的发布/打勾项',
   }, { by: 'antigravity', now });
-  const cleaned = setTask(tStuck.id, { owner_required: false, publish_required: false }, { by: '我', now });
+  assert.throws(() => setTask(tStuck.id, { owner_required: false, publish_required: false }, { by: '我', now }));
+  const cleaned = setTask(tStuck.id, { owner_required: false, publish_required: false }, { ownerAction: true, now });
   assert.equal(cleaned.owner_required, undefined);
   assert.equal(cleaned.publish_required, false);
   const dCleaned = taskDispatch(cleaned, { now });
@@ -1093,7 +1095,7 @@ test('发布评审先确定最终状态再算领取标签；普通决策独立�
 test('独立退回补证刷新验收版本、保留历史；连续两次退回暂停，重试不累计', () => {
   const now = new Date('2026-12-26T05:00:00Z');
   const t = createTask({ title: '核验样本', executor: 'agent', assignee: 'landun', proposed_by: 'dun', status: 'proposed', review_policy: 'release' });
-  approveTask(t.id, { by: 'huangdou', reason: '已核对原提案条件', now });
+  approveTask(t.id, { guard: row => assert.equal(taskDispatch(row).approver, 'huangdou'), by: 'huangdou', reason: '已核对原提案条件', now });
   const submit = (n) => {
     const claim = dispatchTask(t.id, 'claim', { actor: 'landun', opKey: `proof-claim-${n}`, now });
     return dispatchTask(t.id, 'complete', { actor: 'landun', claimId: claim.dispatch.claim_id, opKey: `proof-send-${n}`, evidence: `核验样本第${n}版`, now });
@@ -1167,7 +1169,11 @@ test('其他开工入口替换待验收证据后，旧 review_id 不能验收新
   const t = createTask({ title: '核实样本', executor: 'agent', assignee: 'huangdou', review_policy: 'release' });
   const claim = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'replace-claim' });
   const old = dispatchTask(t.id, 'complete', { actor: 'huangdou', claimId: claim.dispatch.claim_id, opKey: 'replace-submit', evidence: '提交首版样本' });
-  const latest = reviewTask(t.id, { by: 'huangdou', evidence: '改正后的完整样本' });
+  assert.throws(() => reviewTask(t.id, { by: 'huangdou', evidence: '改正后的完整样本' }));
+  assert.equal(readTask(t.id).review_id, old.dispatch.review_id);
+  dispatchTask(t.id, 'return', { actor: 'landun', reviewId: old.dispatch.review_id, opKey: 'replace-return', reason: '需要新增对照样本' });
+  const retry = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'replace-reclaim' });
+  const latest = dispatchTask(t.id, 'review', { actor: 'huangdou', claimId: retry.dispatch.claim_id, opKey: 'replace-retry', evidence: '改正后的完整样本' }).task;
   assert.notEqual(taskDispatch(latest).review_id, old.dispatch.review_id);
   assert.throws(() => dispatchTask(t.id, 'accept', { actor: 'landun', reviewId: old.dispatch.review_id, opKey: 'accept-replaced', evidence: '核实旧版结果' }), /review_id/);
 });

@@ -183,6 +183,9 @@ export function proposeInfTask(input, actor = '站长', { proposedBy = null } = 
   if (input.reviewer !== undefined && input.reviewer !== null && input.reviewer !== '' && !reviewer) {
     throw new Error('reviewer must be a valid agent key.');
   }
+  if (reviewer && (!listMcpAgents().some(a => a.key === reviewer) || reviewer === proposedBy || reviewer === assignee || reviewer === 'antigravity')) {
+    throw new Error('Reviewer must be a registered independent peer.');
+  }
   const waitEvent = input.wait_event ? boundedText(input.wait_event, 'wait_event', 300) : undefined;
   const nextAction = input.next_action ? boundedText(input.next_action, 'next_action', 300) : undefined;
   const hasNewDispatch = assignee !== undefined || blockedBy !== undefined || reviewPolicy !== undefined || reviewer !== undefined || waitKind !== undefined || nextCheckAt !== undefined || waitEvent !== undefined || nextAction !== undefined;

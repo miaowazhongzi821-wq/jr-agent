@@ -940,12 +940,12 @@ const routes = [
   ['PATCH', /^\/api\/task\/(T-\d+)$/, async ({ m, body }) => {
     const id = m[1];
     let t;
-    if (body.done === true) t = finishTask(id, { evidence: '在页面上勾掉的', by: '我', record: false });
-    else if (body.done === false) t = reopenTask(id);
+    if (body.done === true) t = finishTask(id, { evidence: '在页面上勾掉的', by: '我', record: false, ownerAction: true });
+    else if (body.done === false) t = reopenTask(id, { ownerAction: true });
     else if (body.confirm) t = confirmMaybe(id);
     else if (body.dismiss) t = dismissMaybe(id);
-    else if (body.approve) t = approveTask(id);
-    else if (body.reject) t = rejectTask(id);
+    else if (body.approve) t = approveTask(id, { ownerAction: true });
+    else if (body.reject) t = rejectTask(id, { ownerAction: true });
     else if (body.convert_to_peer) {
       t = convertProposalToPeer(id, {
         by: '我',
@@ -957,7 +957,8 @@ const routes = [
     else if (body.reply && typeof body.reply === 'object') t = recordReplyEvent(id, { evidence: body.reply.evidence, by: '我' });
     else if (body.fields && typeof body.fields === 'object') {
       await assertKnownCustomAssignee(body.fields.assignee);
-      t = setTask(id, body.fields);
+      await assertKnownCustomAssignee(body.fields.reviewer);
+      t = setTask(id, body.fields, { ownerAction: true });
     }
     else throw Object.assign(new Error('不知道要改什么'), { status: 400 });
     syncFromDisk();

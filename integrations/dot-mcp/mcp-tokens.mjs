@@ -303,6 +303,21 @@ export function createMcpAgent(input, env = process.env, now = Date.now()) {
   });
 }
 
+/** Live dispatch eligibility, without reading secrets or truncating to the management UI's last 64 tokens. */
+export function activeReviewers(env = process.env, now = Date.now()) {
+  return withDb(env, false, db => {
+    const keys = new Set();
+    if (!db || !hasTable(db, 'mcp_token_policies')) return keys;
+    const agents = readAgentMap(db);
+    for (const row of db.prepare('SELECT id, revoked_at, expires_at FROM mcp_tokens').all()) {
+      if (statusOf(row, now) !== 'active') continue;
+      const p = readPolicyRow(db, row.id, agents);
+      if (p && !p.corrupt && p.capabilities.includes('tasks.approve') && p.capabilities.includes('tasks.read')) keys.add(p.agentKey);
+    }
+    return keys;
+  });
+}
+
 /** 全部令牌（掩码，无明文/哈希），新的在前。 */
 export function listMcpTokens(env = process.env, now = Date.now()) {
   const legacyMap = parseLegacyActorMap(env);
