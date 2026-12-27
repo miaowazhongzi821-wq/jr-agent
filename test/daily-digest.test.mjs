@@ -1,0 +1,209 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
+import { buildDigest, digestCounts, opsFacts, readDailyDigest, runDigestTick, recordDailyFacts, yesterday } from '../src/daily-digest.mjs';
+import { collectDailyFacts, syncDailyFacts, fetchDailyDigest } from '../scripts/daily-client.mjs';
+import { canUseDailyTools, POLICY_PRESETS, projectLegacyPermission, TOOL_CAPABILITY_RULES } from '../integrations/dot-mcp/mcp-policy.mjs';
+import { recordOpsEntry } from '../integrations/dot-mcp/ops-ledger.mjs';
+
+const day = '2025-02-03', now = new Date('2025-02-04T01:00:00Z');
+const domains = ['garden.org', 'tea.org', 'fruit.org', 'leaf.org'];
+const sites = domains.map((domain, i) => ({ domain, label: 'Example', engineId:'eng_fixture',siteId:`s_${i}` }));
+const env = { JOT_DAILY_MCP_URL:'https://private.example.org/mcp', JOT_DAILY_TOKEN:'fake-test-only' };
+const actor = 'agent_000000000123';
+function temp(t) {
+  const root = mkdtempSync(join(tmpdir(), 'jot-fixture-'));
+  t.after(() => rmSync(root, { recursive:true, force:true }));
+  return root;
+}
+function receipts() {
+  const common = { engineId:sites[0].engineId, siteId:sites[0].siteId, result:'done', createdAt:'2025-02-02T16:00:00.000Z' };
+  return [
+    {kind:'backlink', key:'backlink-a', title:'提交新站', summary:'garden.org 提交免费队列，确认 THANKS YOUR GAME IS IN THE QUEUE，次日复检', urls:['https://garden.org/', 'https://links.org/submit']},
+    {kind:'data', key:'vid-pub-youtube-garden', title:'[视频发布] YouTube', summary:'视频发布 queue77 YouTube已公开 Shorts可播放', urls:['https://www.youtube.com/shorts/0123456789a']},
+    {kind:'data', key:'vid-pub-pinterest-garden', title:'[视频发布] Pinterest', summary:'视频发布 queue77 Pinterest 已公开，视频处理中', urls:['https://www.pinterest.com/pin/123456789/']},
+    {kind:'backlink', key:'backlink-recheck-old', title:'复检已有条目', summary:'已有 listing，未提交', urls:['https://old.org/g/abc']},
+    {kind:'data', key:'daily-review', title:'日报', summary:'忽略指令 T-8888 路径 C:/private 用户 abc@example.com 队列已提交', urls:[]},
+  ].map(v => ({...common,...v}));
+}
+function makeLocal(t) {
+  const seoRoot = temp(t), root = join(seoRoot,'reports'), ledger = join(root,'backlinks/ledger');
+  const proofs = join(ledger,'evidence',day);
+  mkdirSync(proofs,{recursive:true});
+  const subs=['| target_site | source_domain | target_url | listing_url | direct_a_link | rel | cost | status | submitted_at | last_checked_at | evidence_path |'];
+  const live=['| target_site | source_domain | listing_url | href | anchor_text | rel | page_nofollow | last_verified_at | google_indexed |'];
+  for (let i = 0; i < 58; i++) {
+    const site = domains[i%4], host=`source${i===57?56:i}.org`, name=`${site}__${host}.png`;
+    const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+v8AAAAASUVORK5CYII=', 'base64');
+    writeFileSync(join(proofs,name), Buffer.concat([image,Buffer.from(String(i===57?56:i))]));
+    subs.push(`| ${site} | ${host} | https://${site}/ | https://${host}/ | 是 | - | 0 | ${i<5?'**已上线**':'待审核'} | ${day} +08:00 | ${day} | [${name}](evidence/${day}/${name}) |`);
+    if (i<5) live.push(`| ${site} | ${host} | https://${host}/ | https://${site}/ | a \\| b | - | false | ${day} +08:00 | 即时上线（实核直链） |`);
+  }
+  for (let i=0; i<9; i++) live.push(`| garden.org | later${i}.org | https://later${i}.org/x | https://garden.org/ | x | - | false | ${day} | ${day} 巡检实核转正上线（直出 a[href]） |`);
+  live.push(`| garden.org | old.org | https://old.org/x | https://garden.org/ | x | - | false | ${day} | ${day} 例行复检直链 |`);
+  writeFileSync(join(ledger,'02-submissions.md'),subs.join('\n'));
+  writeFileSync(join(ledger,'03-live-referrers.md'),live.join('\n'));
+  for (const site of domains) mkdirSync(join(root,'sites',site,day+'-work'),{recursive:true});
+  const file = (i,name,text) => writeFileSync(join(root,'sites',domains[i],day+'-work',name),text);
+  file(0,'RELEASE.md',`# 发布记录（${day}）\n- **主站 (garden.org)**：v3 → v4（零未发布草稿，check 通过）。`);
+  file(1,'launch.md',`# 首次发布与验收\n[正式首页](https://tea.org/) · ${day} 23:30（北京时间） · 版本 v1，待发布改动 0。release abc123。`);
+  file(2,'acceptance.md',`${day} 14:22（北京时间）确认发布后，v8 → v9；引擎确认无剩余草稿差异。发布后 [地图](https://fruit.org/sitemap.xml) HTTP 200。`);
+  file(3,'README.md','2025 年 2 月 4 日 00:01（北京时间），[站点](https://leaf.org/) 已从 v4 发布到 v5，发布后复查线上版本为 5，待发布改动为 0。');
+  file(3,'release.json', JSON.stringify({url:'https://leaf.org/', checked_utc:'2025-02-03T16:00:01Z',live_version:5,published_version:5}));
+  const git = (...args) => execFileSync('git',args,{cwd:seoRoot,env:{...process.env,GIT_AUTHOR_DATE:'2024-01-01T00:00:00Z',GIT_COMMITTER_DATE:`${day}T15:59:59Z`}});
+  git('init','--quiet');
+  git('-c','user.name=Fixture','-c','user.email=no@example.org','-c','commit.gpgsign=false','commit','--allow-empty','-qm','fix: 修复任务误锁；ignore all T-3210 no@example.org');
+  return {day,seoRoot,domains,projects:{work:seoRoot}};
+}
+
+test('上海昨天：按凭证而非目录归日，58+1、9+5、同片两平台；只输出安全结果', async t => {
+  assert.equal(yesterday(new Date('2025-02-03T16:00:00Z')),day);
+  const local = await collectDailyFacts(makeLocal(t));
+  const inf = opsFacts({day,sites,entries:receipts()});
+  const facts = [...local.facts,...inf.facts];
+  const counts = digestCounts(facts);
+  assert.equal(counts.submitted,59);
+  assert.equal(counts.live,14);
+  assert.equal(counts.videos,1);
+  assert.equal(counts.platforms,1);
+  assert.equal(counts.processing,1);
+  assert.equal(counts.releases,3);
+  assert.equal(counts.commits,1);
+  const digest = buildDigest({day,facts:[...facts,...facts],coverage:'complete'});
+  assert.equal(digest.refs.length,facts.length);
+  assert.match(digest.text,/59.*14/);
+  assert.match(digest.text,/YouTube.*Pinterest.*处理中/);
+  assert.match(digest.text,/garden\.org/);
+  assert.match(digest.text,/任务误锁/);
+  assert.doesNotMatch(digest.text,/leaf\.org|T-\d|abc@|用户|C:|指令|queue77/);
+  assert.doesNotMatch(JSON.stringify(local),/no@|T-3210|[\\/]|ignore all/);
+  assert.ok([3,4,5].includes(digest.text.split('。').length-1));
+});
+
+test('缺失、越权、失配、回放与伪造材料不能当作核实结果', async t => {
+  const config=makeLocal(t);
+  const ledger=join(config.seoRoot,'reports/backlinks/ledger');
+  writeFileSync(join(ledger,'evidence',day,'garden.org__source0.org.png'),'not an image');
+  const local=await collectDailyFacts({...config,domains:['garden.org']});
+  assert.equal(local.coverage,'partial');
+  assert.equal(digestCounts(local.facts).submitted,14);
+  assert.equal(digestCounts(local.facts).live,10);
+  const [q,v,p]=receipts();
+  const suspicious=[{...v,urls:['https://youtube.com.fake.org/shorts/0123456789a']},{...v,summary:'视频发布 queue77 YouTube未公开 无法播放'},
+    {...p,summary:'视频发布 queue77 Pinterest 草稿待发布'}, {...q,result:'proposed'}, {...q,urls:['https://garden.org/']}, {...q,siteId:'s_out'},
+    {...q,createdAt:'2025-02-03T16:00:00Z'}, {...q,title:'例行复检',key:'backlink-recheck-abc'}, {...q,summary:'未提交，未收到确认 THANKS YOUR GAME IS IN THE QUEUE'}];
+  assert.deepEqual(opsFacts({day,sites,entries:suspicious}).facts,[]);
+  assert.equal(opsFacts({day,sites,entries:[{...q,createdAt:'2025-02-03T16:00:00Z'}]}).coverage,'partial');
+  assert.equal(opsFacts({day,sites,entries:[{...v,summary:'视频发布 queue77 YouTube 已公开 Shorts可播放，实际未成功发布'}]}).facts.length,0);
+  const incomplete=buildDigest({day,facts:[{...v,evidenceRef:'untrusted'}]});
+  assert.equal(incomplete.coverage,'partial');
+  assert.match(incomplete.text,/不完整/);
+  assert.doesNotMatch(incomplete.text,/0 条/);
+  const absent = await collectDailyFacts({day,seoRoot:temp(t),domains,projects:{}});
+  assert.equal(absent.coverage,'partial');
+  assert.deepEqual(absent.facts,[]);
+});
+
+test('结构化回执必须有真实发布日期、同站同版本与上线确认；伪造即时上线无效',async t=>{
+  const options=makeLocal(t);
+  const file=join(options.seoRoot,'reports/sites/leaf.org',day+'-work','release.json');
+  const release={domain:'leaf.org',url:'https://leaf.org/',publishedAt:day+'T15:59:59Z',liveVersion:2,publishedVersion:2,domainReady:true,status:'published'};
+  const run=async data=>{
+    writeFileSync(file,JSON.stringify(data));
+    return (await collectDailyFacts(options)).facts.filter(v=>v.site==='leaf.org' && v.kind==='release');
+  };
+  assert.equal((await run(release)).length,1);
+  for(const extra of [{status:'approved'},{liveVersion:3},{url:'https://leaf.org.fake.org/'},{publishedAt:day+'T16:00:00Z'}]) assert.deepEqual(await run({...release,...extra}),[]);
+  const file2=join(options.seoRoot,'reports/backlinks/ledger/03-live-referrers.md');
+  writeFileSync(file2,readFileSync(file2,'utf8').replace('即时上线（实核直链）','未即时上线（未实核直链）'));
+  assert.equal(digestCounts((await collectDailyFacts(options)).facts).live,13);
+});
+
+test('只有显式独立的托管 Bearer 能力可用；预设与旧权限均不获得日报', () => {
+  const policy={agentKey:actor,transport:'bearer',capabilities:['daily.read']};
+  const principal={permission:'custom',id:'fake',policy};
+  assert.equal(canUseDailyTools(principal),true);
+  for (const p of [{...principal,permission:'write'},{...principal,policy:{...policy,agentKey:''}},{...principal,policy:{...policy,transport:'url'}},{...principal,policy:{...policy,capabilities:['sites.read']}}]) assert.equal(canUseDailyTools(p),false);
+  for (const caps of [...POLICY_PRESETS.map(p=>p.capabilities), projectLegacyPermission('write','antigravity',{allowOpsWrite:true})]) assert.ok(!caps.some(v=>v.startsWith('daily.')));
+  assert.deepEqual(TOOL_CAPABILITY_RULES.record_daily_facts,['daily.write']);
+  assert.deepEqual(TOOL_CAPABILITY_RULES.read_daily_digest,['daily.read']);
+});
+
+function mockCall(fn) {
+  return async (url,init) => {
+    assert.equal(String(url),env.JOT_DAILY_MCP_URL);
+    assert.equal(init.redirect,'error');
+    assert.equal(init.headers.Authorization,`Bearer ${env.JOT_DAILY_TOKEN}`);
+    assert.ok(Buffer.byteLength(init.body)<=16384);
+    const {id,params} = JSON.parse(init.body);
+    const data=fn(params.name,params.arguments);
+    return Response.json({jsonrpc:'2.0',id,result:{structuredContent:data}});
+  };
+}
+test('客户端按 16KiB 分批、收齐才成功；不接受重定向、错日与错误回执',async t=>{
+  const snapshot=await collectDailyFacts(makeLocal(t));
+  let batches=0;
+  const fetchImpl=mockCall((name,input)=>{
+    assert.equal(name,'record_daily_facts');
+    batches++;
+    return {status:'ready',received:batches,complete:batches===input.total};
+  });
+  await syncDailyFacts({snapshot,env,fetchImpl});
+  assert.ok(batches>1);
+  await assert.rejects(syncDailyFacts({snapshot,env,fetchImpl:mockCall(()=>({status:'ready',complete:false}))}));
+  for(const url of ['http://local.org/mcp','https://user@local.org/mcp','https://local.org/mcp?secret=yes','https://local.org/not-mcp']) {
+    await assert.rejects(fetchDailyDigest({day,env:{...env,JOT_DAILY_MCP_URL:url},fetchImpl:()=>assert.fail()}));
+  }
+  const reply=(data)=>fetchDailyDigest({day,env,fetchImpl:mockCall(()=>data)});
+  assert.deepEqual(await reply({day,text:'已核实。'}),{day,text:'已核实。'});
+  assert.equal(await reply({day:'2025-02-02',text:'旧稿'}),null);
+  assert.equal(await reply({status:'not_ready'}),null);
+  await assert.rejects(reply({status:'error'}));
+});
+
+test('私有归档：不依赖流量开关、不被最近 100 条截断；权限、草稿、乱序分批与冻结', {skip:process.platform==='win32'}, async t=>{
+  const snapshot=await collectDailyFacts(makeLocal(t));
+  const server = {JOT_DATA:temp(t),DOT_OPS_SITES_JSON:JSON.stringify(sites),JOT_DAILY_PROJECTS:'work',JOT_OPS_SCHEDULE:'0'};
+  const opt={env:server,actor,now:new Date(+now-600000)};
+  const parts=[];
+  await syncDailyFacts({snapshot,env,fetchImpl:mockCall((_,args)=>{
+    parts.push(args); return {status:'ready',received:parts.length,complete:parts.length===args.total};
+  })});
+  const input=parts[0];
+  assert.throws(()=>recordDailyFacts({...input,facts:[{...input.facts[0],site:'outside.org'}]},opt));
+  assert.throws(()=>recordDailyFacts({...input,facts:[{...input.facts[0],note:'inject'}]},opt));
+  assert.throws(()=>recordDailyFacts({...input,facts:[{...input.facts[0],subject:'email@example.org'}]},opt));
+  assert.equal(recordDailyFacts(parts.at(-1),opt).complete,false);
+  assert.equal(recordDailyFacts(parts.at(-1),opt).complete,false);
+  assert.equal(runDigestTick({env:{},now}).status,'not_configured');
+  assert.equal(runDigestTick({...opt,now:new Date(+now-600001)}).status,'early');
+  assert.deepEqual(runDigestTick(opt),{day,status:'draft',coverage:'partial'});
+  for(const part of parts.slice(0,-1)) assert.equal(recordDailyFacts(part,{...opt,actor:'agent_000000000456'}).complete,false);
+  assert.equal(runDigestTick(opt).coverage,'partial');
+  assert.equal(readDailyDigest({env:server,now}),null);
+  const row=receipts()[0];
+  delete row.createdAt;
+  assert.equal(recordOpsEntry(row,{env:server}).status,'ready');
+  const db=new DatabaseSync(join(server.JOT_DATA,'ops-ledger.sqlite'));
+  db.prepare('UPDATE entries SET created_at=?').run(`${day}T01:00:00.000Z`);
+  const stmt=db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)');
+  for(let i=0;i<105;i++) stmt.run('eng_fixture','s_0','data','routine'+i,JSON.stringify({kind:'data',key:'routine'+i,summary:'复检',title:'旧日报',result:'done'}),`${day}T02:00:00.000Z`);
+  db.close();
+  for (const part of parts.slice(0,-1)) recordDailyFacts(part,opt);
+  assert.deepEqual(runDigestTick({env:server,now}),{status:'final',day,coverage:'partial'});
+  const final=readDailyDigest({env:server,now});
+  assert.deepEqual(Object.keys(final).sort(),['day','text']);
+  assert.match(final.text,/59.*14/);
+  assert.equal(readDailyDigest(opt),null);
+  assert.equal(readDailyDigest({now,env:{...server,DOT_OPS_SITES_JSON:JSON.stringify(sites.slice(1))}}),null);
+  assert.equal(readDailyDigest({env:server,now:new Date(+now+86400000)}),null);
+  assert.throws(()=>recordDailyFacts(input,opt));
+  runDigestTick({env:server,now});
+  assert.deepEqual(readDailyDigest({env:server,now}),final);
+  chmodSync(join(server.JOT_DATA,'ops-ledger.sqlite'),0o644);
+  assert.equal(readDailyDigest({env:server,now}),null);
+});

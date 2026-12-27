@@ -28,6 +28,13 @@ const RESERVED_LABELS_LOWER = new Set([
 
 export const CAPABILITY_GROUPS = Object.freeze([
   {
+    id: 'daily', label: '跨站日报（仅限单独授权的 Bearer 身份）',
+    items: [
+      { key: 'daily.write', label: '提交日报事实', risk: 'high', description: '上传已核验的跨站事实批次，不可读取日报或改站' },
+      { key: 'daily.read', label: '读取昨日成稿', risk: 'high', description: '只读跨站日报日期与成稿，不含明细或草稿' },
+    ],
+  },
+  {
     id: 'data',
     label: '站群与流量数据',
     items: [
@@ -87,7 +94,7 @@ export const POLICY_PRESETS = Object.freeze([
   {
     id: 'all_business',
     label: '全部业务权限（推荐）',
-    capabilities: ALL_CAPABILITIES,
+    capabilities: ALL_CAPABILITIES.filter(c => !c.startsWith('daily.')),
   },
   {
     id: 'readonly',
@@ -162,6 +169,8 @@ export const DISPATCH_ACTION_CAPABILITY = Object.freeze({
 
 /** 静态工具名到能力集合（anyOf）；dispatch_followup 还会按 action 二次检查。 */
 export const TOOL_CAPABILITY_RULES = Object.freeze({
+  record_daily_facts: ['daily.write'],
+  read_daily_digest: ['daily.read'],
   list_gfs_portfolio: ['sites.read'],
   read_gfs_portfolio_site: ['sites.read', 'traffic.read'],
   read_site_snapshot: ['traffic.read'],
@@ -197,6 +206,13 @@ export const KNOWN_TOOL_NAMES = new Set(Object.keys(TOOL_CAPABILITY_RULES));
 export function isValidAgentKey(key) {
   if (typeof key !== 'string' || FORBIDDEN_KEYS.has(key.toLowerCase())) return false;
   return BUILTIN_AGENT_SET.has(key) || CUSTOM_AGENT_KEY_RE.test(key);
+}
+
+// Cross-site access is opt-in even for the legacy master and the all-business preset.
+export function canUseDailyTools(principal) {
+  const policy = principal?.policy;
+  return Boolean(principal?.id && principal.permission === 'custom' && policy?.transport === 'bearer' &&
+    isValidAgentKey(policy.agentKey) && policy.capabilities?.some(c => c === 'daily.read' || c === 'daily.write'));
 }
 
 export function normalizeAgentLabel(raw) {

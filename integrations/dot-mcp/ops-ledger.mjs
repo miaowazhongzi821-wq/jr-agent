@@ -69,6 +69,30 @@ function withDb(root, write, action) {
     return action(db);
   } finally { db.close(); }
 }
+// The digest shares the private volume, not a site's activity stream. Do not
+// project these tables through the site dashboard or its recent-items limit.
+export function withDailyDb(env, write, action) {
+  const state = setup(env);
+  if (state.status !== 'ready') return null;
+  const root = lstatSync(state.root);
+  if (!root.isDirectory() || (root.mode & 0o077)) throw Error('Private data directory required.');
+  return withDb(state.root, write, action);
+}
+
+export function dailyOpsRows(db, sites, start, end) {
+  const allowed = new Map(sites.map(s => [s.engineId + '/' + s.siteId, s]));
+  const rows = db.prepare(`SELECT engine_id,site_id,payload,created_at FROM entries
+    WHERE created_at >= ? AND created_at < ? ORDER BY id`).all(start, end);
+  const entries = [];
+  let partial = rows.length === 0;
+  for (const row of rows) {
+    const site = allowed.get(row.engine_id + '/' + row.site_id);
+    if (!site) { partial = true; continue; }
+    try { entries.push(toEntry(row, site)); } catch { partial = true; }
+  }
+  return { entries, partial };
+}
+
 function safeUrl(raw, site, kind) {
   if (typeof raw !== 'string' || raw.length > 500 || !/^https:\/\//i.test(raw) ||
       /[%\\?#\s<>\p{Cc}\p{Cf}]/u.test(raw)) throw Error();

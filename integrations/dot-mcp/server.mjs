@@ -4,6 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readArchiveSnapshot, listOpportunities, readSiteSeries, listAlerts, computeAlerts } from './archive-read.mjs';
 import { readGfsPortfolio, readGfsPortfolioSite } from './gfs-portfolio.mjs';
 import { readOpsDashboard, recordOpsEntry, opsSites } from './ops-ledger.mjs';
+import { readDailyDigest, recordDailyFacts } from '../../src/daily-digest.mjs';
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
 import {
   authenticateMcpToken,
@@ -13,6 +14,7 @@ import {
   recordMcpToolAudit,
 } from './mcp-tokens.mjs';
 import {
+  canUseDailyTools,
   DISPATCH_ACTION_CAPABILITY,
   TOOL_CAPABILITY_RULES,
   KNOWN_TOOL_NAMES,
@@ -262,6 +264,20 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
       handlers: { listKeywordPool, discoverKeyword },
     });
     return { mcp, registeredTools, calledInHandler };
+  }
+  if (canUseDailyTools(principalObj)) {
+    // registerToolGuarded checks the exact live capability again at use time.
+    const hash = z.string().regex(/^[a-f0-9]{64}$/);
+    registerToolGuarded('record_daily_facts', spec('Submit yesterday’s verified facts',
+      'Structured evidence batches only. No files, text, links or publication actions.',
+      z.object({day:dateArg, batch:hash, scope:hash, coverage:z.enum(['complete','partial']),
+        index:z.number().int().nonnegative(), total:z.number().int().min(1).max(512),
+        facts:z.array(z.object({occurredAt:z.string().max(40), kind:z.string().max(12), site:z.string().max(253),
+          subject:z.string().max(64), action:z.string().max(24), evidenceRef:hash, dedupKey:hash}).strict()).max(32),
+      }).strict(), false), wrap(args => recordDailyFacts(args, {actor:policy.agentKey})));
+    registerToolGuarded('read_daily_digest', spec('Read yesterday’s final digest',
+      'Final date and text only. Never returns drafts, earlier reports or source facts.',
+      z.object({}).strict(), true), wrap(() => readDailyDigest() ?? {status:'not_ready'}));
   }
   registerToolGuarded('list_gfs_portfolio', spec('List authorized GFS engines and sites',
     'Read all configured GFS instances (main engine plus extra engines such as the game wiki), grouped by stable engine and site IDs; each engine/site carries instanceId/instanceLabel, extra-instance engine IDs are namespaced eng_<instance>__<engine>. Reports partial access separately. No GFS writes.',

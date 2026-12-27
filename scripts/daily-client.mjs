@@ -1,0 +1,187 @@
+// Workstation only. Raw files and repository data stay local; the wire
+// format admits only dates, known sites, controlled tags and hashes.
+import { execFileSync } from 'node:child_process';
+import { isAbsolute, join } from 'node:path';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { batchHash, eventDay, fact, fingerprint, publicUrl, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
+
+const invalid = () => {throw Error('Invalid daily source or request.');};
+function dir(path) {
+  if(!lstatSync(path).isDirectory()) invalid(); // do not follow symlinks to another data source
+  return path;
+}
+function read(path, binary=false) {
+  const info=lstatSync(path);
+  if(!info.isFile() || info.size>16*1024*1024) invalid();
+  return readFileSync(path,binary?undefined:'utf8');
+}
+const rows = text => text.split(/\r?\n/).filter(line=>line.startsWith('|')).map(line=>
+  line.split(/(?<!\\)\|/).slice(1,-1).map(field=>field.replace(/[`*]/g,'').trim()));
+const ledgerDate = s => /^(\d{4}-\d\d-\d\d)(?: \+08:00)?$/.exec(s)?.[1];
+function backlinks(root, day, allowed, add, miss) {
+  const ledger=dir(join(dir(join(root,'backlinks')),'ledger'));
+  const submitted=read(join(ledger,'02-submissions.md'));
+  const immediate=new Set();
+  if(!submitted.includes('submitted_at') || !submitted.includes(day)) miss();
+  for(const r of rows(submitted)) {
+    if(ledgerDate(r[8])!==day) continue;
+    const [site,source,target,listing,direct]=r;
+    if(!allowed.has(site) || !validDomain(source) || publicUrl(target)?.host!==site || !['已上线','待审核'].includes(r[7])) {miss();continue;}
+    const name=`${site}__${source}.png`;
+    // Reconstruct from validated fields under the fixed ledger root. A note's
+    // URI (possibly absolute or malicious) is never opened or transmitted.
+    if (!r[10]?.endsWith(`evidence/${day}/${name})`)) {miss();continue;}
+    try {
+      const proof=dir(join(dir(join(ledger,'evidence')),day));
+      const image=read(join(proof,name),true);
+      if(image.length<45 || image.subarray(0,16).toString('hex')!=='89504e470d0a1a0a0000000d49484452' ||
+        !image.readUInt32BE(16) || !image.readUInt32BE(20) || !image.includes(Buffer.from('IEND'))) invalid();
+      // Some directories render an identical confirmation page for every
+      // site. The receipt is the dated ledger row AND its corresponding PNG.
+      const ref=fingerprint([day,site,source,fingerprint(image)].join(':'));
+      add(fact(day,'submitted',site,fingerprint(source),'receipt',ref));
+      if(r[7]==='已上线' && direct==='是' && publicUrl(listing)?.host===source) immediate.add(`${site}:${source}`);
+    } catch {miss();}
+  }
+  const live=read(join(ledger,'03-live-referrers.md'));
+  if(!live.includes('last_verified_at') || !live.includes(day)) miss();
+  for(const r of rows(live)) {
+    const [site,source,listing,target,,,,checked,note]=r;
+    if(!note) continue;
+    const verified=note.startsWith(day) && /(?:实核|复检|首次|确认).{0,16}转正(?:上线)?/.test(note) && /a\[href\]|直链/.test(note);
+    const instant=ledgerDate(checked)===day && immediate.has(`${site}:${source}`) && /即时上线/.test(note) && /直链|a\[href\]/.test(note);
+    if(!verified && !instant) continue;
+    if(!allowed.has(site) || !validDomain(source) || publicUrl(listing)?.host!==source || publicUrl(target)?.host!==site || /未转正|无直链|未上线|未即时|未实核|无效|待核|失败|不含直链/.test(note)) {miss();continue;}
+    add(fact(day,'live',site,fingerprint(source),instant?'immediate':'verified',fingerprint([day,site,listing,target].join(':'))));
+  }
+}
+
+// Use dated release statements, not filenames, mtime, a preview screenshot,
+// approval alone, or a general assertion of success. Ignore all other prose.
+function releaseReceipt(site,name,raw) {
+  if(name.endsWith('.json')) {
+    const r=JSON.parse(raw.replace(/^\uFEFF/,''));
+    const at=r.publishedAt ?? r.published_at;
+    const version=r.publishedVersion ?? r.published_version;
+    if (r.domain!==site || publicUrl(r.url)?.host!==site || !eventDay(at) ||
+        !Number.isSafeInteger(version) || version<1 || version!==(r.liveVersion ?? r.live_version) ||
+        (r.domainReady ?? r.domain_ready)!==true || (r.status && r.status!=='published')) return;
+    return {at,version};
+  }
+  const text=raw.replace(/[*`]/g,'').replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g,
+    (_,y,m,d)=>`${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`);
+  const header=/^# [^\n]*发布记录[（(](\d{4}-\d\d-\d\d)[）)]/m.exec(text)?.[1];
+  for(const line of text.split(/\r?\n/)) {
+    if(!line.includes(`https://${site}/`) && !line.includes(`(${site}`)) continue;
+    if(/未确认发布|未发布成功|仅预览|发布失败|未上线|计划发布|准备发布|待审批|模拟发布/.test(line)) continue;
+    const time=/(\d{4}-\d\d-\d\d) (\d\d:\d\d)(?::(\d\d))?（北京时间）/.exec(line);
+    const at=time ? `${time[1]}T${time[2]}:${time[3]||'00'}+08:00` : header;
+    if(!eventDay(at)) continue;
+    const transition=/v\d+\s*(?:→|发布到|->)\s*v([1-9]\d*)/i.exec(line)?.[1];
+    if(transition && ((time && /发布后/.test(line) && /无剩余草稿差异|待发布改动为?\s*0/.test(line) && /HTTP 200|复查线上版本/.test(line)) ||
+      (header && line.includes('主站') && /零未发布草稿/.test(line) && /check.*通过/.test(line)))) return {at,version:transition};
+    const version=/版本\s*v([1-9]\d*)/i.exec(line)?.[1];
+    if(time && version && /首次发布与验收/.test(text) && /正式首页/.test(line) && /待发布改动\s*0/.test(line) && /release\s+[a-z0-9]{5,}/i.test(line)) return {at,version};
+  }
+}
+function releases(root,day,allowed,add,miss) {
+  const base=dir(join(root,'sites'));
+  for(const site of allowed) {
+    try {
+      const folder=dir(join(base,site));
+      for(const project of readdirSync(folder,{withFileTypes:true})) {
+        if(!project.isDirectory()) continue;
+        const location=join(folder,project.name);
+        for(const filename of readdirSync(location)) {
+          if(!/^(?:(?:readme|release|launch|acceptance)\.md|(?:release|delivery)\.json)$/i.test(filename)) continue;
+          try {
+            const raw=read(join(location,filename));
+            const r=releaseReceipt(site,filename.toLowerCase(),raw);
+            if(r && eventDay(r.at)===day) add(fact(r.at,'release',site,`v${r.version}`,'published',fingerprint(raw)));
+            else if(!r && raw.includes(day) && /发布|上线|published/i.test(raw)) miss();
+          } catch {miss();}
+        }
+      }
+    } catch {miss();}
+  }
+}
+function commits(projects,day,add,miss) {
+  if(!Object.keys(projects).length) miss();
+  for(const [slug,cwd] of Object.entries(projects)) {
+    if(!validProject(slug) || typeof cwd!=='string' || !isAbsolute(cwd)) invalid();
+    const options={cwd,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:20000,maxBuffer:8*1024*1024,
+      env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_OPTIONAL_LOCKS:'0'}};
+    let out='';
+    try {
+      const repo=execFileSync('git',['rev-parse','--show-prefix','--is-shallow-repository'],options);
+      if(repo.trim()!=='false') {miss();continue;}
+      out=execFileSync('git',['log','--no-show-signature','--format=%H%x09%ct%x09%s',
+        `--since=${day}T00:00:00+08:00`,`--until=${day}T23:59:59+08:00`,'HEAD'],options);
+    } catch(e) {miss();out=String(e.stdout||'');}
+    for(const row of out.split(/\r?\n/)) {
+      const [sha,seconds,message='']=row.split('\t');
+      if(!/^\d{1,11}$/.test(seconds) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) continue;
+      const at=new Date(Number(seconds)*1000).toISOString();
+      if(eventDay(at)!==day) continue;
+      // Only these controlled change categories leave the workstation.
+      const action=/同伴.*互审|peer review/i.test(message)?'peer_review':
+        /修复.*任务误锁|fix.*task.*lock/i.test(message)?'task_lock':
+        /日报|daily digest/i.test(message)?'digest':'committed';
+      add(fact(at,'git',slug,sha,action,fingerprint(sha)));
+    }
+  }
+}
+export async function collectDailyFacts({day=yesterday(),seoRoot,domains,projects={}}) {
+  if(!validDay(day) || typeof seoRoot!=='string' || !isAbsolute(seoRoot) || !Array.isArray(domains) || !domains.length || !domains.every(validDomain)) invalid();
+  const allowed=new Set(domains), facts=[];
+  let coverage='complete';
+  const miss=()=>{coverage='partial';};
+  const add=v=>{if(validFact(v,day)) facts.push(v);else miss();};
+  for(const fn of [backlinks,releases]) {
+    try {fn(dir(join(dir(seoRoot),'reports')),day,allowed,add,miss);} catch {miss();}
+  }
+  commits(projects,day,add,miss);
+  return {day,facts,coverage,scope:scopeHash(allowed,Object.keys(projects))};
+}
+
+async function call(name,args,{env=process.env,fetchImpl=fetch}) {
+  let url;
+  try {url=new URL(env.JOT_DAILY_MCP_URL);} catch {invalid();}
+  const token=env.JOT_DAILY_TOKEN;
+  if(url.protocol!=='https:' || url.username || url.password || url.pathname!=='/mcp' || url.search || url.hash ||
+     !token || /\s/.test(token)) invalid();
+  const body=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});
+  if(Buffer.byteLength(body)>16*1024) invalid();
+  try {
+    const res=await fetchImpl(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),body,
+      headers:{Authorization:`Bearer ${token}`,Accept:'application/json, text/event-stream','Content-Type':'application/json'}});
+    if(!res.ok || res.redirected) invalid();
+    const msg=await res.json();
+    const data=msg?.result?.structuredContent;
+    if(msg.jsonrpc!=='2.0' || msg.id!==1 || msg.error || msg.result?.isError || !data || data.status==='error') invalid();
+    return data;
+  } catch {throw Error('Daily MCP request failed.');}
+}
+export async function syncDailyFacts(options) {
+  const snapshot=options.snapshot ?? await collectDailyFacts(options);
+  const {day,coverage,scope,facts}=snapshot;
+  if(!validDay(day) || !['partial','complete'].includes(coverage) || !/^[a-f0-9]{64}$/.test(scope) ||
+    !Array.isArray(facts) || !facts.every(v=>validFact(v,day))) invalid();
+  const batch=batchHash(snapshot);
+  const total=Math.max(1,Math.ceil(facts.length/20)); // 20 maximally-sized facts still fit 16 KiB
+  if(total>512) invalid();
+  let ack;
+  for(let index=0;index<total;index++) {
+    const args={day,coverage,scope,batch,index,total,facts:facts.slice(index*20,index*20+20)};
+    ack=await call('record_daily_facts',args,options);
+    if(ack.status!=='ready' || !Number.isInteger(ack.received) || ack.received<index+1 || ack.received>total || ack.complete!==(ack.received===total)) invalid();
+  }
+  return {day,coverage,complete:ack.complete};
+}
+export async function fetchDailyDigest({day=yesterday(),...options}={}) {
+  if(!validDay(day)) invalid();
+  const data=await call('read_daily_digest',{},options);
+  if(data.status==='not_ready' || data.day!==day) return null;
+  if(typeof data.text!=='string' || !data.text.trim() || data.text.length>2000 || /[\u0000-\u001f<>]/.test(data.text)) invalid();
+  return {day,text:data.text};
+}

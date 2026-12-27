@@ -1,4 +1,5 @@
 import { effectiveWorkspaceEnv } from './workspace-settings.mjs';
+import { runDigestTick } from '../../src/daily-digest.mjs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -132,7 +133,16 @@ export function startOpsLoop({log = console.log} = {}) {
         ref:process.argv.includes('--service')}).catch(()=>{});
     }
   };
-  const completed = run();
+  // An independent clock: neither a disabled traffic job nor a slow remote
+  // request can postpone the morning digest. Read current settings each tick.
+  const digestClock = async () => {
+    while (!stop.signal.aborted) {
+      try { runDigestTick(); } catch { log('Daily digest tick failed'); }
+      const delay = 60_000 - (Date.now() % 60_000);
+      await sleep(delay, undefined, {signal:stop.signal, ref:process.argv.includes('--service')}).catch(()=>{});
+    }
+  };
+  const completed = Promise.all([digestClock(), run()]);
   return {stop:()=>stop.abort(),completed};
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
