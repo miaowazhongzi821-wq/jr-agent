@@ -5,12 +5,14 @@ import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { sha512crypt } from '../src/auth.mjs';
 import { readDailyDigest, runDigestTick } from '../src/daily-digest.mjs';
-import { createDailyWorker, deliverDaily, openDeliveryStore } from '../scripts/deliver-daily.mjs';
+import * as delivery from '../scripts/deliver-daily.mjs';
+const { createDailyWorker, deliverDaily, openDeliveryStore } = delivery;
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const day = '2026-12-26';
@@ -28,7 +30,8 @@ function temp(t, beforeRemove) {
   });
   return root;
 }
-function fixture(t) {
+const independent = {appId:'cli_fixture',openId:'ou_fixture'};
+function fixture(t, paired=true) {
   const stores = [];
   const file = join(temp(t, () => stores.forEach(s => s.close())), 'state.sqlite');
   const open = () => {
@@ -37,9 +40,56 @@ function fixture(t) {
     return store;
   };
   const store = open();
-  store.pair(recipient);
+  if (paired) store.pair(recipient,independent);
   return { store, open, file, report, recipient, now:at('09:00') };
 }
+
+test('首次绑定拒绝同名错人、错应用、未独立核对和缺失任一 ID；拒绝后库仍为空', t => {
+  const {store,open} = fixture(t,false);
+  const otherUser = {...recipient.identities.user,openId:'ou_other'};
+  const wrong = {...recipient,identities:{...recipient.identities,user:otherUser}};
+  for (const [status,proof] of [[wrong,independent],[{...recipient,appId:'cli_other'},independent],
+    [recipient,undefined],[recipient,{appId:independent.appId}],[recipient,{openId:independent.openId}],
+    [recipient,{userName:'Fixture'}],[{...recipient,verified:false},independent]]) {
+    assert.throws(() => store.pair(status,proof));
+    assert.equal(store.paired(),false);
+  }
+  assert.equal(open().paired(),false);
+  store.pair(recipient,independent);
+  assert.equal(open().matches(recipient),true);
+  assert.throws(() => store.pair(wrong,{...independent,openId:'ou_other'}));
+  assert.equal(open().matches(wrong),false);
+});
+
+test('首配要求交互 TTY 无回显输入，不能用昵称或人工输入指定收件人', async t => {
+  const {store,file} = fixture(t,false);
+  let calls = 0;
+  const run = async args => {calls++; assert.deepEqual(args,['--profile','jacob','auth','status','--json','--verify']);return recipient;};
+  const input = new PassThrough();
+  input.setRawMode = enabled => { input.isRaw = enabled; };
+  const output = new PassThrough();
+  output.isTTY = true;
+  const args = {store,run,input,output};
+  await assert.rejects(delivery.pairOwner(args));
+  assert.equal(calls,0);
+  input.isTTY = true;
+  let transcript = '';
+  const answers = ['cli_other','ou_fixture','cli_fixture','ou_fixture'];
+  output.on('data',chunk => {
+    transcript += chunk;
+    if (chunk.toString().includes('ID')) {
+      assert.equal(input.isRaw,true);
+      setImmediate(() => input.write(answers.shift()+'\r'));
+    }
+  });
+  await assert.rejects(delivery.pairOwner(args));
+  assert.equal(store.paired(),false);
+  await delivery.pairOwner(args);
+  assert.equal(store.matches(recipient),true);
+  assert.equal(input.isRaw,false);
+  assert.equal(calls,2);
+  assert.doesNotMatch(transcript + readFileSync(file).toString(),/ou_fixture|cli_other|cli_fixture|Fixture/);
+});
 
 test('独占日记录：并发、重启和一小时之后都不会重复发送；正文和日期键不变', async t => {
   const options = fixture(t), sent = [];
@@ -55,7 +105,6 @@ test('独占日记录：并发、重启和一小时之后都不会重复发送�
 });
 
 test('应用或本人变更、同名冒用、未验证、旧稿、草稿、提前投递均拒绝且不占位', async t => {
-  const options = fixture(t);
   let calls = 0;
   const send = () => { calls++; return receipt; };
   const user = { ...recipient.identities.user, openId:'ou_other' };
@@ -65,15 +114,17 @@ test('应用或本人变更、同名冒用、未验证、旧稿、草稿、提�
     {recipient:{...recipient,identities:{...recipient.identities,bot:{status:'expired'}}}},
     {recipient:'ou_fixture'}, {report:{...report,day:'2026-12-25'}}, {report:{...report,stage:'draft'}},
     {report:{day,text:''}}, {report:{day,text:'<at user_id="all">不可转发</at>'}}, {report:null}, {now:at('08:59:59')},
-  ]) await deliverDaily({...options,send,...change});
+  ]) {
+    const options = fixture(t);
+    await deliverDaily({...options,send,...change});
+    assert.equal(options.store.status(day), null);
+  }
   assert.equal(calls, 0);
-  assert.equal(options.store.status(day), null);
-  assert.throws(() => options.store.pair({...recipient,appId:'cli_other'}));
 });
 
 test('不明回执、超时、进程在发送前退出均保留待核，重启也不自动重发', async t => {
   for (const result of [{ok:true}, {ok:true,data:{message_id:' ' }}, {...receipt,ok:false},
-    {...receipt,identity:'user'}, {code:0,data:receipt.data}, () => { throw Error('lost'); }, () => new Promise(() => {})]) {
+    {code:0,data:receipt.data}, () => { throw Object.assign(Error('lost'),{code:'ECONNRESET'}); }, () => new Promise(() => {})]) {
     const options = fixture(t);
     let calls = 0, beforeSend;
     const send = () => {
@@ -101,6 +152,140 @@ function mockMcp(fn) {
   };
 }
 const env = {JOT_DAILY_MCP_URL:'https://test.example.org/mcp',JOT_DAILY_TOKEN:'synthetic-only',JOT_DAILY_DOMAINS:'example.org'};
+
+test('exit 10 停服不重发：不回显原文，重启和次日均拒绝读取、同步及投递', async t => {
+  const {store,open,file} = fixture(t);
+  const secret = 'synthetic-sensitive-value';
+  let now = at('09:00'), calls = 0, sends = 0;
+  const opts = {store,env,clock:()=>now,fetchImpl:mockMcp(()=>{calls++; return report;}),run:async (_,text)=>{
+    if (!text) return recipient;
+    sends++;
+    throw Object.assign(Error(secret),{code:10,stderr:JSON.stringify({ok:false,error:{type:'confirmation',
+      subtype:'confirmation_required',risk:'high-risk-write',action:secret,hint:secret}})});
+  }};
+  const tick = createDailyWorker(opts);
+  assert.equal(await tick(),'confirmation_required');
+  assert.equal(store.status(day),'pending');
+  assert.equal(open().haltReason(),'confirmation_required');
+  assert.equal(await tick(),'confirmation_required');
+  for (const utc of ['2026-12-28T00:50:00Z','2026-12-28T01:00:00Z']) {
+    now = new Date(utc);
+    assert.equal(await createDailyWorker({...opts,store:open()})(),'confirmation_required');
+  }
+  assert.equal(await deliverDaily({store:open(),report:{...report,day:'2026-12-27'},recipient,now,send:()=>{sends++;}}),'confirmation_required');
+  assert.equal(sends,1); assert.equal(calls,1);
+  const logs = [];
+  const code = await delivery.runDeliveryLoop({service:true,tick,log:value=>logs.push(value),sleepImpl:()=>assert.fail('不得继续轮询')});
+  assert.equal(code,10);
+  assert.match(logs.join(' '),/confirmation_required.*high-risk-write/);
+  assert.doesNotMatch(logs.join(' ') + readFileSync(file).toString(),/synthetic-sensitive-value|ou_fixture|cli_fixture|昨天新增/);
+});
+
+test('身份核对或预览触发确认门禁也要持久停服；不伪造一条发送记录', async t => {
+  for (const preview of [false,true]) {
+    const {store,open} = fixture(t);
+    const run = async (_,text) => {
+      if (preview && !text) return recipient;
+      if (!preview) throw Object.assign(Error('fixture'),{code:10});
+      return {ok:false,error:{type:'confirmation',subtype:'confirmation_required'}};
+    };
+    const tick = createDailyWorker({store,preview,run,clock:()=>at('09:01'),env,fetchImpl:mockMcp(()=>report)});
+    assert.equal(await tick(),'confirmation_required');
+    assert.equal(open().haltReason(),'confirmation_required');
+    assert.equal(store.status(day),null);
+  }
+});
+
+test('权限失败或身份漂移持久停服，不向下一轮或次日放行；临时网络故障才允许重读', async t => {
+  for (const scenario of ['permission','auth','wrong','unverified','unknown','sender']) {
+    const {store,open} = fixture(t);
+    let cli = 0;
+    const opts = {store,env,clock:()=>at('09:00'),fetchImpl:mockMcp(()=>report),run:async (_,text)=>{
+      cli++;
+      if (scenario === 'wrong') return {...recipient,appId:'cli_other'};
+      if (scenario === 'sender') return text ? {...receipt,identity:'user'} : recipient;
+      if (scenario === 'unverified') return {...recipient,verified:false};
+      if (scenario === 'unknown') throw Object.assign(Error('fixture'),{code:1,stderr:'invalid'});
+      if (scenario === 'permission' && !text) return recipient;
+      const error = {type:scenario==='permission'?'authorization':'authentication',subtype:'missing_scope',message:'never-echo'};
+      throw Object.assign(Error('fixture'),{code:1,stderr:JSON.stringify({ok:false,error})});
+    }};
+    const expected = ['wrong','unverified','sender'].includes(scenario) ? 'identity_mismatch' : scenario === 'unknown' ? 'cli_failure' : 'permission_denied';
+    const tick = createDailyWorker(opts);
+    assert.equal(await tick(),expected);
+    assert.equal(await tick(),expected);
+    assert.equal(store.status(day),['permission','sender'].includes(scenario) ? 'pending' : null);
+    const restarted = createDailyWorker({...opts,store:open(),clock:()=>new Date('2026-12-28T01:00:00Z')});
+    const logs = [];
+    assert.notEqual(await delivery.runDeliveryLoop({service:true,tick:restarted,log:v=>logs.push(v),sleepImpl:()=>assert.fail('不得轮询')}),0);
+    assert.equal(cli,['permission','sender'].includes(scenario) ? 2 : 1);
+    assert.match(logs.join(' '),new RegExp(expected));
+    assert.doesNotMatch(logs.join(' '),/never-echo|ou_fixture|cli_other/);
+  }
+  const {store} = fixture(t);
+  let first = true;
+  const tick = createDailyWorker({store,env,clock:()=>at('09:00'),fetchImpl:mockMcp(()=>report),run:async (_,text)=>{
+    if (first) {first=false;throw Object.assign(Error('network'),{code:'ETIMEDOUT'});}
+    return text ? receipt : recipient;
+  }});
+  assert.equal(await tick(),'unavailable'); assert.equal(store.haltReason(),null);
+  assert.equal(await tick(),'sent');
+});
+
+test('MCP 拒绝或重定向须停服；429、5xx、超时和未就绪可重读', async t => {
+  for (const fail of [() => ({status:401}),() => ({status:403}),() => ({status:302}),() => ({ok:true,redirected:true}),
+    () => {throw TypeError('unexpected redirect');},
+    () => Response.json({jsonrpc:'2.0',id:1,result:{isError:true,content:[{text:'Permission denied or token policy revoked/updated.'}]}})]) {
+    const {store,open} = fixture(t);
+    let calls = 0;
+    const tick = createDailyWorker({store,env,clock:()=>at('09:00'),fetchImpl:async()=>{calls++;return fail();},run:()=>assert.fail()});
+    assert.match(await tick(),/^mcp_(denied|failure)$/);
+    assert.equal(await tick(),open().haltReason()); assert.equal(calls,1);
+  }
+  const {store} = fixture(t);
+  const replies = [()=>({status:429}),()=>({status:503}),()=>{throw new DOMException('timeout','TimeoutError');},
+    mockMcp(()=>({status:'not_ready'})),mockMcp(()=>report)];
+  const tick = createDailyWorker({store,env,clock:()=>at('09:00'),fetchImpl:(...args)=>replies.shift()(...args),run:async (_,text)=>text?receipt:recipient});
+  for (const next of ['unavailable','unavailable','unavailable','not_ready','sent']) assert.equal(await tick(),next);
+  assert.equal(store.haltReason(),null);
+});
+
+test('08:59 缺本机材料按 partial 同步，跨 09:00 封稿拒写后依然读正式稿', async t => {
+  const {store} = fixture(t);
+  let now = at('08:59:58'), coverage;
+  const tick = createDailyWorker({store,env:{...env,JOT_DAILY_SEO_ROOT:temp(t)},clock:()=>now,
+    fetchImpl:async (url,opts)=>{
+      const {name,arguments:args} = JSON.parse(opts.body).params;
+      if (name === 'record_daily_facts') {
+        coverage = args.coverage; now = at('09:00:01');
+        return Response.json({jsonrpc:'2.0',id:1,result:{isError:true,content:[{type:'text',text:'Daily evidence unavailable or invalid.'}]}});
+      }
+      return mockMcp(()=>report)(url,opts);
+    },run:async (_,text)=>text?receipt:recipient});
+  assert.equal(await tick(),'sync_closed'); assert.equal(coverage,'partial');
+  assert.equal(await tick(),'sent');
+});
+
+test('受控恢复核对同一绑定且保留已发及待核；确认门禁不能恢复或降级', async t => {
+  const {store,open} = fixture(t);
+  store.claim(day); store.claim('2026-12-25'); store.sent('2026-12-25','om_fixture');
+  store.halt('permission_denied');
+  const input = new PassThrough(), output = new PassThrough();
+  input.isTTY = output.isTTY = true;
+  input.setRawMode = value => {input.isRaw=value;};
+  const answers = ['cli_fixture','ou_other','cli_fixture','ou_fixture'];
+  output.on('data',()=>setImmediate(()=>input.write(answers.shift()+'\r')));
+  let calls = 0;
+  const args = {store,run:async()=>{calls++;return recipient;},input,output,recover:true};
+  await assert.rejects(delivery.pairOwner(args));
+  assert.equal(open().haltReason(),'permission_denied');
+  await delivery.pairOwner(args);
+  assert.equal(open().haltReason(),null);
+  assert.equal(store.status(day),'pending'); assert.equal(store.status('2026-12-25'),'sent');
+  store.halt('confirmation_required'); store.halt('cli_failure');
+  await assert.rejects(delivery.pairOwner(args));
+  assert.equal(calls,2); assert.equal(open().haltReason(),'confirmation_required');
+});
 
 test('同一个本机服务 08:50 同步，09:00 只等正式稿，再用固定 jacob bot、本人和 stdin 投递', async t => {
   const { store } = fixture(t), rpc = [], cli = [];
@@ -154,14 +339,15 @@ test('离线后仅补当日应发正文；预览不入账，跨午夜迟到的�
 });
 
 test('MCP 即使附带日期和正文，也拒收草稿、预览及异常字段', async t => {
-  const { store } = fixture(t);
   let calls = 0;
   for (const extra of [{status:'draft'},{stage:'preview'},{refs:[]},{status:'not_ready'}]) {
+    const {store} = fixture(t);
     const worker = createDailyWorker({store,env,clock:()=>at('09:01'),
       fetchImpl:mockMcp(()=>({...report,...extra})),run:async()=>{calls++;return recipient;}});
-    await assert.rejects(worker());
+    assert.equal(await worker(),'worker_failure');
+    assert.equal(store.status(day),null);
   }
-  assert.equal(calls,0); assert.equal(store.status(day),null);
+  assert.equal(calls,0);
 });
 
 test('默认入口只显示用法，运行测试不调飞书', () => {

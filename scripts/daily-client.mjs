@@ -185,15 +185,33 @@ async function call(name,args,{env=process.env,fetchImpl=fetch}) {
      !token || /\s/.test(token)) invalid();
   const body=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});
   if(Buffer.byteLength(body)>16*1024) invalid();
+  let failure='mcp_failure';
   try {
     const res=await fetchImpl(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),body,
       headers:{Authorization:`Bearer ${token}`,Accept:'application/json, text/event-stream','Content-Type':'application/json'}});
-    if(!res.ok || res.redirected) invalid();
+    if(res.redirected) invalid();
+    if(!res.ok) {
+      if([401,403].includes(res.status)) failure='mcp_denied';
+      if([408,429].includes(res.status) || (res.status>=500 && res.status<600)) failure='retry';
+      invalid();
+    }
     const msg=await res.json();
     const data=msg?.result?.structuredContent;
-    if(msg.jsonrpc!=='2.0' || msg.id!==1 || msg.error || msg.result?.isError || !data || data.status==='error') invalid();
+    if(msg.jsonrpc!=='2.0' || msg.id!==1) invalid();
+    if(msg.error || msg.result?.isError || data?.status==='error') {
+      const detail=msg.result?.content?.[0]?.text;
+      // The server rejects late writes with this fixed validation error. A
+      // closed write window does not invalidate the separately authorized read.
+      if(name==='record_daily_facts' && !msg.error && msg.result?.isError && detail==='Daily evidence unavailable or invalid.') failure='write_rejected';
+      if(msg.error?.code===-32601 || detail==='Permission denied or token policy revoked/updated.') failure='mcp_denied';
+      invalid();
+    }
+    if(!data) invalid();
     return data;
-  } catch {throw Error('Daily MCP request failed.');}
+  } catch (err) {
+    if(err?.name==='TimeoutError' || ['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ENETUNREACH','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET'].includes(err?.cause?.code ?? err?.code)) failure='retry';
+    throw Object.assign(Error('Daily MCP request failed.'),{dailyFailure:failure});
+  }
 }
 export async function syncDailyFacts(options) {
   const snapshot=options.snapshot ?? await collectDailyFacts(options);
