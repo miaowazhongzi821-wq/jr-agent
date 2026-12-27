@@ -571,6 +571,22 @@ test('主站所属章节与紧邻说明不可否定上线，不能把下一条�
   await check('## 正式发布','- 下一站：[另一站](https://other.org/) 尚未上线。',1);
 });
 
+test('首发前历史基线不否定正式首页，同行示例或当前未发布仍须排除',async t=>{
+  const cfg=makeLocal(t);
+  const file=join(cfg.seoRoot,'reports/sites/tea.org',day+'-work','launch.md');
+  const original=readFileSync(file,'utf8');
+  const check=async(note,expected)=>{
+    writeFileSync(file,original.replace('\n- 引擎复检',`\n- ${note}\n- 引擎复检`));
+    const out=await collectDailyFacts(cfg);
+    assert.equal(out.facts.filter(f=>f.site==='tea.org'&&f.kind==='release').length,expected,note);
+    if(!expected) assert.equal(out.coverage,'partial');
+  };
+  const baseline='首次发布，无更早线上版本。首发前状态为未上线';
+  await check(`${baseline}；后续如需恢复，以 v1 和备份为基准，生产变更另行确认。`,1);
+  await check('首次发布前的状态：未上线。',1);
+  for(const note of [`${baseline}，仅为示例。`,`${baseline}，实际未发布。`,`实际未发布；${baseline}。`,'首发后状态为未上线。']) await check(note,0);
+});
+
 test('运营事件标题与实际可播、处理状态必须一致；问句标题、去重附注不是播放状态',()=>{
   const [,yt,pin]=receipts();
   const check=(row,title)=>opsFacts({day,sites,entries:[{...row,title}]});

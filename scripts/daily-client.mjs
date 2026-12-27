@@ -81,7 +81,8 @@ function releaseDisclaimer(line) {
   const s=line.replace(/^(?:[>+*-]\s*)+/,'');
   if(!s || /^#{1,6}\s|^(?:计划|下一步|待办|后续|下一站|另(?:一|一个)?站点?)\s*[:：]/.test(s)) return false;
   if(/\([^)]*\.[a-z]{2,}[^)]*\)\s*[:：]\s*v\d+|^\d{4}-\d\d-\d\d\s+\d\d:\d\d|^\[正式首页\]\(https:\/\//i.test(s)) return false;
-  return disputedRelease(s);
+  // A pre-launch baseline describes the past. Keep every other qualifier on the line.
+  return disputedRelease(s.replace(/(?:首发|首次发布)前的?状态\s*(?:为|[:：])\s*未上线/g,''));
 }
 
 // Use dated release statements, not filenames, mtime, a preview screenshot,
