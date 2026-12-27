@@ -270,7 +270,7 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     const hash = z.string().regex(/^[a-f0-9]{64}$/);
     registerToolGuarded('record_daily_facts', spec('Submit yesterday’s verified facts',
       'Structured evidence batches only. No files, text, links or publication actions.',
-      z.object({day:dateArg, batch:hash, scope:hash, coverage:z.enum(['complete','partial']),
+      z.object({day:dateArg, batch:hash, scope:hash, upload:z.string().regex(/^[a-f0-9]{32}$/).optional(), coverage:z.enum(['complete','partial']),
         index:z.number().int().nonnegative(), total:z.number().int().min(1).max(512),
         facts:z.array(z.object({occurredAt:z.string().max(40), kind:z.string().max(12), site:z.string().max(253),
           subject:z.string().max(64), action:z.string().max(24), evidenceRef:hash, dedupKey:hash}).strict()).max(32),

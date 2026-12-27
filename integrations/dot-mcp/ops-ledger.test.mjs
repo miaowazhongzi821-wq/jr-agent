@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { opsSites, readOpsDashboard, recordOpsEntry } from './ops-ledger.mjs';
+import { opsSites, readOpsDashboard, recordOpsEntry, dailyOpsRows, withDailyDb } from './ops-ledger.mjs';
 
 const pair = { engineId: 'eng_a', siteId: 's_a' };
 const alt = { engineId: 'eng_b', siteId: 's_a' };
@@ -41,6 +41,23 @@ test('exact retry is idempotent after terminal transition and does not downgrade
   assert.equal(saved.entry.result, 'done');
   assert.equal(recordOpsEntry({ ...terminal, result: 'blocked' }, { env }).reason, 'ops_entry_conflict');
 });
+test('a completed proposal belongs to the completion day without changing dashboard timestamps', t => {
+  const env=fixture(t), before='2025-05-01T15:00:00.000Z', completion='2025-05-02T15:00:00.000Z';
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(before)});
+  const pending=recordOpsEntry(sample,{env});
+  t.mock.timers.setTime(Date.parse(completion));
+  const done=recordOpsEntry({...sample,result:'done'},{env});
+  assert.equal(done.entry.createdAt,pending.entry.createdAt);
+  assert.deepEqual(Object.keys(done.entry),Object.keys(pending.entry));
+  const rows=(a,b)=>withDailyDb(env,false,db=>dailyOpsRows(db,sites,a,b));
+  const midnight='2025-05-01T16:00:00.000Z', end='2025-05-02T16:00:00.000Z';
+  assert.deepEqual(rows(before,midnight).entries,[]);
+  assert.equal(rows(midnight,end).entries[0].occurredAt,completion);
+  withDailyDb(env,true,db=>db.exec('DELETE FROM ops_completions'));
+  assert.equal(rows(midnight,end).partial,true);
+  assert.deepEqual(rows(before,midnight).entries,[]);
+});
+
 test('release enforces live version idempotency key and site-only URLs', t => {
   const env = fixture(t);
   const release = { ...sample, kind:'release', releaseVersion: 2, key: 'release-v2', result: 'done', urls:['https://example.com/test'] };

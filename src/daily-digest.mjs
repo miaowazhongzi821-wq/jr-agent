@@ -24,6 +24,9 @@ function transaction(env,fn) {
         day TEXT NOT NULL, actor TEXT NOT NULL, batch TEXT NOT NULL, idx INTEGER NOT NULL,
         total INTEGER NOT NULL, coverage TEXT NOT NULL, scope TEXT NOT NULL, payload TEXT NOT NULL,
         PRIMARY KEY(day,actor,batch,idx)) STRICT;
+      CREATE TABLE IF NOT EXISTS daily_upload_order (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, actor TEXT NOT NULL, batch TEXT NOT NULL,
+        UNIQUE(day,actor,batch)) STRICT;
       CREATE TABLE IF NOT EXISTS daily_digest (
         day TEXT PRIMARY KEY, stage TEXT NOT NULL, text TEXT NOT NULL, coverage TEXT NOT NULL,
         refs TEXT NOT NULL, scope TEXT NOT NULL) STRICT;`);
@@ -39,19 +42,25 @@ function transaction(env,fn) {
 // complete coverage for a partial transfer, even if its last chunk arrived.
 export function recordDailyFacts(input,{actor,env=effectiveWorkspaceEnv(),now=new Date()}={}) {
   const config=configuration(env);
-  const {day,batch,index,total,scope,coverage,facts}=input;
+  const {day,batch,index,total,scope,coverage,facts,upload}=input;
   requireValid(config && isValidAgentKey(actor) && day===yesterday(now) && beijingTime(now)<'09:00' &&
+    (upload===undefined || (typeof upload==='string' && /^[a-f0-9]{32}$/.test(upload))) &&
     [batch,scope].every(s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s)) && ['complete','partial'].includes(coverage) &&
     Number.isSafeInteger(index) && Number.isSafeInteger(total) && index>=0 && index<total && total<=512 &&
     Array.isArray(facts) && facts.length<=32 && (facts.length || total===1) && facts.every(v=>validFact(v,day) && inScope(v,config)));
   return transaction(env,db=>{
     requireValid(!db.prepare("SELECT 1 FROM daily_digest WHERE day=? AND stage='final'").get(day));
+    // One sequence per upload, not per chunk. A late final chunk cannot
+    // reactivate an earlier transfer. Original single-packet clients have no
+    // upload id, so each complete, atomic submission is a new activation.
+    if (!upload && total===1) db.prepare('DELETE FROM daily_upload_order WHERE day=? AND actor=? AND batch=?').run(day,actor,batch);
+    db.prepare('INSERT OR IGNORE INTO daily_upload_order(day,actor,batch) VALUES(?,?,?)').run(day,actor,batch);
     const payload=JSON.stringify(facts);
     db.prepare('INSERT OR IGNORE INTO daily_batches VALUES(?,?,?,?,?,?,?,?)').run(day,actor,batch,index,total,coverage,scope,payload);
     const rows=db.prepare('SELECT * FROM daily_batches WHERE day=? AND actor=? AND batch=? ORDER BY idx').all(day,actor,batch);
     requireValid(rows.every(r=>r.total===total && r.coverage===coverage && r.scope===scope && (r.idx!==index || r.payload===payload)));
     const complete=rows.length===total;
-    if(complete) requireValid(batchHash({day,scope,coverage,facts:rows.flatMap(r=>JSON.parse(r.payload))})===batch);
+    if(complete) requireValid(batchHash({day,scope,coverage,upload,facts:rows.flatMap(r=>JSON.parse(r.payload))})===batch);
     return {status:'ready',received:rows.length,complete};
   });
 }
@@ -62,8 +71,9 @@ function aggregate(db,config,day,now) {
   const {entries,partial}=dailyOpsRows(db,config.sites,start,now.toISOString());
   const inf=opsFacts({day,sites:config.sites,entries});
   const facts=[...inf.facts];
-  const batches=db.prepare(`SELECT actor,batch,total,scope,coverage,count(*) AS n,max(rowid) AS last
-    FROM daily_batches WHERE day=? GROUP BY actor,batch ORDER BY last DESC`).all(day);
+  const batches=db.prepare(`SELECT b.actor,b.batch,b.total,b.scope,b.coverage,count(*) AS n
+    FROM daily_batches b LEFT JOIN daily_upload_order o USING(day,actor,batch)
+    WHERE b.day=? GROUP BY b.actor,b.batch ORDER BY o.seq DESC,min(b.rowid) DESC`).all(day);
   const used=new Set();
   let complete=!partial && inf.coverage==='complete' && batches.length>0 && config.projects.size>0;
   for(const b of batches) {
@@ -72,9 +82,11 @@ function aggregate(db,config,day,now) {
     used.add(b.actor);
     if(b.coverage!=='complete' || b.scope!==config.scope) complete=false;
     const rows=db.prepare('SELECT payload FROM daily_batches WHERE day=? AND actor=? AND batch=? ORDER BY idx').all(day,b.actor,b.batch);
+    const kinds=new Set();
     for(const row of rows) for(const v of JSON.parse(row.payload)) {
-      if(validFact(v,day) && inScope(v,config)) facts.push(v); else complete=false;
+      if(validFact(v,day) && inScope(v,config)) {facts.push(v);kinds.add(v.kind);} else complete=false;
     }
+    if(!['submitted','live','release'].every(k=>kinds.has(k))) complete=false;
   }
   return buildDigest({day,facts,coverage:complete?'complete':'partial'});
 }

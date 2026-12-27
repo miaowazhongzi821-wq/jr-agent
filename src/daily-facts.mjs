@@ -6,7 +6,8 @@ const instant = /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:
 const hash = /^[a-f0-9]{64}$/;
 export const validDomain = v => typeof v === 'string' && v.length <= 253 &&
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(v);
-export const validProject = v => typeof v === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(v);
+export const validProject = v => typeof v === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(v) &&
+  !/^(?:[tl]-\d+|inf_|sk-|gh[pousr]_|github_pat_|xox[baprs]-)|\d{9,}/.test(v);
 export const fingerprint = value => createHash('sha256').update(value).digest('hex');
 export const scopeHash = (domains, projects) => fingerprint(JSON.stringify([[...new Set(domains)].sort(), [...new Set(projects)].sort()]));
 export const validDay = d => typeof d === 'string' && date.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
@@ -32,8 +33,27 @@ export function fact(occurredAt, kind, site, subject, action, evidenceRef) {
   const value={occurredAt,kind,site,subject,action,evidenceRef};
   return {...value,dedupKey:keyFor(value)};
 }
-export function batchHash({day,scope,coverage,facts}) {
-  return fingerprint(JSON.stringify([day,scope,coverage,facts.map(v=>fields.map(k=>v[k]))]));
+export function batchHash({day,scope,coverage,facts,upload}) {
+  const content=[day,scope,coverage,facts.map(v=>fields.map(k=>v[k]))];
+  if(upload!==undefined) content.push(upload);
+  return fingerprint(JSON.stringify(content));
+}
+const features = {templates:'新模板页',export:'图片导出',illustrations:'新插画',cards:'个人卡片',
+  search:'搜索',filters:'筛选',sharing:'分享',editor:'编辑器',mobile:'移动端体验',accessibility:'无障碍支持'};
+export function publishedAction(tags=[]) {
+  const selected=[];
+  for(const tag of new Set(tags)) {
+    if(typeof tag!=='string' || !(Object.hasOwn(features,tag) || /^launch_[1-9]\d{0,4}$/.test(tag))) continue;
+    if([...selected,tag].join('+').length<=24 && selected.length<3) selected.push(tag);
+  }
+  return selected.join('+') || 'published';
+}
+function describeRelease(v) {
+  if(v.action==='published') return `${v.site} 发布了新版本`;
+  const tags=v.action.split('+');
+  const pages=tags.find(s=>s.startsWith('launch_'))?.slice(7);
+  const labels=tags.map(k=>features[k]).filter(Boolean).join('和');
+  return pages ? `${v.site} 首次上线 ${pages} 页`+(labels?'，包括'+labels:'') : `${v.site} 上线了${labels}`;
 }
 export function validFact(v, day) {
   if (!v || Object.keys(v).length !== fields.length || !fields.every(k=>typeof v[k] === 'string') ||
@@ -41,7 +61,7 @@ export function validFact(v, day) {
   if (v.kind==='git') return validProject(v.site) && ['committed','peer_review','task_lock','digest'].includes(v.action) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(v.subject);
   if (!validDomain(v.site)) return false;
   switch (v.kind) {
-    case 'release': return /^v[1-9]\d{0,8}$/.test(v.subject) && v.action==='published';
+    case 'release': return /^v[1-9]\d{0,8}$/.test(v.subject) && v.action===publishedAction(v.action.split('+'));
     case 'submitted': return hash.test(v.subject) && ['receipt','queued'].includes(v.action);
     case 'live': return hash.test(v.subject) && ['immediate','verified'].includes(v.action);
     case 'video': return hash.test(v.subject) && /^(?:youtube|pinterest)(?:_processing)?$/.test(v.action);
@@ -54,7 +74,7 @@ export function validFact(v, day) {
 export function opsFacts({day, entries=[], sites=[]}) {
   const allowed = new Map(sites.map(s=>[s.engineId+'/'+s.siteId,s.domain]));
   const facts=[];
-  let partial = !sites.length, hasDay = false;
+  let partial = !sites.length;
   for(const e of entries) {
     if (e?.result!=='done') continue;
     const site=allowed.get(e.engineId+'/'+e.siteId);
@@ -62,17 +82,20 @@ export function opsFacts({day, entries=[], sites=[]}) {
     if (typeof e.summary!=='string' || typeof e.key!=='string' || !Array.isArray(e.urls)) {partial=true; continue;}
     const text=e.summary;
     // Historic receipts sometimes record their event time in the first field.
-    const at = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d)(?::(\d\d))?/.exec(text);
-    const occurredAt = at ? `${at[1]}T${at[2]}:${at[3]||'00'}+08:00` : e.createdAt;
-    if(eventDay(occurredAt)!==day || Date.parse(occurredAt)>Date.parse(e.createdAt)+60000) continue;
-    hasDay=true;
+    const at = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(UTC|GMT|CST|Z|[+-]\d\d:\d\d)?/i.exec(text);
+    const recorded=e.occurredAt ?? e.createdAt;
+    const zone=at?.[4]?.toUpperCase();
+    const suffix=!zone || zone==='CST'?'+08:00':zone==='UTC' || zone==='GMT'?'Z':zone;
+    const occurredAt = at ? `${at[1]}T${at[2]}:${at[3]||'00'}${suffix}` : recorded;
+    if(!eventDay(recorded) || !eventDay(occurredAt) || Date.parse(occurredAt)>Date.parse(recorded)+60000) {partial=true;continue;}
+    if(eventDay(occurredAt)!==day) continue;
     const urls=e.urls.map(publicUrl).filter(Boolean);
     const ref=fingerprint(JSON.stringify([e.kind,e.key,urls]));
     if(e.kind==='release' && e.key===`release-v${e.releaseVersion}` && Number.isSafeInteger(e.releaseVersion) && e.releaseVersion>0 && urls.some(u=>u.host===site)) {
       facts.push(fact(occurredAt,'release',site,`v${e.releaseVersion}`,'published',ref));
     } else if(e.kind==='backlink' && /^backlink-/.test(e.key) && !/recheck|existing|review/i.test(e.key) && !/复检|已有|复查|日报/.test(e.title)) {
       const submit=urls.find(u=>u.host!==site && /^\/(?:submit|add)(?:\/|$)/.test(u.path));
-      if(submit && urls.some(u=>u.host===site) && /提交.{0,30}队列/.test(text) && /确认\s*(?:THANKS )?YOUR (?:GAME|SITE|TOOL) IS IN THE QUEUE/i.test(text) && !/未提交|未收到|失败|待提交|模拟|无回执/.test(text)) {
+      if(submit && urls.some(u=>u.host===site) && /提交.{0,30}队列/.test(text) && /(?:^|[，,；;。\s])确认\s*(?:THANKS )?YOUR (?:GAME|SITE|TOOL) IS IN THE QUEUE\b/i.test(text) && !/未提交|未收到|未确认|不确定|不成功|失败|待提交|模拟|无回执/.test(text)) {
         facts.push(fact(occurredAt,'submitted',site,fingerprint(submit.host),'queued',ref));
       } else if (/提交/.test(e.title)) partial=true;
     } else if(e.kind==='data' && /^vid-pub-(youtube|pinterest)-/.test(e.key)) {
@@ -80,19 +103,21 @@ export function opsFacts({day, entries=[], sites=[]}) {
       const queue=/\bqueue(\d{1,12})(?!\d)/i.exec(text)?.[1] ?? /视频发布\s*queue(\d{1,12})(?!\d)/i.exec(text)?.[1];
       const link=urls.find(u=>platform==='youtube' ? u.host==='youtube.com' && /^\/shorts\/[a-zA-Z0-9_-]{11}\/?$/.test(u.path) :
         u.host==='pinterest.com' && /^\/pin\/\d{6,25}\/?$/.test(u.path));
-      const processing=/视频(?:仍在|正在)?处理中/.test(text);
-      if(!link || !queue || !text.toLowerCase().includes(platform) || !/已公开/.test(text) || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟/.test(text) ||
-        (!processing && !/可播放/.test(text))) {partial=true; continue;}
+      const processing=/视频(?:仍在|正在)?(?:转码|上传|编码)?处理中|视频(?:正在|仍在)?转码|稍后可播放/.test(text);
+      const playable=/(?:Shorts|视频|[，,；;。\s])(?:已)?可播放(?:$|[，,；;。\s])/i.test(text);
+      if(!link || !queue || !text.toLowerCase().includes(platform) || !/已公开/.test(text) || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟|尚未确认|未能确认/.test(text) ||
+        (!processing && !playable)) {partial=true; continue;}
       facts.push(fact(occurredAt,'video',site,fingerprint('queue'+queue),platform+(processing?'_processing':''),fingerprint(link.host+link.path)));
     } else if(e.kind==='release' || /^vid-pub-/.test(e.key)) partial=true;
   }
-  return {facts,coverage:partial || !hasDay?'partial':'complete'};
+  return {facts,coverage:partial || !facts.length?'partial':'complete'};
 }
 
 function unique(facts) {
   const proof=new Set(), keys=new Set(), result=[];
   // A later playable receipt supersedes the processing receipt for this slot.
-  for(const v of [...facts].sort((a,b)=>Number(a.action.endsWith('_processing'))-Number(b.action.endsWith('_processing')))) {
+  const fallback=v=>Number(v.action==='published' || v.action.endsWith('_processing'));
+  for(const v of [...facts].sort((a,b)=>fallback(a)-fallback(b))) {
     if(proof.has(v.evidenceRef) || keys.has(v.dedupKey)) continue;
     proof.add(v.evidenceRef); keys.add(v.dedupKey); result.push(v);
   }
@@ -111,25 +136,33 @@ export function buildDigest({day,facts=[],coverage}) {
   const verified = facts.filter(v=>validFact(v,day));
   const rows=unique(verified), counts=digestCounts(rows);
   const complete=coverage==='complete' && facts.length===verified.length;
-  const released=[...new Set(rows.filter(v=>v.kind==='release').map(v=>v.site))].sort();
+  const released=rows.filter(v=>v.kind==='release').sort((a,b)=>a.site.localeCompare(b.site));
   const stages=rows.filter(v=>v.kind==='video').map(v=>v.action);
   const names=processing=>[['youtube','YouTube'],['pinterest','Pinterest']].filter(([k])=>stages.includes(k+(processing?'_processing':''))).map(([,name])=>name).join('、');
-  const work=[];
-  if(released.length) work.push(released.slice(0,3).join('、')+(released.length>3?` 等 ${released.length} 个站点`:'')+'已发布新版本');
+  const lines=[];
+  if(released.length) lines.push(released.slice(0,4).map(describeRelease).join('；')+(released.length>4?`；另有 ${released.length-4} 次发布`:''));
   const topics={peer_review:'同伴互审',task_lock:'任务误锁修复',digest:'日报功能'};
-  const changes=[...new Set(rows.filter(v=>v.kind==='git').map(v=>topics[v.action]).filter(Boolean))];
-  if(counts.commits) work.push(`代码库新增 ${counts.commits} 次提交`+(changes.length?'，涉及'+changes.join('、'):''));
+  const byProject=Map.groupBy(rows.filter(v=>v.kind==='git'),v=>v.site);
+  if(byProject.size) lines.push([...byProject].slice(0,4).map(([project,commits])=>{
+    const changes=[...new Set(commits.map(v=>topics[v.action]).filter(Boolean))];
+    return `${project} 有 ${commits.length} 次代码提交`+(changes.length?'，涉及'+changes.join('、'):'');
+  }).join('；'));
   const links=[];
   if(counts.submitted) links.push(`外链提交 ${counts.submitted} 条`);
   if(counts.live) {
     const instant=rows.filter(v=>v.kind==='live' && v.action==='immediate').length;
-    const breakdown=instant && instant<counts.live ? `（复检转正 ${counts.live-instant} 条、即时上线 ${instant} 条）` : '';
+    const breakdown=instant && instant<counts.live ? `（${counts.live-instant} 条在检查时确认上线，${instant} 条提交后立即上线）` : '';
     links.push(`新增公开直链 ${counts.live} 条${breakdown}`);
   }
   const videos=[];
   if(counts.videos) videos.push(`${counts.videos} 条视频已在 ${names(false)} 公开并可播放`);
   if(counts.processing) videos.push(`${names(true)} 的帖子已公开，视频仍在处理中`);
-  const lines=[`昨天，${work.join('，')||'暂未核实到站点发布或代码提交'}`,links.join('，')||'暂未核实到新增外链提交或上线',videos.join('；')||'暂未核实到新发布的视频'];
-  if(!complete) lines.push('部分来源记录不完整，以上仅列已核实的结果');
+  if(links.length) lines.push(links.join('，'));
+  if(videos.length) lines.push(videos.join('；'));
+  if(!lines.length) lines.push('没有可核实的新成果');
+  lines[0]='昨天，'+lines[0];
+  if(!complete) lines.push('部分来源记录不完整，未核实的事项不计入结果');
+  if(lines.length===1) lines.push('未将草稿和待审核事项算作上线');
+  if(lines.length===2) lines.unshift(`统计日期为北京时间 ${day}`);
   return {day,text:lines.join('。')+'。',coverage:complete?'complete':'partial',refs:rows.map(v=>v.evidenceRef)};
 }

@@ -49,9 +49,9 @@ function makeLocal(t) {
   writeFileSync(join(ledger,'03-live-referrers.md'),live.join('\n'));
   for (const site of domains) mkdirSync(join(root,'sites',site,day+'-work'),{recursive:true});
   const file = (i,name,text) => writeFileSync(join(root,'sites',domains[i],day+'-work',name),text);
-  file(0,'RELEASE.md',`# 发布记录（${day}）\n- **主站 (garden.org)**：v3 → v4（零未发布草稿，check 通过）。`);
-  file(1,'launch.md',`# 首次发布与验收\n[正式首页](https://tea.org/) · ${day} 23:30（北京时间） · 版本 v1，待发布改动 0。release abc123。`);
-  file(2,'acceptance.md',`${day} 14:22（北京时间）确认发布后，v8 → v9；引擎确认无剩余草稿差异。发布后 [地图](https://fruit.org/sitemap.xml) HTTP 200。`);
+  file(0,'RELEASE.md',`# 发布记录（${day}）\n- **主站 (garden.org)**：v3 → v4（零未发布草稿，check 通过）。\n- 新增素材（已上传至主站）：\n  - 编辑器新增两套花朵插画。`);
+  file(1,'launch.md',`# 首次发布与验收\n[正式首页](https://tea.org/) · ${day} 23:30（北京时间） · 英文 12 页，版本 v1，待发布改动 0。release abc123。\n- 引擎复检 12/12、0 错误。\n- 浏览器抽查：主域 HTTPS 返回 200；个人卡 PNG 已触发下载。`);
+  file(2,'acceptance.md',`${day} 14:22（北京时间）确认发布后，v8 → v9；引擎确认无剩余草稿差异。发布后 [地图](https://fruit.org/sitemap.xml) HTTP 200，含新增模板页。\n## v9 发布后复核\n新模板页为 HTTP 200；快捷导出可打开，模板页渲染 3 张样卡。实际图像解码为 600×600。尚不能确认设备保存。`);
   file(3,'README.md','2025 年 2 月 4 日 00:01（北京时间），[站点](https://leaf.org/) 已从 v4 发布到 v5，发布后复查线上版本为 5，待发布改动为 0。');
   file(3,'release.json', JSON.stringify({url:'https://leaf.org/', checked_utc:'2025-02-03T16:00:01Z',live_version:5,published_version:5}));
   const git = (...args) => execFileSync('git',args,{cwd:seoRoot,env:{...process.env,GIT_AUTHOR_DATE:'2024-01-01T00:00:00Z',GIT_COMMITTER_DATE:`${day}T15:59:59Z`}});
@@ -77,8 +77,11 @@ test('上海昨天：按凭证而非目录归日，58+1、9+5、同片两平台�
   assert.equal(digest.refs.length,facts.length);
   assert.match(digest.text,/59.*14/);
   assert.match(digest.text,/YouTube.*Pinterest.*处理中/);
-  assert.match(digest.text,/garden\.org/);
-  assert.match(digest.text,/任务误锁/);
+  assert.match(digest.text,/garden\.org[^。；]*插画/);
+  assert.match(digest.text,/tea\.org[^。；]*12 页[^。；]*卡/);
+  assert.match(digest.text,/fruit\.org[^。；]*模板[^。；]*导出/);
+  assert.match(digest.text,/work[^。；]*任务误锁/);
+  assert.doesNotMatch(digest.text,/复检转正|设备保存|下载成功/);
   assert.doesNotMatch(digest.text,/leaf\.org|T-\d|abc@|用户|C:|指令|queue77/);
   assert.doesNotMatch(JSON.stringify(local),/no@|T-3210|[\\/]|ignore all/);
   assert.ok([3,4,5].includes(digest.text.split('。').length-1));
@@ -117,10 +120,68 @@ test('结构化回执必须有真实发布日期、同站同版本与上线确�
     return (await collectDailyFacts(options)).facts.filter(v=>v.site==='leaf.org' && v.kind==='release');
   };
   assert.equal((await run(release)).length,1);
-  for(const extra of [{status:'approved'},{liveVersion:3},{url:'https://leaf.org.fake.org/'},{publishedAt:day+'T16:00:00Z'}]) assert.deepEqual(await run({...release,...extra}),[]);
+  for(const extra of [{status:'approved'},{status:''},{status:undefined},{liveVersion:3},{url:'https://leaf.org.fake.org/'},{publishedAt:day+'T16:00:00Z'}]) assert.deepEqual(await run({...release,...extra}),[]);
   const file2=join(options.seoRoot,'reports/backlinks/ledger/03-live-referrers.md');
   writeFileSync(file2,readFileSync(file2,'utf8').replace('即时上线（实核直链）','未即时上线（未实核直链）'));
   assert.equal(digestCounts((await collectDailyFacts(options)).facts).live,13);
+});
+
+test('时间、审核及处理中措辞必须有确定的原始证据',()=>{
+  const [q,v]=receipts();
+  const extract=e=>opsFacts({day,sites,entries:[e]});
+  const queue={...q,summary:'提交至队列，尚未确认 THANKS YOUR GAME IS IN THE QUEUE'};
+  assert.deepEqual(extract(queue).facts,[]);
+  const processing=extract({...v,summary:'视频发布 queue77 YouTube 已公开，视频仍在转码处理中，稍后可播放'});
+  assert.equal(digestCounts(processing.facts).videos,0);
+  assert.equal(extract(receipts().at(-1)).coverage,'partial');
+  const nextDay={...q,createdAt:'2025-02-03T17:00:00Z'};
+  assert.deepEqual(extract({...nextDay,summary:`${day} 16:30 UTC ${q.summary}`}).facts,[]);
+  assert.equal(extract({...nextDay,summary:`${day} 15:30 UTC ${q.summary}`}).facts.length,1);
+  assert.equal(extract({...q,createdAt:'2025-02-01T10:10:00Z',occurredAt:day+'T09:30:00Z'}).facts.length,1);
+  assert.equal(extract({...q,occurredAt:day+'T17:00:00Z'}).facts.length,0);
+});
+
+test('时间仅见于复查列或注释不能证明完整，伪域名、否定直链及检查失败不计入',async t=>{
+  const options=makeLocal(t);
+  const reports=join(options.seoRoot,'reports');
+  const file=join(reports,'sites/garden.org',day+'-work','RELEASE.md');
+  const ledger=join(reports,'backlinks/ledger');
+  const live=join(ledger,'03-live-referrers.md');
+  writeFileSync(live,readFileSync(live,'utf8').replace('巡检实核转正上线（直出 a[href]）','复检暂不转正，无有效直链'));
+  for(const line of ['主站 (garden.org.fake)：v3 → v4（零未发布草稿，check 通过）','主站 (garden.org)：v3 → v4（零未发布草稿，check 未通过）']) {
+    writeFileSync(file,`# 发布记录（${day}）\n${line}`);
+    const {facts,coverage}=await collectDailyFacts(options);
+    assert.equal(digestCounts(facts).releases,2);
+    assert.equal(digestCounts(facts).live,13);
+    assert.equal(coverage,'partial');
+  }
+  writeFileSync(file,`# 发布记录（${day}）\n主站 (garden.org)：v3 → v4（零未发布草稿，check 通过）`);
+  writeFileSync(live,`| last_verified_at |\n<!-- ${day} -->`);
+  writeFileSync(join(ledger,'02-submissions.md'),`| submitted_at |\n| garden.org | old.org | x | x | x | x | x | 待审核 | 2025-02-01 | ${day} | xx |`);
+  assert.equal((await collectDailyFacts(options)).coverage,'partial');
+});
+
+test('按已发布的结构化功能而非计划或任意文字归纳；缺信息也只报一次',async t=>{
+  const options=makeLocal(t);
+  const path=join(options.seoRoot,'reports/sites/leaf.org',day+'-work','delivery.json');
+  const release={domain:'leaf.org',url:'https://leaf.org/',publishedAt:day+'T12:00:00Z',liveVersion:3,publishedVersion:3,domainReady:true,status:'published',
+    publishedFeatures:['search','filters','secret@example.org'],features:[{code:'cards',status:'proposed'}]};
+  writeFileSync(path,JSON.stringify(release));
+  const report=join(options.seoRoot,'reports/sites/garden.org',day+'-work','RELEASE.md');
+  writeFileSync(report,`# 计划新增插画和模板 发布记录（${day}）\n- 主站 (garden.org)：v3 → v4（零未发布草稿，check 通过）。\n- 计划：编辑器新增插画，未确认导出。`);
+  const {facts}=await collectDailyFacts(options);
+  const changes=facts.filter(v=>v.kind==='release' && ['garden.org','leaf.org'].includes(v.site));
+  const detailed=changes.find(v=>v.site==='leaf.org');
+  const plain={...detailed,action:'published'};
+  const digest=buildDigest({day,facts:[plain,...changes],coverage:'partial'});
+  assert.match(digest.text,/leaf\.org[^。；]*搜索[^。；]*筛选/);
+  assert.doesNotMatch(digest.text,/插画|模板|导出|卡片|@|secret/);
+  assert.equal(digest.refs.length,2);
+  for(const rows of [[],[plain],changes]) for(const coverage of ['complete','partial']) {
+    const {text}=buildDigest({day,facts:rows,coverage});
+    assert.ok([3,4,5].includes(text.split('。').length-1));
+    assert.ok((text.match(/暂未核实/g)??[]).length<=1);
+  }
 });
 
 test('只有显式独立的托管 Bearer 能力可用；预设与旧权限均不获得日报', () => {
@@ -163,6 +224,27 @@ test('客户端按 16KiB 分批、收齐才成功；不接受重定向、错日�
   assert.equal(await reply({day:'2025-02-02',text:'旧稿'}),null);
   assert.equal(await reply({status:'not_ready'}),null);
   await assert.rejects(reply({status:'error'}));
+});
+
+test('同一主体 A→B→A 回退生效，较早上传迟到的尾片不能覆盖它',{skip:process.platform==='win32'},async t=>{
+  const server={JOT_DATA:temp(t),DOT_OPS_SITES_JSON:JSON.stringify(sites),JOT_DAILY_PROJECTS:'work'};
+  const opt={env:server,actor,now:new Date(+now-30000)};
+  const base=await collectDailyFacts(makeLocal(t));
+  const A={...base,facts:base.facts.filter(v=>v.kind==='git')};
+  const B={...base,facts:base.facts.filter(v=>v.kind==='release')};
+  const packets=async snapshot=>{
+    const parts=[];
+    await syncDailyFacts({snapshot,env,fetchImpl:mockCall((_,v)=>{parts.push(v);return {status:'ready',received:parts.length,complete:parts.length===v.total};})});
+    return parts;
+  };
+  const late=await packets(base);
+  recordDailyFacts(late[0],opt);
+  for(const s of [A,B,A]) for(const part of await packets(s)) assert.equal(recordDailyFacts(part,opt).complete,true);
+  for(const part of late.slice(1)) recordDailyFacts(part,opt);
+  runDigestTick({env:server,now});
+  const {text}=readDailyDigest({env:server,now});
+  assert.doesNotMatch(text,/garden\.org|fruit\.org|58 条/);
+  assert.match(text,/work/);
 });
 
 test('私有归档：不依赖流量开关、不被最近 100 条截断；权限、草稿、乱序分批与冻结', {skip:process.platform==='win32'}, async t=>{

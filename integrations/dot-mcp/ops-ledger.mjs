@@ -64,7 +64,10 @@ function withDb(root, write, action) {
       kind TEXT NOT NULL, item_key TEXT NOT NULL, payload TEXT NOT NULL,
       created_at TEXT NOT NULL, proposed_payload TEXT, UNIQUE(engine_id, site_id, kind, item_key)
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS ops_entry_site_recent ON entries(engine_id, site_id, id DESC);`);
+    CREATE INDEX IF NOT EXISTS ops_entry_site_recent ON entries(engine_id, site_id, id DESC);
+    CREATE TABLE IF NOT EXISTS ops_completions (
+      entry_id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL
+    ) STRICT;`);
     else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entries'").get()) return null;
     return action(db);
   } finally { db.close(); }
@@ -81,14 +84,23 @@ export function withDailyDb(env, write, action) {
 
 export function dailyOpsRows(db, sites, start, end) {
   const allowed = new Map(sites.map(s => [s.engineId + '/' + s.siteId, s]));
-  const rows = db.prepare(`SELECT engine_id,site_id,payload,created_at FROM entries
-    WHERE created_at >= ? AND created_at < ? ORDER BY id`).all(start, end);
+  // A proposal's created_at is immutable and is not the date it was done.
+  // Older transitions lack a completion timestamp. Never date them by guess.
+  const rows = db.prepare(`SELECT engine_id,site_id,payload,created_at,
+      CASE WHEN proposed_payload IS NULL THEN created_at ELSE c.occurred_at END AS event_at
+    FROM entries e LEFT JOIN ops_completions c ON c.entry_id=e.id
+    WHERE (event_at >= ? AND event_at < ?) OR (event_at IS NULL AND created_at < ?)
+    ORDER BY e.id`).all(start, end, end);
   const entries = [];
   let partial = rows.length === 0;
   for (const row of rows) {
     const site = allowed.get(row.engine_id + '/' + row.site_id);
     if (!site) { partial = true; continue; }
-    try { entries.push(toEntry(row, site)); } catch { partial = true; }
+    try {
+      const entry=toEntry(row, site);
+      if (!row.event_at) { if(entry.result==='done') partial=true; continue; }
+      entries.push({...entry, occurredAt:row.event_at});
+    } catch { partial = true; }
   }
   return { entries, partial };
 }
@@ -176,6 +188,11 @@ export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv() } = {
           } else {
             db.prepare('UPDATE entries SET payload=?, proposed_payload=? WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?')
               .run(payload, existing.payload, ...values);
+            if (item.result === 'done') {
+              db.prepare(`INSERT INTO ops_completions(entry_id,occurred_at)
+                SELECT id,? FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?`)
+                .run(new Date().toISOString(),...values);
+            }
             answer = { status: 'ready', entry: toEntry({ ...existing, payload }, site), duplicate: false, updated: true };
           }
         }

@@ -1,9 +1,10 @@
 // Workstation only. Raw files and repository data stay local; the wire
 // format admits only dates, known sites, controlled tags and hashes.
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { batchHash, eventDay, fact, fingerprint, publicUrl, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
+import { batchHash, eventDay, fact, fingerprint, publicUrl, publishedAction, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
 
 const invalid = () => {throw Error('Invalid daily source or request.');};
 function dir(path) {
@@ -22,8 +23,10 @@ function backlinks(root, day, allowed, add, miss) {
   const ledger=dir(join(dir(join(root,'backlinks')),'ledger'));
   const submitted=read(join(ledger,'02-submissions.md'));
   const immediate=new Set();
-  if(!submitted.includes('submitted_at') || !submitted.includes(day)) miss();
+  let submittedCount=0,liveCount=0;
+  if(!rows(submitted).some(r=>r[8]==='submitted_at' && r[10]==='evidence_path')) miss();
   for(const r of rows(submitted)) {
+    if(r.length!==11 || (r[8]?.includes(day) && !ledgerDate(r[8]))) {miss();continue;}
     if(ledgerDate(r[8])!==day) continue;
     const [site,source,target,listing,direct]=r;
     if(!allowed.has(site) || !validDomain(source) || publicUrl(target)?.host!==site || !['已上线','待审核'].includes(r[7])) {miss();continue;}
@@ -40,20 +43,26 @@ function backlinks(root, day, allowed, add, miss) {
       // site. The receipt is the dated ledger row AND its corresponding PNG.
       const ref=fingerprint([day,site,source,fingerprint(image)].join(':'));
       add(fact(day,'submitted',site,fingerprint(source),'receipt',ref));
+      submittedCount++;
       if(r[7]==='已上线' && direct==='是' && publicUrl(listing)?.host===source) immediate.add(`${site}:${source}`);
     } catch {miss();}
   }
   const live=read(join(ledger,'03-live-referrers.md'));
-  if(!live.includes('last_verified_at') || !live.includes(day)) miss();
+  if(!rows(live).some(r=>r[7]==='last_verified_at' && r[2]==='listing_url')) miss();
   for(const r of rows(live)) {
     const [site,source,listing,target,,,,checked,note]=r;
-    if(!note) continue;
-    const verified=note.startsWith(day) && /(?:实核|复检|首次|确认).{0,16}转正(?:上线)?/.test(note) && /a\[href\]|直链/.test(note);
-    const instant=ledgerDate(checked)===day && immediate.has(`${site}:${source}`) && /即时上线/.test(note) && /直链|a\[href\]/.test(note);
-    if(!verified && !instant) continue;
+    if(r.length!==9 || !note) {miss();continue;}
+    const verified=note.startsWith(day+' ') && /^(?:巡检\s*(?:Sitemap\s*)?实核|复检|首次确认)转正上线/.test(note.slice(11)) && /直出(?: dofollow)?\s*a\[href\]|实核直链/.test(note);
+    const instant=ledgerDate(checked)===day && immediate.has(`${site}:${source}`) && /^即时上线/.test(note) && /实核直链|直出\s*a\[href\]/.test(note);
+    if(!verified && !instant) {
+      if((note.includes(day) || ledgerDate(checked)===day) && /转正|即时上线/.test(note)) miss();
+      continue;
+    }
     if(!allowed.has(site) || !validDomain(source) || publicUrl(listing)?.host!==source || publicUrl(target)?.host!==site || /未转正|无直链|未上线|未即时|未实核|无效|待核|失败|不含直链/.test(note)) {miss();continue;}
     add(fact(day,'live',site,fingerprint(source),instant?'immediate':'verified',fingerprint([day,site,listing,target].join(':'))));
+    liveCount++;
   }
+  if(!submittedCount || !liveCount) miss();
 }
 
 // Use dated release statements, not filenames, mtime, a preview screenshot,
@@ -65,23 +74,37 @@ function releaseReceipt(site,name,raw) {
     const version=r.publishedVersion ?? r.published_version;
     if (r.domain!==site || publicUrl(r.url)?.host!==site || !eventDay(at) ||
         !Number.isSafeInteger(version) || version<1 || version!==(r.liveVersion ?? r.live_version) ||
-        (r.domainReady ?? r.domain_ready)!==true || (r.status && r.status!=='published')) return;
-    return {at,version};
+        (r.domainReady ?? r.domain_ready)!==true || r.status!=='published') return;
+    const tags=Array.isArray(r.publishedFeatures)?[...r.publishedFeatures]:[];
+    if(r.firstLaunch===true && Number.isSafeInteger(r.pageCount)) tags.unshift('launch_'+r.pageCount);
+    return {at,version,action:publishedAction(tags)};
   }
   const text=raw.replace(/[*`]/g,'').replace(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g,
     (_,y,m,d)=>`${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`);
   const header=/^# [^\n]*发布记录[（(](\d{4}-\d\d-\d\d)[）)]/m.exec(text)?.[1];
   for(const line of text.split(/\r?\n/)) {
-    if(!line.includes(`https://${site}/`) && !line.includes(`(${site}`)) continue;
+    if(!line.includes(`https://${site}/`) && !line.includes(`(${site})`) && !line.includes(`(${site},`)) continue;
     if(/未确认发布|未发布成功|仅预览|发布失败|未上线|计划发布|准备发布|待审批|模拟发布/.test(line)) continue;
     const time=/(\d{4}-\d\d-\d\d) (\d\d:\d\d)(?::(\d\d))?（北京时间）/.exec(line);
     const at=time ? `${time[1]}T${time[2]}:${time[3]||'00'}+08:00` : header;
     if(!eventDay(at)) continue;
     const transition=/v\d+\s*(?:→|发布到|->)\s*v([1-9]\d*)/i.exec(line)?.[1];
     if(transition && ((time && /发布后/.test(line) && /无剩余草稿差异|待发布改动为?\s*0/.test(line) && /HTTP 200|复查线上版本/.test(line)) ||
-      (header && line.includes('主站') && /零未发布草稿/.test(line) && /check.*通过/.test(line)))) return {at,version:transition};
+      (header && line.includes('主站') && /零未发布草稿/.test(line) && /check\s*(?:\d+\/\d+\s*)?通过/.test(line)))) {
+      const tags=[];
+      const post=text.split(`## v${transition} 发布后复核`)[1]?.split(/\n## /)[0] ?? '';
+      if(/含新增模板页/.test(line) && /新模板页[^。\n]*HTTP 200/.test(post) && /模板页渲染 [1-9]\d* 张样卡/.test(post)) tags.push('templates');
+      if(/快捷导出/.test(post) && /实际图像解码为 [1-9]\d*×[1-9]\d*/.test(post)) tags.push('export');
+      if(header && /新增素材（已上传至主站/.test(text) && /^\s*- (?:首页明信片[^\n]*；)?编辑器新增[^，。；\n]{0,16}插画/m.test(text)) tags.push('illustrations');
+      return {at,version:transition,action:publishedAction(tags)};
+    }
     const version=/版本\s*v([1-9]\d*)/i.exec(line)?.[1];
-    if(time && version && /首次发布与验收/.test(text) && /正式首页/.test(line) && /待发布改动\s*0/.test(line) && /release\s+[a-z0-9]{5,}/i.test(line)) return {at,version};
+    if(time && version && /首次发布与验收/.test(text) && /正式首页/.test(line) && /待发布改动\s*0/.test(line) && /release\s+[a-z0-9]{5,}/i.test(line)) {
+      const tags=[],pages=/\b([1-9]\d{0,4}) 页/.exec(line)?.[1];
+      if(pages && text.includes(`引擎复检 ${pages}/${pages}、0 错误`)) tags.push('launch_'+pages);
+      if(/浏览器抽查：[^\n]*HTTPS 返回 200[^\n]*个人卡[^\n]*PNG 已触发下载/.test(text)) tags.push('cards');
+      return {at,version,action:publishedAction(tags)};
+    }
   }
 }
 function releases(root,day,allowed,add,miss) {
@@ -97,7 +120,7 @@ function releases(root,day,allowed,add,miss) {
           try {
             const raw=read(join(location,filename));
             const r=releaseReceipt(site,filename.toLowerCase(),raw);
-            if(r && eventDay(r.at)===day) add(fact(r.at,'release',site,`v${r.version}`,'published',fingerprint(raw)));
+            if(r && eventDay(r.at)===day) add(fact(r.at,'release',site,`v${r.version}`,r.action,fingerprint(raw)));
             else if(!r && raw.includes(day) && /发布|上线|published/i.test(raw)) miss();
           } catch {miss();}
         }
@@ -140,6 +163,7 @@ export async function collectDailyFacts({day=yesterday(),seoRoot,domains,project
   for(const fn of [backlinks,releases]) {
     try {fn(dir(join(dir(seoRoot),'reports')),day,allowed,add,miss);} catch {miss();}
   }
+  if(!facts.some(v=>v.kind==='release')) miss();
   commits(projects,day,add,miss);
   return {day,facts,coverage,scope:scopeHash(allowed,Object.keys(projects))};
 }
@@ -167,12 +191,15 @@ export async function syncDailyFacts(options) {
   const {day,coverage,scope,facts}=snapshot;
   if(!validDay(day) || !['partial','complete'].includes(coverage) || !/^[a-f0-9]{64}$/.test(scope) ||
     !Array.isArray(facts) || !facts.every(v=>validFact(v,day))) invalid();
-  const batch=batchHash(snapshot);
+  // A correction can legitimately return to a previous set of facts. Give
+  // each sync its own identity, retained for the lifetime of that transfer.
+  const upload=randomBytes(16).toString('hex');
+  const batch=batchHash({...snapshot,upload});
   const total=Math.max(1,Math.ceil(facts.length/20)); // 20 maximally-sized facts still fit 16 KiB
   if(total>512) invalid();
   let ack;
   for(let index=0;index<total;index++) {
-    const args={day,coverage,scope,batch,index,total,facts:facts.slice(index*20,index*20+20)};
+    const args={day,coverage,scope,batch,upload,index,total,facts:facts.slice(index*20,index*20+20)};
     ack=await call('record_daily_facts',args,options);
     if(ack.status!=='ready' || !Number.isInteger(ack.received) || ack.received<index+1 || ack.received>total || ack.complete!==(ack.received===total)) invalid();
   }
