@@ -1197,3 +1197,81 @@ test('连续两次发布退回暂停，历史保留版本；不放宽 Dot 或原
   }
   assert.deepEqual(readTask(t.id).review_history.map(r => r.revision), ['v1', 'v2']);
 });
+
+
+test('旧领取入口不跨越已派身份；待审、未到期和硬锁与最终调度一致', async () => {
+  const { readiness, claimTask } = await import('../src/tasks.mjs');
+  const now = new Date('2026-12-27T05:00:00Z');
+  const t = createTask({ title: '抽查样本', assignee: 'dun', executor: 'agent', where: '本地', done_when: '留下核查说明' }, { now });
+  for (const patch of [{ blocked_by: 'owner' }, { owner_required: true }, { wait_kind: 'data', next_check_at: '2030-01-01T00:00:00Z' },
+    { publish_review: { stage: 'pending', revision: 'x1', id: 'rev_000000000001', by: 'landun' } }]) {
+    const row = { ...t, ...patch };
+    assert.equal(readiness(row, { now }).ready, taskDispatch(row, { now }).actionable);
+  }
+  assert.throws(() => claimTask(t.id, { by: 'landun', now }), /指派/);
+  assert.equal(readTask(t.id).status, 'open');
+});
+
+test('经验回执绑定领取凭证和同一操作载荷；重放或异人不得改写', () => {
+  const t = createTask({ title: '复核规则', executor: 'agent', assignee: 'huangdou' });
+  const receive = { actor: 'huangdou', opKey: 'proof-book-claim', prepareLessons: () => ['proof-1'] };
+  const c = dispatchTask(t.id, 'claim', receive);
+  const retried = dispatchTask(t.id, 'claim', { ...receive, prepareLessons: () => ['proof-2'] });
+  assert.deepEqual(retried.lessonRefs, ['proof-1']);
+  const opts = { actor: 'huangdou', claimId: c.dispatch.claim_id, opKey: 'proof-book-complete', evidence: '真实完成证据', lessonFeedback: [{ lesson_id: 'L-0001', outcome: 'used' }] };
+  const done = dispatchTask(t.id, 'complete', opts);
+  assert.deepEqual(done.lessonRefs, ['proof-1']);
+  assert.equal(dispatchTask(t.id, 'complete', opts).duplicate, true);
+  assert.throws(() => dispatchTask(t.id, 'complete', { ...opts, lessonFeedback: [{ lesson_id: 'L-0002', outcome: 'used' }] }), /不同参数/);
+  assert.throws(() => dispatchTask(t.id, 'complete', { ...opts, actor: 'landun' }), /不同参数/);
+});
+
+
+test('未发布的 Muse 任务：CLI、自动整理和历史 maybe_done 不得代替 Dot 评审和发布', async () => {
+  const { applyTasks, confirmMaybe, reviewTask, updateTask } = await import('../src/tasks.mjs');
+  const t = createTask({ title: '正式发布文案', executor: 'agent', assignee: 'landun', publish_required: true, wait_kind: 'none' });
+  const c = dispatchTask(t.id, 'claim', { actor: 'landun', opKey: 'dot-required-claim' });
+  const sub = dispatchTask(t.id, 'submit_for_review', { actor: 'landun', claimId: c.dispatch.claim_id, opKey: 'dot-required-send', evidence: '预览证据和回滚点', revision: 'draft-1' });
+  const reviewId = sub.dispatch.publish_review_id;
+  const invalid = 'rev_111111111111';
+  for (const stage of ['pending', 'approved']) {
+    assert.throws(() => reviewTask(t.id, { by: 'landun', evidence: '已完成所有工作' }), /Dot|发布/);
+    for (const source of ['web', 'cli']) {
+      const result = applyTasks({ id: '20261227-103030-abcd', source, text: '已完成所有工作' }, [{ action: 'done', ref: t.id, evidence: '已完成所有工作' }]);
+      assert.deepEqual(result.maybe, []);
+      assert.deepEqual(result.closed, []);
+    }
+    const mixed = updateTask(t.id, x => { x.maybe_done = { by: 'landun', evidence: '旧入口交验' }; x.review_id = invalid; });
+    const d = taskDispatch(mixed);
+    assert.equal(d.state, stage === 'pending' ? 'publish_review' : 'ready');
+    assert.equal(d.review_id, null);
+    assert.throws(() => confirmMaybe(t.id), /Dot|发布/);
+    assert.throws(() => dispatchTask(t.id, 'accept', { actor: 'huangdou', opKey: `dot-accept-${stage}`, reviewId: invalid, evidence: '旧记录不足为凭' }));
+    if (stage === 'pending') dispatchTask(t.id, 'approve_publish', { actor: 'dun', opKey: 'dot-authorized', reviewId, revision: 'draft-1', evidence: '预览和回滚点齐全' });
+  }
+  const again = dispatchTask(t.id, 'claim', { actor: 'landun', opKey: 'dot-required-again' });
+  const done = dispatchTask(t.id, 'record_publish', { actor: 'landun', claimId: again.dispatch.claim_id, opKey: 'dot-required-published', reviewId, revision: 'draft-1', evidence: '版本与公开页面匹配' });
+  assert.equal(done.dispatch.state, 'maybe_done');
+  assert.notEqual(done.dispatch.review_id, invalid);
+  assert.equal(dispatchTask(t.id, 'accept', { actor: 'huangdou', opKey: 'after-publish', reviewId: done.dispatch.review_id, evidence: '独立复核版本一致' }).task.status, 'done');
+});
+
+test('普通与发布两退暂停不能被任意回复恢复领取', () => {
+  for (const publish of [false, true]) {
+    const t = createTask({ title: '核对样本', executor: 'agent', assignee: 'landun', publish_required: publish, wait_kind: 'none' });
+    for (const i of [1, 2]) {
+      const cl = dispatchTask(t.id, 'claim', { actor: 'landun', opKey: `pause-claim-${i}` });
+      const sub = dispatchTask(t.id, publish ? 'submit_for_review' : 'review', { actor: 'landun', claimId: cl.dispatch.claim_id, opKey: `pause-submit-${i}`, evidence: '样本和版本截图', revision: `v${i}` });
+      dispatchTask(t.id, publish ? 'return_publish' : 'return', { actor: publish ? 'dun' : 'huangdou', opKey: `pause-return-${i}`, reviewId: publish ? sub.dispatch.publish_review_id : sub.dispatch.review_id, revision: `v${i}`, reason: '缺少对照样本' });
+    }
+    const original = readTask(t.id);
+    recordReplyEvent(t.id, { evidence: '收到无关回复' });
+    const paused = readTask(t.id);
+    assert.equal(paused.status, 'blocked');
+    assert.equal(paused.review_paused, true);
+    assert.equal(paused.blocked_reason, original.blocked_reason);
+    assert.equal(paused.wait_kind, original.wait_kind);
+    assert.equal(paused.reply_at, undefined);
+    assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'landun', opKey: 'third-round' }), /不可领取/);
+  }
+});

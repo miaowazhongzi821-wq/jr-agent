@@ -424,3 +424,27 @@ test('自动整理：把开着的任务交给模型对照，按它说的新建�
   assert.equal(readEntry(e.id).status, 'organized');
   assert.equal(readEntry(e.id).todos, undefined, '记录里不存待办');
 });
+
+
+test('旧 CLI 领取遵守人工锁、等待和发布评审；普通本地卡可领取并由原人续租', () => {
+  const base = { title: '静态样本核对', project: 'solo', executor: 'agent', kind: 'check', done_when: '核对结果归档' };
+  const local = T.createTask(base);
+  const locked = T.createTask({ ...base, blocked_by: 'owner' });
+  const wait = T.createTask({ ...base, wait_kind: 'data', next_check_at: '2099-01-01T00:00:00Z' });
+  const pub = T.createTask({ ...base, assignee: 'huangdou', publish_required: true });
+  const c = T.dispatchTask(pub.id, 'claim', { actor: 'huangdou', opKey: 'old-cli-claim' });
+  const pending = T.dispatchTask(pub.id, 'submit_for_review', { actor: 'huangdou', claimId: c.dispatch.claim_id, opKey: 'old-cli-submit', revision: 'draft-1', evidence: '样本截图和回滚点' }).task;
+  const rows = JSON.parse(jot('tasks', '--ready', '--json').out).map(x => x.id);
+  assert.ok(rows.includes(local.id));
+  for (const t of [locked, wait, pending]) {
+    assert.equal(rows.includes(t.id), false, t.id);
+    assert.equal(T.readiness(t).ready, false);
+    assert.throws(() => T.claimTask(t.id, { by: 'huangdou' }), /不能领/);
+    assert.equal(T.readTask(t.id).status, 'open');
+  }
+  const first = T.claimTask(local.id, { by: 'codex', hours: 1 });
+  const later = T.claimTask(local.id, { by: 'codex', hours: 2 });
+  assert.ok(Date.parse(later.claim_until) > Date.parse(first.claim_until));
+  T.setTask(local.id, { blocked_by: 'owner' });
+  assert.throws(() => T.claimTask(local.id, { by: 'codex' }), /不能领/);
+});

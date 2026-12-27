@@ -25,7 +25,7 @@ export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有�
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
 const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
-  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'handoff_history', 'review_history', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
+  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'handoff_history', 'review_history', 'review_paused', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
 
@@ -212,7 +212,7 @@ export function resolveRepo(t) {
  * 谁来做是 agent 或都行、不是要你拍板的、知道在哪做（do / check）、有完成标准、
  * 没在等、没人在做、没卡住、没有“可能已完成”等你确认。缺什么列在 missing 里，页面上显示成要你补的问题。
  */
-export function readiness(t, { now = new Date() } = {}) {
+function localReadiness(t, { now = new Date() } = {}) {
   const state = taskState(t, now);
   const repo = resolveRepo(t);
   const missing = [];
@@ -223,8 +223,16 @@ export function readiness(t, { now = new Date() } = {}) {
     if (!t.done_when) missing.push(t.kind === 'research' ? '要产出什么' : '完成标准');
   }
   const agentCan = t.executor === 'agent' || t.executor === 'either';
-  const ready = state === 'open' && agentCan && t.kind !== 'decide' && !missing.length && !t.maybe_done;
+  const ready = state === 'open' && agentCan && t.kind !== 'decide' && !missing.length;
   return { state, ready, missing, repo };
+}
+
+// 旧 CLI 仍须满足本地仓库/完成标准要求；通过后也不能越过最终调度状态。
+export function readiness(t, { now = new Date() } = {}) {
+  const local = localReadiness(t, { now });
+  const d = taskDispatch(t, { now, readiness: local });
+  return { ...local, ready: local.ready && d.actionable, dispatch_state: d.state,
+    dispatch_reason: d.actionable ? null : d.reason, owner_assignee: d.owner_assignee };
 }
 
 /** 为什么现在不能领：给 agent 看的一句话，告诉它该干什么而不是瞎猜 */
@@ -235,7 +243,8 @@ function whyNot(t, r) {
   if (r.state === 'blocked') return `卡住了：${t.blocked_reason || '没写原因'}。等用户处理，或者用 jot task set ${t.id} --status open 放回去`;
   if (t.executor === 'human') return '这件只有用户本人能做。能帮忙准备的（查资料、整理信息），用 jot task note 写进卡里';
   if (t.kind === 'decide') return '这件要用户拍板。能帮忙准备的，用 jot task note 写进卡里';
-  if (t.maybe_done) return `可能已经做完了（“${t.maybe_done.evidence}”），等用户确认`;
+  if (r.dispatch_reason && r.dispatch_state !== 'claimed' && !r.missing.length) return r.dispatch_reason;
+  if (t.maybe_done) return '已交证据，等独立验收';
   if (r.state === 'waiting') {
     const w = [t.wait_until && t.wait_until > localDate() && `等到 ${t.wait_until}`, t.wait_for && `等：${t.wait_for}`].filter(Boolean).join('，');
     return `还在${w}。条件已经满足的话，用 jot task set ${t.id} --wait-for "" --wait-until "" 放开，再领`;
@@ -267,7 +276,7 @@ export const TODO_CATEGORIES = [
 ];
 export function taskDispatch(t, { now = new Date(), complexity = null, readiness: r = null, customLabels = null } = {}) {
   const cx = complexity || todoComplexity(t);
-  const rd = r || readiness(t, { now });
+  const rd = r || localReadiness(t, { now });
   return buildDispatch(t, { now, complexity: cx, readiness: rd, customLabels });
 }
 export function todoCategory(t, r = readiness(t), now = new Date()) {
@@ -307,7 +316,11 @@ export function claimTask(id, { by, hours = 2, now = new Date() } = {}) {
   return updateTask(id, (t) => {
     const r = readiness(t, { now });
     if (r.state === 'claimed' && t.claimed_by !== by) throw bad(`${t.claimed_by} 已经领了，${hm(t.claim_until)} 前别动`, 409);
-    if (r.state !== 'claimed' && !r.ready) throw bad(`现在不能领：${whyNot(t, r)}`, 409);
+    const renewing = r.state === 'claimed' && r.dispatch_state === 'claimed';
+    if (!renewing && !r.ready) throw bad(`现在不能领：${whyNot(t, r)}`, 409);
+    if (t.assignee && r.owner_assignee !== by) throw bad(`该任务已指派给 ${r.owner_assignee}，现在不能领`, 403);
+    if (renewing && t.claim_id) throw bad('MCP 租约不能通过旧 CLI 续领', 409);
+    delete t.claim_id;
     t.status = 'claimed';
     t.claimed_by = by;
     t.claim_until = localIso(new Date(now.getTime() + h * 3600_000));
@@ -372,11 +385,22 @@ export function finishTask(id, { evidence, by = '我', record = true, now = new 
   }, { now });
 }
 
-/** agent 做完了，但要用户验收：记一条记录，卡挂“可能已完成”，用户在待办页点“确认做完了”才关 */
+function awaitingPublication(t, now) {
+  const d = taskDispatch(t, { now });
+  return d.publish_required && d.publish_stage !== 'published';
+}
+
+function assertOrdinaryReview(t, now) {
+  if (awaitingPublication(t, now)) throw bad('发布任务必须先经 Dot 评审并 record_publish，不能通过普通交验关单', 409);
+  if (t.review_paused) throw bad('连续退回后已暂停补证', 409);
+}
+
+/** 旧 CLI 交验：记录证据，不代替发布评审。 */
 export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) {
   const ev = String(evidence || '').trim();
   if (ev.length < 4) throw bad('要带证据才能交验收：--evidence "提交号 / 线上地址 / 核查要点"');
   const t0 = readTask(id);
+  assertOrdinaryReview(t0, now);
   if (['done', 'dropped', 'proposed'].includes(t0.status)) throw bad(t0.status === 'proposed' ? '这件还在等批（用户或 agent 都可批）' : '这张卡已经关了');
   if (taskState(t0, now) === 'claimed' && t0.claimed_by !== by) throw bad(`${t0.claimed_by} 领着这件，${hm(t0.claim_until)} 前让它交`, 409);
   const source = ['codex', 'claude', 'grok'].includes(by) ? by : 'cli';
@@ -388,6 +412,7 @@ export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) 
     now,
   });
   return updateTask(id, (t) => {
+    assertOrdinaryReview(t, now);
     t.maybe_done = { evidence: ev.slice(0, 1000), entry_id: out.id, quote_found: true, at: localIso(now), by };
     t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
     t.sources = [...new Set([...t.sources, out.id])];
@@ -413,6 +438,7 @@ export function blockTask(id, { reason, by = '我', now = new Date() } = {}) {
 export function reopenTask(id, { by = '我', now = new Date() } = {}) {
   return updateTask(id, (t) => {
     t.status = 'open';
+    if (t.review_paused) { delete t.review_paused; delete t.next_action; }
     for (const k of ['done_at', 'done_by', 'evidence', 'blocked_reason', 'claimed_by', 'claim_until']) delete t[k];
   }, { by, what: '重新打开', now });
 }
@@ -420,6 +446,7 @@ export function reopenTask(id, { by = '我', now = new Date() } = {}) {
 export function confirmMaybe(id, { by = '我', now = new Date() } = {}) {
   return updateTask(id, (t) => {
     if (!t.maybe_done) throw bad('这张卡没有“可能已完成”');
+    assertOrdinaryReview(t, now);
     t.status = 'done';
     t.done_at = localIso(now);
     t.done_by = by;
@@ -580,6 +607,7 @@ export function setTask(id, fields, { by = '我', reason, now = new Date() } = {
         throw bad(`发布评审流程已绑定原 Muse（${pr.by}），不能通过编辑改派给 ${patch.assignee}`, 409);
       }
     }
+    if (t.review_paused && patch.status === 'open') { delete t.review_paused; delete t.next_action; }
     Object.assign(t, patch);
     if ('owner_required' in patch && patch.owner_required === undefined) {
       delete t.owner_required;
@@ -606,6 +634,7 @@ export function recordReplyEvent(id, { evidence, by = '我', now = new Date() } 
   if (!ev || ev.length < 2) throw bad('收到回复要填写简短证据说明');
   return updateTask(id, (t) => {
     if (['done', 'dropped'].includes(t.status)) throw bad('这张卡已关闭，不能再记录回复');
+    if (t.review_paused || (t.status === 'blocked' && t.wait_kind !== 'reply')) return false;
     t.reply_at = localIso(now);
     t.reply_evidence = ev;
     if (t.status === 'blocked' && t.blocked_by !== 'owner') {
@@ -618,9 +647,10 @@ export function recordReplyEvent(id, { evidence, by = '我', now = new Date() } 
 
 const claimDigest = (claimId) => (claimId ? crypto.createHash('sha256').update(String(claimId)).digest('hex').slice(0, 24) : null);
 
-function recordDispatchOp(t, opKey, payloadHash, { at = null, claimDigest: cidDigest = null } = {}) {
+function recordDispatchOp(t, opKey, payloadHash, { at = null, claimDigest: cidDigest = null, lessonRefs = [] } = {}) {
   const prev = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
   const entry = { key: opKey, hash: payloadHash, at: at || null, ...(cidDigest ? { claim_digest: cidDigest } : {}) };
+  if (lessonRefs.length) entry.lesson_refs = lessonRefs;
   t.dispatch_ops = [...prev.filter((x) => x && x.key !== opKey), entry].slice(-40);
 }
 
@@ -641,6 +671,7 @@ function recordReview(t, action, actor, now, reason, submission = null, reviewId
   if (action !== 'return' && action !== 'return_publish') return;
   if (t.review_history.length >= MAX_REVIEW_RETURNS && t.review_history.slice(-MAX_REVIEW_RETURNS).every(r => r.action === action)) {
     t.status = 'blocked';
+    t.review_paused = true;
     t.blocked_reason = `连续 ${MAX_REVIEW_RETURNS} 次退回，暂停补证，未完成：${reason}`;
     t.next_action = `${t.blocked_reason}；继续其他工作`.slice(0, 300);
   }
@@ -668,6 +699,8 @@ export function dispatchTask(id, action, {
   isAdmin = false,
   scopeGuard = null,
   knownAgent = key => AGENT_ASSIGNEES.has(key),
+  prepareLessons = null,
+  lessonFeedback = null,
   now = new Date(),
 } = {}) {
   const act = String(action || '').trim();
@@ -678,8 +711,10 @@ export function dispatchTask(id, action, {
   const key = line(opKey, 80);
   if (!key || !/^[a-zA-Z0-9_-]{4,80}$/.test(key)) throw bad('op_key 格式无效（4-80 位字母数字 _ -）');
 
+  if (lessonFeedback && !['complete', 'review', 'record_publish'].includes(act)) throw bad('只有提交执行结果时才可附带经验反馈');
   const payload = {
     act, who,
+    ...(lessonFeedback ? { lessonFeedback } : {}),
     hours: act === 'claim' ? Number(hours) : null,
     claimId: claimId || null,
     reviewId: reviewId || null,
@@ -697,11 +732,12 @@ export function dispatchTask(id, action, {
   let duplicate = false;
   let reviewEntryId = null;
   let lockedClaimId = null;
+  let lessonRefs = [];
 
   const task = updateTask(id, (t) => {
     if (typeof scopeGuard === 'function') scopeGuard(t);
     const cx = todoComplexity(t);
-    const rd = readiness(t, { now });
+    const rd = localReadiness(t, { now });
     const d = buildDispatch(t, { now, complexity: cx, readiness: rd });
 
     const ops = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
@@ -714,6 +750,7 @@ export function dispatchTask(id, action, {
           throw bad('原领取租约已失效或已被后续领取替换，请使用新的 op_key 重新领取', 409);
         }
         lockedClaimId = t.claim_id;
+        lessonRefs = hit.lesson_refs || [];
       }
       duplicate = true;
       return false;
@@ -734,7 +771,9 @@ export function dispatchTask(id, action, {
       t.claim_until = localIso(new Date(now.getTime() + h * 3600_000));
       t.claim_id = `clm_${crypto.randomBytes(6).toString('hex')}`;
       lockedClaimId = t.claim_id;
-      recordDispatchOp(t, key, payloadHash, { at: localIso(now), claimDigest: claimDigest(t.claim_id) });
+      // 只记录本次发放的经验编号与版本指纹，不存正文。重领或重放不能扩大这份范围。
+      if (prepareLessons) lessonRefs = prepareLessons(t);
+      recordDispatchOp(t, key, payloadHash, { at: localIso(now), claimDigest: claimDigest(t.claim_id), lessonRefs });
       return;
     }
 
@@ -853,6 +892,7 @@ export function dispatchTask(id, action, {
     }
 
     if (act === 'accept' || act === 'return') {
+      assertOrdinaryReview(t, now);
       if (d.state !== 'maybe_done' || !t.maybe_done) {
         throw bad(`只有待验收（maybe_done）的任务才可执行 ${act}`, 409);
       }
@@ -934,6 +974,7 @@ export function dispatchTask(id, action, {
     if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权执行 ${act}`, 403);
     if (!isAdmin && t.claimed_by !== who) throw bad(`只有当前领取者 ${t.claimed_by} 可执行 ${act}`, 403);
     if (!claimId || t.claim_id !== claimId) throw bad('claim_id 不匹配或租约已刷新，拒绝过期结果', 409);
+    if (lessonFeedback) lessonRefs = ops.find(op => op.claim_digest === claimDigest(claimId))?.lesson_refs || [];
 
     if (act === 'release') {
       t.status = 'open';
@@ -1125,7 +1166,7 @@ export function dispatchTask(id, action, {
     && latest.claim_id === lockedClaimId && (isAdmin || latest.claimed_by === who)
     ? lockedClaimId
     : null;
-  return { task: latest, dispatch: { ...latestDispatch, claim_id: safeClaimId }, duplicate };
+  return { task: latest, dispatch: { ...latestDispatch, claim_id: safeClaimId }, duplicate, lessonRefs };
 }
 
 // ---------- agent 提的任务：先等批（用户或 agent 都可批） ----------
@@ -1357,8 +1398,11 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
       if (target.sources.length && target.sources.every((s) => s === entry.id)) continue;
       const found = quoteFound(a.evidence, full);
       const src = [...new Set([...target.sources, entry.id])];
+      const mayRecord = t => !t.review_paused && !awaitingPublication(t, now);
       if (found && AGENT_SOURCES.has(entry.source)) {
         updateTask(target.id, (t) => {
+          if (!mayRecord(t)) return false;
+          out.closed.push(target.id);
           t.status = 'done';
           t.done_at = localIso(now);
           t.done_by = '自动整理';
@@ -1368,14 +1412,14 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
           delete t.claimed_by;
           delete t.claim_until;
         }, { by: '自动整理', what: `记录 ${entry.id} 说做完了：${a.evidence}`, now });
-        out.closed.push(target.id);
       } else if (a.evidence) {
         updateTask(target.id, (t) => {
+          if (!mayRecord(t)) return false;
+          out.maybe.push(target.id);
           t.maybe_done = { evidence: a.evidence, entry_id: entry.id, quote_found: found, at: localIso(now) };
           t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
           t.sources = src;
         }, { by: '自动整理', what: `记录 ${entry.id} 可能说做完了，等确认`, now });
-        out.maybe.push(target.id);
       }
       continue;
     }

@@ -348,6 +348,21 @@ export function lessonFeedback(text) {
   return out;
 }
 
+// 调用方在 updateLesson 锁内使用。只处理一个已解析的反馈，不执行记录中的任何其他指令。
+export function applyLessonUse(l, { entryId, used, reason, now = new Date(), date = localIso(now), promote = false }) {
+  if (used) {
+    if (l.used_in.includes(entryId)) return false;
+    l.used_in = [...l.used_in, entryId];
+    l.last_used_at = date;
+    if (promote && !l.external && l.status === 'candidate' && l.used_in.length >= 2 && !l.wrong_in.length) Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
+  } else {
+    if (l.wrong_in.some(w => w.entry === entryId)) return false;
+    l.wrong_in = [...l.wrong_in, { entry: entryId, reason, at: localIso(now) }];
+    if (ACTIVE.has(l.status)) l.status = 'doubted';
+  }
+  return true;
+}
+
 const kindOf = (l) => (/否则|不然|报错|失败|出错|踩|坑|别|不要|不能|没生效|漏|403|404|500|超时|被封|薅/.test(`${l.do} ${l.why || ''}`) ? 'pitfall' : 'playbook');
 
 /** 两条经验说的是不是同一件：新的这条大部分字已经在旧的里面了 */
@@ -414,23 +429,16 @@ export function applyLessons(entry, { proposals = [], now = new Date(), text, pr
     } catch {
       continue;
     }
+    let applied = false;
+    const u = updateLesson(l.id, row => {
+      applied = applyLessonUse(row, { entryId: entry.id, used: f.used, reason: f.reason, now, date, promote });
+      return applied;
+    }, { by: who, what: `记录 ${entry.id} 说${f.used ? '用上了' : `不对：${f.reason}`}`, now });
+    if (!applied) continue;
     if (f.used) {
-      if (l.used_in.includes(entry.id)) continue;
-      const u = updateLesson(l.id, (l) => {
-        l.used_in = [...l.used_in, entry.id];
-        l.last_used_at = date;
-        if (promote && !l.external && l.status === 'candidate' && l.used_in.length >= 2 && !l.wrong_in.length) Object.assign(l, { status: 'confirmed', confirmed_at: localIso(now) });
-      }, { by: who, what: `记录 ${entry.id} 说用上了`, now });
       out.used.push(l.id);
       if (u.status === 'confirmed' && l.status !== 'confirmed') out.confirmed.push(l.id);
-    } else {
-      if (l.wrong_in.some((w) => w.entry === entry.id)) continue;
-      updateLesson(l.id, (l) => {
-        l.wrong_in = [...l.wrong_in, { entry: entry.id, reason: f.reason, at: localIso(now) }];
-        if (ACTIVE.has(l.status)) l.status = 'doubted';
-      }, { by: who, what: `记录 ${entry.id} 说不对：${f.reason}`, now });
-      out.doubted.push(l.id);
-    }
+    } else out.doubted.push(l.id);
   }
   return out;
 }

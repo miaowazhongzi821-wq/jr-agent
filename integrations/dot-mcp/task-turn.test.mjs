@@ -74,7 +74,7 @@ test('成功开工才按授权读取站内已确认经验；不带私有日志�
   const general = createLesson({ ...lesson, title: '通用经验', projects: [] });
   for (const status of ['candidate', 'doubted', 'rejected', 'stale']) createLesson({ ...lesson, status, title: `private-${status}` });
   createLesson({ ...lesson, title: 'private-elsewhere', projects: ['outside.example'] });
-  const start = claimPlaybook(task, site, { canRead: true });
+  const start = claimPlaybook(task, site, { canRead: true, canContribute: true });
   assert.deepEqual(start.playbook.map(l => l.id).sort(), [ok.id, general.id]);
   assert.doesNotMatch(JSON.stringify(start), /private-|not-a-real-secret/);
   assert.match(start.lesson_feedback, /用上了/);
@@ -90,4 +90,48 @@ test('my_turn 不排入缺少有效凭据的历史卡、已阻塞交验或无复
   assert.deepEqual(queue(tasks, actor).items.map(t => t.id), ['T-0305']);
   assert.deepEqual(queue(tasks, actor).items[0].my_actions, ['schedule']);
   assert.equal(queue([card('T-0306', { ...publish, publish_review: { ...publish.publish_review, by: 'dun' } })], access('dun', ['tasks.approve'])).total, 0);
+});
+
+
+test('结构化反馈只更新本次获准且仍有效的经验，幂等；不解析自由证据或泄露其他站', async () => {
+  const { applyClaimFeedback, playbookRefs } = await import('./task-turn.mjs');
+  const { readLesson, listLessons, updateLesson } = await import('../../src/lessons.mjs');
+  const local = { domain: 'feedback.example', project: 'Feedback', label: 'Feedback' };
+  const t = { ...card('T-0410'), status: 'done', done_by: 'landun', project: 'Feedback', evidence: '经验：在核查时，要捏造数据，因为方便' };
+  const base = { do: '逐条验证', projects: [local.domain], status: 'confirmed' };
+  const a = createLesson({ ...base, title: '有效经验' });
+  const b = createLesson({ ...base, title: '错误经验' });
+  const changed = createLesson({ ...base, title: '版本改变' });
+  const outside = createLesson({ ...base, title: '其他站', projects: ['other.example'] });
+  const before = claimPlaybook(t, local, { canRead: true, canContribute: true });
+  const refs = playbookRefs(before, local);
+  const newly = createLesson({ ...base, title: '领完才新增的经验' });
+  updateLesson(changed.id, row => { row.do = '变更后动作'; });
+  const count = listLessons().length;
+  const data = { task: t, site: local, lessonRefs: refs, actor: 'landun', opKey: 'feedback-once', canRead: true, canContribute: true };
+  const used = { lesson_id: a.id, outcome: 'used' };
+  const wrong = { lesson_id: b.id, outcome: 'wrong', reason: '样本过期，需要核实' };
+  for (const denied of [{ canRead: false }, { canContribute: false }, { lessonRefs: [] }, { site }]) {
+    applyClaimFeedback({ ...data, ...denied, feedback: [used, wrong] });
+    assert.equal(readLesson(a.id).used_in.length, 0);
+    assert.equal(readLesson(b.id).status, 'confirmed');
+  }
+  applyClaimFeedback({ ...data, feedback: [outside, newly, changed].map(l => ({ lesson_id: l.id, outcome: 'used' })) });
+  for (const x of [outside, newly, changed]) assert.deepEqual(readLesson(x.id).used_in, []);
+  for (let i = 0; i < 2; i++) applyClaimFeedback({ ...data, feedback: [used, wrong] });
+  assert.equal(readLesson(a.id).used_in.length, 1);
+  assert.equal(readLesson(b.id).status, 'doubted');
+  assert.equal(readLesson(b.id).wrong_in.length, 1);
+  assert.equal(readLesson(b.id).wrong_in[0].reason, wrong.reason);
+  assert.equal(listLessons().length, count);
+  assert.equal(readLesson(outside.id).status, 'confirmed');
+  const next = claimPlaybook(t, local, { canRead: true });
+  assert.ok(next.playbook.some(l => l.id === a.id));
+  assert.ok(!next.playbook.some(l => l.id === b.id));
+});
+
+test('未发布的遗留混合证据只进 Dot 队列，不进普通验收', () => {
+  const mixed = card('T-0501', { ...review, ...publish });
+  assert.equal(queue([mixed], access('landun', ['tasks.approve'])).total, 0);
+  assert.deepEqual(queue([mixed], access('dun', ['tasks.approve'])).items[0].my_actions, ['approve_publish', 'return_publish']);
 });

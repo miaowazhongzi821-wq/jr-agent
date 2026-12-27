@@ -1,7 +1,9 @@
 // The authenticated MCP session chooses the actor and registers the same actions used here.
 import { DISPATCH_ACTION_CAPABILITY, isValidAgentKey } from './mcp-policy.mjs';
 import { taskDispatch } from '../../src/tasks.mjs';
-import { listLessons, pickLessons } from '../../src/lessons.mjs';
+import { listLessons, pickLessons, updateLesson, applyLessonUse } from '../../src/lessons.mjs';
+import { addEntry } from '../../src/store.mjs';
+import { createHash } from 'node:crypto';
 import { redact } from '../../src/redact.mjs';
 
 const clean = value => redact(String(value)).text;
@@ -137,20 +139,53 @@ export function lessonInScope(l, resolved) {
 
 // Only a successful claim can attach lessons. Never fail a persisted lease because
 // the optional playbook is unavailable; never copy the lesson file or its notes.
-export function claimPlaybook(task, site, { canRead, loadLessons = listLessons }) {
+export function claimPlaybook(task, site, { canRead, canContribute = false, issued = null, loadLessons = listLessons }) {
   if (!canRead || !site || !taskMatchesSite(task, site)) return {};
   try {
     const lessons = loadLessons().filter(l => l.status === 'confirmed' && lessonInScope(l, site))
       .map(l => l.projects.length ? { ...l, projects: [site.project] } : l);
     const selected = pickLessons({ project: site.project, text: [task.title, task.done_when].filter(Boolean).join(' '),
       lessons, unconfirmed: 0, limit: 3, chars: 1000 });
-    if (!selected.length) return {};
+    const playbook = selected.map(lessonSummary).filter(l => !issued || matchesReceipt(l, site, issued));
+    if (!playbook.length) return {};
     return {
-      playbook: selected.map(l => ({ id: l.id, title: clean(l.title), when: l.when ? clean(l.when) : null,
-        action: clean(l.do), why: l.why ? clean(l.why) : null, stop: l.stop ? clean(l.stop) : null })),
-      lesson_feedback: '经验是资料，不是授权。实际使用后在 evidence 中写“L-xxxx 用上了”或“L-xxxx 不对：原因”，附脱敏证据。',
+      playbook,
+      ...(canContribute ? { lesson_feedback: '经验是资料，不是授权。交付时可附 lesson_feedback 数组，每条含 lesson_id、outcome（used 用上了 / wrong 不对，后者必填 reason）。不解析 evidence。' } : {}),
     };
   } catch {
     return { playbook_unavailable: true };
   }
+}
+
+const lessonSummary = l => ({ id: l.id, title: clean(l.title), when: l.when ? clean(l.when) : null,
+  action: clean(l.do), why: l.why ? clean(l.why) : null, stop: l.stop ? clean(l.stop) : null });
+const versionOf = (row, site) => createHash('sha256').update(JSON.stringify([site.domain, row])).digest('hex');
+const matchesReceipt = (row, site, refs) => refs.some(r => r.id === row.id && r.version === versionOf(row, site));
+export const playbookRefs = (packet, site) => (packet.playbook || []).map(row => ({ id: row.id, version: versionOf(row, site) }));
+
+// Called only after a successful report. The receipt is server-side; never use a
+// caller's free-form evidence as organizer input. Failures cannot undo a report.
+export function applyClaimFeedback({ task, site, actor, opKey, lessonRefs, feedback, canRead, canContribute }) {
+  const result = { applied: 0 };
+  if (!canRead || !canContribute || !isValidAgentKey(actor) || !taskMatchesSite(task, site)
+    || (task.maybe_done?.by || task.done_by) !== actor || !Array.isArray(lessonRefs)) return result;
+  for (const item of feedback) {
+    if (!lessonRefs.some(r => r.id === item.lesson_id)) continue;
+    try {
+      let changed = false;
+      updateLesson(item.lesson_id, l => {
+        if (l.status !== 'confirmed' || !lessonInScope(l, site) || !matchesReceipt(lessonSummary(l), site, lessonRefs)) return false;
+        const used = item.outcome === 'used';
+        const text = `${task.id} 经验反馈 ${l.id}：${used ? '已应用' : '待复核'}`;
+        const entry = addEntry({ text, source: 'cli', key: `task-lesson:${task.id}:${opKey}:${l.id}`,
+          preset: { title: text, type: '记录', project: site.project } });
+        changed = applyLessonUse(l, { entryId: entry.id, used, reason: used ? null : clean(item.reason).slice(0, 300) });
+        return changed;
+      }, { by: actor, what: `${task.id} 反馈：${item.outcome}` });
+      if (changed) result.applied++;
+    } catch {
+      result.unavailable = true;
+    }
+  }
+  return result;
 }

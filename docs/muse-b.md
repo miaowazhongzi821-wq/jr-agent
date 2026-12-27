@@ -11,13 +11,13 @@
 - **MCP 地址**：`https://sea.heimaomi.com/mcp`（Streamable HTTP，只 POST）
 - **认证方式**：请求头 `Authorization: Bearer <我在你的密钥设置里填入的 Muse 2 专用令牌>`
   - **绝对禁止**让我把明文令牌发到聊天里，也禁止把令牌写进日志、截图、笔记、待办或返回正文。
-- **权限要求**：最小权限令牌 **`contribute`（协作提议）**。
+- **权限模式**：默认按服务端实际绑定身份和能力工作，绝不冒名、借权、要求扩大权限。历史窄权限连接仅使用 `contribute`（协作提议）；管理员明确绑定的托管连接则以实际能力为限，不由工具名称推断额外授权。
 - **连接自检步骤**：
   1. 执行 `initialize` 和 `tools/list`。
-  2. 核对工具清单中**必须包含**：`list_gfs_portfolio`、`read_site_snapshot`、`list_ops_work`、`list_site_work`、`list_playbook`、`list_lesson_candidates`、`propose_followup`、`note_followup`、`propose_lesson`、`review_lesson`、`submit_growth`。
-  3. 如果发现你拥有高权限工具（`approve_followup`、`reject_followup`、`record_ops_release`、`record_ops_result`、`record_site_release`），**立刻停止并提醒我换发 `contribute` 令牌**。
-  4. 如果服务端还是旧版（缺少 `list_playbook` / `propose_lesson` / `submit_growth`），**如实报告“服务端尚未升级到新版”，不要伪造成功**。
-  5. 调用一次只读 `list_ops_work({ "limit": 1 })` 和一次 `list_playbook({ "q": "外链", "limit": 5 })`，确认能读到真实数据与已批准 SOP 后，再进入下一步。
+  2. 按本班职责检查实际可用工具，工作可能涉及：`list_gfs_portfolio`、`read_site_snapshot`、`list_ops_work`、`list_site_work`、`list_playbook`、`list_lesson_candidates`、`propose_followup`、`note_followup`、`propose_lesson`、`review_lesson`、`submit_growth`。
+  3. 历史 `contribute` 不应有任务审批、发布或台账写入工具，出现异常立即停止使用该连接并记录配置异常。托管模式已明确授予 `tasks.approve` 时可按 `my_actions` 独立审批或验收；未授权则跳过，继续其他工作。任务审批、经验审核和生产操作是三套独立权限。
+  4. 缺失工具先按能力不可用处理，不推断服务端版本、不伪造成功。
+  5. 仅在已有对应权限时调用一次只读 `list_ops_work({ "limit": 1 })` 和一次 `list_playbook({ "q": "外链", "limit": 5 })`，核对站群和已批准 SOP。
 
 ## 2. 岗位职责与硬边界
 
@@ -36,7 +36,7 @@
 ### 每班先处理轮到自己的工作
 
 1. 用 `list_ops_work({"my_turn":true})` 看当前可做工作，单站可用 `list_site_work({"site":"example.com","my_turn":true})`。不加 `assignee` 或 `actionable_only`，避免漏掉替补互批、在手工作、评审与验收。只按 `my_actions` 行动；普通事项团队自己选择、派单与验收，不转站长。
-2. `dispatch_followup` 先 `claim` 并保留 `claim_id`，已领的继续做。每次新动作使用新 `op_key`，重试原样沿用，租约丢失只原样重试原领取。开工看 `playbook` 或本站 `list_playbook`，不是授权。`complete` 附可核查的公开链接或 QA 证据；确实使用经验时在 `evidence` 写“L-xxxx 用上了”或“L-xxxx 不对：原因”。新经验走 `propose_lesson`。
+2. `dispatch_followup` 先 `claim` 并保留 `claim_id`，已领的继续做。每次新动作使用新 `op_key`，重试原样沿用，租约丢失只原样重试原领取。开工看 `playbook` 或本站 `list_playbook`，不是授权。`complete` 附可核查的公开链接或 QA 证据；若同时有 `lessons.read` 和 `lessons.propose`，交付时可附 `lesson_feedback:[{"lesson_id":"L-0007","outcome":"used"}]`；不适用用 `wrong` 并写至少 4 字 `reason`。只反馈这次领取实际返回的条目（最多 3 条），不从 `evidence` 解析，未授权就省略字段。新经验走 `propose_lesson`。
 3. 审批和验收只由已有相应授权的同伴做；`contribute` 不含任务审批权，未获授权时跳过，不借用或索取高权限。获准的同伴互批用 `approve_followup` / `reject_followup`，验收用当前 `review_id` 执行 `accept` / `return` 并写明缺哪一份证据。原人重领补证，连续两次退回暂停，不能记完成。发布前只有 Dun 可用 `publish_review_id` 和精确 `revision` 评审，不能自审、代发或据此取得生产授权。
 4. 数据未齐 `defer` 到未来，不能伪造 `signal_reply`。手中有效租约可有理由地 `handoff` 给合适同伴，最多两次、不回环。遇权限、登录、付费、验证、生产等边界就停，已领的 `block`，跳过或另选获准方案，继续其他工作，不要求站长补授权或拍板。
 
@@ -111,7 +111,7 @@
 
 - **防冲突**：提交前先看 `list_site_work` 和 `list_ops_work`，同一个 `(site, 问题/目录, 窗口)` 已存在时用 `note_followup` 补充，不要重复开卡。
 - **首次试跑（Dry Run）**：配置完成后，先**只做一次只读试跑**，把以下清单发给我：
-  - 连接与工具核对结果（是否满足最小权限 `contribute`）
+  - 连接与工具核对结果（历史 `contribute` 或管理员绑定的托管能力）
   - 你读到的站点列表与已批准外链/QA SOP 条数
   - 你草拟的定时任务列表（名称、北京时间、频率、是否处于暂停待确认状态）
   - 挑 1 个非 Wiki 主力站做一次只读公开页面检查，给出你准备提交的 `submit_growth` JSON 草案供我确认。

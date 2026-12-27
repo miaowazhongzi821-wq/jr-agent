@@ -543,6 +543,9 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     && !preservePublishOwner;
   const assignee = canDelegateOwnerToDun ? DELEGATED_OWNER_AGENT : rawAssignee;
   const delegatedFromOwner = canDelegateOwnerToDun;
+  const publishRequired = isActualPublishTask(t, { ownerAssignee: assignee });
+  // 历史混合卡的普通交验不得遮住 Dot 评审或替代 record_publish。
+  const awaitingPublication = publishRequired && publishStage !== 'published';
   const assigneeLabel = assigneeDisplayName(assignee, customLabels);
   const wait = resolveWait(t, assignee);
   const simple = isSimpleTask(t, complexity);
@@ -569,7 +572,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     state = 'blocked';
     blockCode = 'blocked_status';
     reason = cleanText(t?.blocked_reason, 260) || (delegatedFromOwner ? '已阻塞，由 Dun 跟进核查' : '已阻塞，需先解除原因');
-  } else if (t?.maybe_done) {
+  } else if (t?.maybe_done && !awaitingPublication) {
     state = 'maybe_done';
     reason = '待验收：已交完成证据，等确认关闭';
   } else if (claimedActive) {
@@ -661,7 +664,6 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   const proposer = resolveProposer(t, customLabels);
   const reviewPolicy = resolveReviewPolicy(t);
   const approvalPlan = resolveApprovalPlan(t, { proposer: proposer.key, ownerAssignee: assignee });
-  const publishRequired = isActualPublishTask(t, { ownerAssignee: assignee });
   const publishOwner = (publishReview?.by && MUSE_PUBLISHERS.has(publishReview.by)) ? publishReview.by : assignee;
   const publishPending = publishStage === 'pending' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state) && state !== 'manual' && state !== 'blocked';
 
