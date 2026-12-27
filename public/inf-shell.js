@@ -49,7 +49,7 @@
     const traffic = byTab('traffic');
     const trafficSub = document.querySelector('#tabs [data-sub="traffic"]');
 
-    rename(home, '经营总览', '经营总览：核心指标、涨跌榜、自选关注与待决策');
+    rename(home, '经营总览', '经营总览：昨天的成果、核心指标、涨跌榜与自选关注');
     rename(overview, '站点管理', '站点管理：站点档案、数据详情、发布历史');
     rename(todos, '任务中心', '任务中心：收件箱、待审批、执行中、运营台账');
     rename(lessons, '知识中心', '知识中心：经验卡、SOP 与 Muse 提交的候选经验');
@@ -98,61 +98,76 @@
     }
   }
 
-  let homeSummarySeq = 0;
-  async function mountHomeSummary(container, prefetchedOverview = null) {
-    if (!container || !container.isConnected) return;
-    const seq = ++homeSummarySeq;
-    container.innerHTML = `<div class="inf-shell-strip inf-shell-private">
-      <div class="inf-shell-card"><h3><span>AI 团队最近活动</span><a href="#/team" class="inf-shell-muted">管理</a></h3><div class="inf-shell-list" data-inf-team-body><div class="inf-shell-muted">正在读取…</div></div></div>
-      <div class="inf-shell-card"><h3><span>需要你决策</span><a href="#/todos" class="inf-shell-muted">全部待办</a></h3><div class="inf-shell-list" data-inf-decision-body><div class="inf-shell-muted">正在读取…</div></div></div>
-    </div>`;
-    const teamBody = container.querySelector('[data-inf-team-body]');
-    const decisionBody = container.querySelector('[data-inf-decision-body]');
-
-    // 两张卡片各自独立到达并渲染，慢请求不拖快卡片
-    api('/api/workspace/mcp-tokens').then((res) => {
-      if (!container.isConnected || seq !== homeSummarySeq || !teamBody) return;
-      const tokens = Array.isArray(res?.tokens) ? res.tokens : null;
-      if (!tokens) {
-        teamBody.innerHTML = '<div class="inf-shell-muted">暂无法读取 MCP 令牌状态</div>';
+  let disposeSummary;
+  function mountHomeSummary(container) {
+    disposeSummary?.();
+    if (!container?.isConnected) return;
+    const root = document.documentElement;
+    const date = container.querySelector('[data-inf-day]');
+    const text = container.querySelector('[data-inf-daily]');
+    const hidden = () => document.hidden || root.classList.contains('pv-on');
+    let controller, timer, paused;
+    function clear() {
+      clearTimeout(timer);
+      controller?.abort();
+      date.textContent = text.textContent = '';
+    }
+    async function refresh() {
+      clear();
+      if (!container.isConnected || hidden()) return;
+      // 北京时间，与工作台其他日期的芝加哥时区无关。只留一个时钟：
+      // 开稿前等 09:00，成稿后等午夜；未就绪、失败或卡住才按分钟重读。
+      const now = Date.now(), offset = 8 * 3600000, span = 86400000;
+      const start = Math.floor((now + offset) / span) * span - offset;
+      const day = new Date(start + offset - span).toISOString().slice(0, 10);
+      const due = start + 9 * 3600000, midnight = start + span;
+      date.dateTime = date.textContent = day;
+      if (now < due) {
+        text.textContent = '北京时间 09:00 更新。';
+        timer = setTimeout(refresh, due - now);
         return;
       }
-      const active = tokens.filter((t) => t.status === 'active');
-      if (!active.length) {
-        teamBody.innerHTML = '<div class="inf-shell-muted">尚未创建独立 Agent 令牌。<a href="#/settings?section=workspace">前往配置</a></div>';
-        return;
+      text.textContent = '正在读取昨天的成果…';
+      controller = new AbortController();
+      const { signal } = controller;
+      const current = () => !signal.aborted && container.isConnected && !hidden();
+      timer = setTimeout(refresh, Math.min(60000, midnight - now));
+      try {
+        const response = await fetch('/api/inf/daily', { signal, cache:'no-store', credentials:'same-origin' });
+        if (!current()) return;
+        if (!response.ok) throw Error();
+        const report = await response.json();
+        if (!current()) return;
+        if (Date.now() >= midnight || Date.now() < due) return refresh();
+        if (report?.day !== day || Object.keys(report).length !== 2 || typeof report.text !== 'string' || !report.text.trim()) {
+          text.textContent = '昨天的成果正在整理，稍后自动更新。';
+          return;
+        }
+        text.textContent = report.text;
+        clearTimeout(timer);
+        timer = setTimeout(refresh, midnight - Date.now());
+      } catch {
+        if (current()) text.textContent = '暂时无法读取昨天的成果，稍后自动重试。';
       }
-      teamBody.innerHTML = active.slice(0, 5).map((t) => {
-        const label = t.agentLabel ? `${t.name} · ${t.agentLabel}` : t.name;
-        const cap = t.capabilitySummary || PERM_LABEL[t.permission] || t.permission;
-        const timeBadge = t.lastCallAt
-          ? '最近调用 ' + fmtTime(t.lastCallAt)
-          : (t.lastUsedAt ? '最近认证 ' + fmtTime(t.lastUsedAt) : '尚未使用');
-        return `<div class="inf-shell-row"><span>${escapeHtml(label)} <span class="inf-shell-muted">${escapeHtml(cap)}</span></span><span class="inf-shell-badge">${escapeHtml(timeBadge)}</span></div>`;
-      }).join('') + '<div class="inf-shell-muted" style="margin-top:6px;">说明：最近调用指实际工具执行时间，最近认证仅表示接口握手；不代表外部定时任务持续在线。</div>';
-    }).catch(() => {
-      if (!container.isConnected || seq !== homeSummarySeq || !teamBody) return;
-      teamBody.innerHTML = '<div class="inf-shell-muted">暂无法读取 MCP 令牌状态</div>';
-    });
-
-    const ovP = prefetchedOverview ? Promise.resolve(prefetchedOverview) : api('/api/overview').catch(() => null);
-    const growthP = api('/api/inf/growth').catch(() => null);
-    const paintDecision = (ov, growth) => {
-      if (!container.isConnected || seq !== homeSummarySeq || !decisionBody) return;
-      const proposedTasks = ov?.todos?.proposed?.length ?? null;
-      const candidateLessons = ov?.lessons ? ((ov.lessons.candidate || 0) + (ov.lessons.doubted || 0)) : null;
-      const openGrowth = growth?.status === 'ready' ? (growth?.counts?.open ?? 0) : null;
-      decisionBody.innerHTML = [
-        `<div class="inf-shell-row"><a href="#/todos">待审批任务</a><span class="inf-shell-badge ${proposedTasks ? 'warn' : ''}">${proposedTasks === null ? '暂不可用' : proposedTasks + ' 件'}</span></div>`,
-        `<div class="inf-shell-row"><a href="#/lessons">待审核经验 / SOP</a><span class="inf-shell-badge ${candidateLessons ? 'warn' : ''}">${candidateLessons === null ? '暂不可用' : candidateLessons + ' 条'}</span></div>`,
-        `<div class="inf-shell-row"><a href="#/growth">增长中心待处理</a><span class="inf-shell-badge ${openGrowth ? 'ok' : ''}">${openGrowth === null ? '暂不可用' : openGrowth + ' 条'}</span></div>`,
-        '<div class="inf-shell-row"><a href="#/team">查看 Muse 接入提示词</a><span class="inf-shell-badge">A / B 两份</span></div>'
-      ].join('');
-    };
-    let latestOv = prefetchedOverview || null;
-    let latestGrowth = null;
-    ovP.then((ov) => { latestOv = ov; paintDecision(latestOv, latestGrowth); });
-    growthP.then((g) => { latestGrowth = g; paintDecision(latestOv, latestGrowth); });
+    }
+    function sync() {
+      if (!container.isConnected) return dispose();
+      if (paused === hidden()) return;
+      paused = hidden();
+      refresh();
+    }
+    function dispose() {
+      clear();
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+      disposeSummary = undefined;
+    }
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes:true, attributeFilter:['class'] });
+    observer.observe(document.querySelector('#view'), { childList:true });
+    document.addEventListener('visibilitychange', sync);
+    disposeSummary = dispose;
+    sync();
   }
 
   async function mountTeam(root) {

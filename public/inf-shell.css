@@ -1,9 +1,25 @@
-/* inf-agent C-mode workspace shell: team view, home decision strip, and lesson provenance */
-.inf-shell-strip {
-  margin-top: 16px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 12px;
+/* inf-agent C-mode workspace shell: team view, daily digest, and lesson provenance */
+.inf-home-wrap { min-width: 0; }
+#infHomeSummary {
+  margin-bottom: 20px;
+  padding: clamp(16px, 3vw, 24px);
+}
+html.pv-on #infHomeSummary { display: none; }
+.inf-daily-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.inf-daily-head h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.inf-daily-head time { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.inf-daily-text {
+  max-width: 50em;
+  margin: 10px 0 0;
+  font-size: 16px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .inf-shell-card {
   background: var(--raise, #1c1b19);

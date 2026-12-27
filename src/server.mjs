@@ -1544,6 +1544,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 403, { status: 'error', reason: 'origin_denied' });
     }
     try {
+      if (pathname === '/api/inf/daily') {
+        // authGate requires a valid session only when AUTH is configured.
+        if (!AUTH) return send(res, 403, { status: 'error', reason: 'login_required' });
+        if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+        const { readDailyDigest } = await import('./daily-digest.mjs');
+        return send(res, 200, readDailyDigest() ?? { status: 'not_ready' });
+      }
       if (pathname === '/api/inf/pulse') {
         if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
         const rawDays = Number(url.searchParams.get('days') || '7');

@@ -214,10 +214,16 @@ export async function syncDailyFacts(options) {
   }
   return {day,coverage,complete:ack.complete};
 }
+export function isDailyReport(data) {
+  // Never strip a draft, preview or error marker and turn it into a final report.
+  return validDay(data?.day) && Object.keys(data).length===2 && Object.hasOwn(data,'text') &&
+    typeof data.text==='string' && data.text.trim().length>0 && data.text.length<=2000 && !/[\u0000-\u001f<>]/.test(data.text);
+}
 export async function fetchDailyDigest({day=yesterday(),...options}={}) {
   if(!validDay(day)) invalid();
   const data=await call('read_daily_digest',{},options);
-  if(data.status==='not_ready' || data.day!==day) return null;
-  if(typeof data.text!=='string' || !data.text.trim() || data.text.length>2000 || /[\u0000-\u001f<>]/.test(data.text)) invalid();
+  if(data.status==='not_ready' && Object.keys(data).length===1) return null;
+  if(!isDailyReport(data)) invalid();
+  if(data.day!==day) return null;
   return {day,text:data.text};
 }

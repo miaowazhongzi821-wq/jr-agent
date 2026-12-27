@@ -627,12 +627,15 @@ async function renderHome() {
             <a class="btn small" href="#/home?legacy=1">工作记录</a>
           </div>
         </div>
+        <section id="infHomeSummary" class="inf-shell-card" aria-labelledby="infDailyHeading">
+          <header class="inf-daily-head"><h2 id="infDailyHeading">昨天的成果</h2><time data-inf-day></time></header>
+          <p class="inf-daily-text" data-inf-daily role="status"></p>
+        </section>
         <div id="infPulseRoot"></div>
-        <div id="infHomeSummary"></div>
       </div>`;
+      window.InfShell?.mountHomeSummary($('#infHomeSummary'));
       window.InfPulse.mount($('#infPulseRoot'));
     }
-    if (window.InfShell) await window.InfShell.mountHomeSummary($('#infHomeSummary'), state.overview);
     return;
   }
   const fresh = state.route?.name !== 'home' || !$('.home');
@@ -6000,7 +6003,6 @@ function refreshSoon() {
     try {
       if (r.name === 'home') {
         if (r.legacy) await paintHome();
-        else if (window.InfShell) await window.InfShell.mountHomeSummary($('#infHomeSummary'));
       }
       else refreshSide().catch(() => {});
       if (r.workspacePanel) return; // The panel refreshes its own data, never replace it with the native tab.
