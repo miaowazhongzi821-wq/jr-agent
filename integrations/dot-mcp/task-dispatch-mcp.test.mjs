@@ -470,10 +470,18 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     assert.equal(row.shared_evidence[1].samples,18);
     assert.doesNotMatch(JSON.stringify(row),/私有说明|本机保留|local|private|dot-op|context|repo/);
   };
-  const find=items=>items.find(item=>item.id===task_id);
+  const find=items=>{
+    const row=items.find(item=>item.id===task_id);
+    assert.ok(row,`expected the same shared task ${task_id} in the authorized site queue`);
+    return row;
+  };
   assertPacket(find((await call(cDunManaged,'list_site_work',{my_turn:true})).tasks));
   assertPacket(find((await cDunManaged.callTool({name:'list_ops_work',arguments:{my_turn:true}})).structuredContent.task_queue));
-  for(const denied of [cRead,cHd,audit]) assert.equal('shared_evidence' in find((await call(denied,'list_site_work',{})).tasks),false);
+  // The same site has more than the default ten rows from prior exercises.
+  for(const denied of [cRead,cHd,audit]) {
+    const row=find((await call(denied,'list_site_work',{limit:20})).tasks);
+    assert.equal('shared_evidence' in row,false);
+  }
   const take={task_id,action:'claim',op_key:'take-typed'};
   const taken=await call(cDunManaged,'dispatch_followup',take);
   assertPacket(taken.task);assertPacket((await call(cDunManaged,'dispatch_followup',take)).task);
