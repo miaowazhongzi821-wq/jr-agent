@@ -79,7 +79,7 @@ test('上海昨天：按凭证而非目录归日，58+1、9+5、同片两平台�
   assert.match(digest.text,/YouTube.*Pinterest.*处理中/);
   assert.match(digest.text,/garden\.org[^。；]*插画/);
   assert.match(digest.text,/tea\.org[^。；]*12 页[^。；]*卡/);
-  assert.match(digest.text,/fruit\.org[^。；]*模板[^。；]*导出/);
+  assert.match(digest.text,/fruit\.org 上线了新模板页，图片导出已验证可用/);
   assert.match(digest.text,/work[^。；]*任务误锁/);
   assert.doesNotMatch(digest.text,/复检转正|设备保存|下载成功/);
   assert.doesNotMatch(digest.text,/leaf\.org|T-\d|abc@|用户|C:|指令|queue77/);

@@ -52,8 +52,10 @@ function describeRelease(v) {
   if(v.action==='published') return `${v.site} 发布了新版本`;
   const tags=v.action.split('+');
   const pages=tags.find(s=>s.startsWith('launch_'))?.slice(7);
-  const labels=tags.map(k=>features[k]).filter(Boolean).join('和');
-  return pages ? `${v.site} 首次上线 ${pages} 页`+(labels?'，包括'+labels:'') : `${v.site} 上线了${labels}`;
+  const labels=tags.filter(k=>k!=='export').map(k=>features[k]).filter(Boolean).join('和');
+  const change=pages ? `首次上线 ${pages} 页`+(labels?'，包括'+labels:'') : labels?'上线了'+labels:'';
+  const verified=tags.includes('export')?'图片导出已验证可用':'';
+  return `${v.site} ${[change,verified].filter(Boolean).join('，')}`;
 }
 export function validFact(v, day) {
   if (!v || Object.keys(v).length !== fields.length || !fields.every(k=>typeof v[k] === 'string') ||
