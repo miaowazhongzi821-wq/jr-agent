@@ -13,7 +13,7 @@ import { goalOfTask, goalSection, pickRules, rulesSection } from './focus.mjs';
 import { projectFolders, projectNames, readSettings } from './projects.mjs';
 import { redact } from './redact.mjs';
 import { addEntry, capturedDate, parse, readEntry, serialize, taskState, updateEntry, writeAtomic } from './store.mjs';
-import { ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
+import { AGENT_ASSIGNEES, ASSIGNEES, DOT_PUBLISH_REVIEWER, ESCALATION_ACTOR, MUSE_PUBLISHERS, MAX_HANDOFFS, MAX_REVIEW_RETURNS, WAIT_KINDS, REVIEW_POLICIES, buildDispatch, canConvertLegacyOwnerProposalToPeer, normalizeCheckAt, isValidAssignee, isAgentAssignee, isActualPublishTask, isOwnerMajorDecisionTask, isOwnerOperationTask, defaultReviewerFor, computeReviewId, resolveReviewPolicy } from './task-dispatch.mjs';
 
 export const KINDS = ['do', 'check', 'research', 'decide'];
 export const EXECUTORS = ['agent', 'human', 'either'];
@@ -25,7 +25,7 @@ export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有�
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
 const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id',
-  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
+  'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'handoff_history', 'review_history', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
 
@@ -375,13 +375,13 @@ export function finishTask(id, { evidence, by = '我', record = true, now = new 
 /** agent 做完了，但要用户验收：记一条记录，卡挂“可能已完成”，用户在待办页点“确认做完了”才关 */
 export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) {
   const ev = String(evidence || '').trim();
-  if (ev.length < 4) throw bad('要带证据才能交验收：--evidence "提交号 / 线上地址 / 要用户看哪里"');
+  if (ev.length < 4) throw bad('要带证据才能交验收：--evidence "提交号 / 线上地址 / 核查要点"');
   const t0 = readTask(id);
   if (['done', 'dropped', 'proposed'].includes(t0.status)) throw bad(t0.status === 'proposed' ? '这件还在等批（用户或 agent 都可批）' : '这张卡已经关了');
   if (taskState(t0, now) === 'claimed' && t0.claimed_by !== by) throw bad(`${t0.claimed_by} 领着这件，${hm(t0.claim_until)} 前让它交`, 409);
   const source = ['codex', 'claude', 'grok'].includes(by) ? by : 'cli';
   const out = addEntry({
-    text: `${t0.id} 做好了，等用户验收：${t0.title}\n证据：${ev}`,
+    text: `${t0.id} 已提交证据，等独立验收：${t0.title}\n证据：${ev}`,
     source,
     key: `task-review:${t0.id}:${ev}`,
     preset: { title: `交验收 ${t0.id} ${t0.title}`.slice(0, 60), type: '记录', project: t0.project, summary: null },
@@ -389,6 +389,7 @@ export function reviewTask(id, { evidence, by = '我', now = new Date() } = {}) 
   });
   return updateTask(id, (t) => {
     t.maybe_done = { evidence: ev.slice(0, 1000), entry_id: out.id, quote_found: true, at: localIso(now), by };
+    t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
     t.sources = [...new Set([...t.sources, out.id])];
     if (t.status === 'claimed') t.status = 'open';
     delete t.claimed_by;
@@ -612,7 +613,6 @@ export function recordReplyEvent(id, { evidence, by = '我', now = new Date() } 
       delete t.blocked_reason;
     }
     t.wait_kind = 'reply';
-    if (t.blocked_by === 'owner') delete t.blocked_by;
   }, { by, what: `收到回复：${ev.slice(0, 160)}`, now });
 }
 
@@ -622,6 +622,28 @@ function recordDispatchOp(t, opKey, payloadHash, { at = null, claimDigest: cidDi
   const prev = Array.isArray(t.dispatch_ops) ? t.dispatch_ops : [];
   const entry = { key: opKey, hash: payloadHash, at: at || null, ...(cidDigest ? { claim_digest: cidDigest } : {}) };
   t.dispatch_ops = [...prev.filter((x) => x && x.key !== opKey), entry].slice(-40);
+}
+
+// 在任务文件锁内追加；同一操作重试不会再次入账。发布评审与交付验收分别计数。
+function recordReview(t, action, actor, now, reason, submission = null, reviewId = null) {
+  const history = Array.isArray(t.review_history) ? t.review_history : [];
+  // 旧版只存最后一次审批。第一次写新结论时保留它，纯读不补写。
+  if (!history.length && t.review_decision) history.push({
+    action: t.review_decision, by: t.reviewed_by, at: t.reviewed_at, reason: t.review_reason,
+  });
+  const event = {
+    action, by: actor, at: localIso(now), reason,
+    ...(submission ? { review_id: reviewId, submitted_by: submission.by, evidence: submission.evidence } : {}),
+    ...(submission?.revision ? { revision: submission.revision } : {}),
+    ...(t.escalation?.active ? { escalation: t.escalation } : {}),
+  };
+  t.review_history = [...history, event];
+  if (action !== 'return' && action !== 'return_publish') return;
+  if (t.review_history.length >= MAX_REVIEW_RETURNS && t.review_history.slice(-MAX_REVIEW_RETURNS).every(r => r.action === action)) {
+    t.status = 'blocked';
+    t.blocked_reason = `连续 ${MAX_REVIEW_RETURNS} 次退回，暂停补证，未完成：${reason}`;
+    t.next_action = `${t.blocked_reason}；继续其他工作`.slice(0, 300);
+  }
 }
 
 /**
@@ -645,6 +667,7 @@ export function dispatchTask(id, action, {
   revision = null,
   isAdmin = false,
   scopeGuard = null,
+  knownAgent = key => AGENT_ASSIGNEES.has(key),
   now = new Date(),
 } = {}) {
   const act = String(action || '').trim();
@@ -776,7 +799,7 @@ export function dispatchTask(id, action, {
         if (!isAdmin && executorWho === who) {
           throw bad('执行人不能升级自己的验收单，请由独立验收人操作', 403);
         }
-        if (!isAdmin && d.reviewer && d.reviewer !== who) {
+        if (!isAdmin && d.reviewer !== who) {
           throw bad(`该验收单指派给 ${d.reviewer}，${who} 无权升级`, 403);
         }
         t.escalation = {
@@ -817,6 +840,7 @@ export function dispatchTask(id, action, {
       }
       t.status = 'open';
       t.assignee = t.publish_review.by;
+      recordReview(t, act, who, now, note, t.publish_review, curRevId);
       t.publish_review = {
         ...t.publish_review,
         stage: act === 'approve_publish' ? 'approved' : 'returned',
@@ -840,7 +864,7 @@ export function dispatchTask(id, action, {
       if (!reviewId || !curRevId || reviewId !== curRevId) {
         throw bad('必须提供当前匹配的 review_id（验收单不存在或已刷新，拒绝过期结果）', 409);
       }
-      if (!isAdmin && d.reviewer && d.reviewer !== who) {
+      if (!isAdmin && d.reviewer !== who) {
         throw bad(`该验收单指派给 ${d.reviewer}，${who} 无权执行 ${act}`, 403);
       }
       if (act === 'accept') {
@@ -850,6 +874,7 @@ export function dispatchTask(id, action, {
         t.done_at = localIso(now);
         t.done_by = who;
         t.evidence = `${t.maybe_done.evidence} | 独立验收(${who}): ${ev}`.slice(0, 1200);
+        recordReview(t, act, who, now, ev, t.maybe_done, curRevId);
         t.review_decision = 'approve';
         t.reviewed_by = who;
         t.reviewed_at = localIso(now);
@@ -867,11 +892,12 @@ export function dispatchTask(id, action, {
       const why = line(reason || evidence, 500);
       if (!why || why.length < 4) throw bad('return 需要提供至少 4 字退回理由 reason');
       t.status = 'open';
+      recordReview(t, act, who, now, why, t.maybe_done, curRevId);
       t.review_decision = 'reject';
       t.reviewed_by = who;
       t.reviewed_at = localIso(now);
       t.review_reason = why;
-      t.next_action = `验收退回（${who}）：${why}`.slice(0, 300);
+      if (t.status !== 'blocked') t.next_action = `验收退回（${who}），按缺项补证后重新提交：${why}`.slice(0, 300);
       t.wait_kind = 'none';
       if (executorWho && isAgentAssignee(executorWho)) t.assignee = executorWho;
       delete t.maybe_done;
@@ -923,13 +949,17 @@ export function dispatchTask(id, action, {
         throw bad('发布评审流程已绑定原 Muse，不能通过 handoff 绕过 Dot 评审或变更发布人', 409);
       }
       const target = line(toAssignee, 40);
-      if (!target || !isValidAssignee(target) || target === who) {
-        throw bad('handoff 需要提供另一位有效的目标负责人 to_assignee');
+      if (!isAgentAssignee(target) || target === who || !knownAgent(target)) {
+        throw bad('handoff 需要提供另一位已注册的同伴作为目标 to_assignee');
       }
+      const history = Array.isArray(t.handoff_history) ? t.handoff_history : [];
+      if (history.length >= MAX_HANDOFFS) throw bad('移交次数已达上限；可补证、延期或记录阻塞', 409);
+      if (history.some(h => h.from === target || h.to === target)) throw bad('不允许回环移交', 409);
       const why = line(reason, 400);
       if (!why) throw bad('handoff 需要说明移交理由 reason');
       t.status = 'open';
       t.assignee = target;
+      t.handoff_history = [...history, { from: who, to: target, reason: why, at: localIso(now) }];
       t.next_action = `由 ${who} 移交：${why}`.slice(0, 300);
       delete t.claimed_by;
       delete t.claim_until;
@@ -1139,10 +1169,11 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
 // 审批记录：谁批的/打回的、什么时候、为什么。op 是 MCP 幂等标记（重试同 key 不重复批），页面不显示
 const REVIEW_KEYS = ['review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op'];
 function markReview(t, decision, { by, reason, op, now }) {
+  const why = String(reason || '').trim().slice(0, 500);
+  recordReview(t, decision, by, now, why);
   t.review_decision = decision;
   t.reviewed_by = by;
   t.reviewed_at = localIso(now);
-  const why = String(reason || '').trim().slice(0, 500);
   if (why) t.review_reason = why; else delete t.review_reason;
   if (op) t.review_op = op; else delete t.review_op;
 }
@@ -1153,8 +1184,8 @@ export function approveTask(id, { by = '我', reason, op, guard = null, now = ne
     if (typeof guard === 'function') guard(t);
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
     t.status = 'open';
-    delete t.escalation;
     markReview(t, 'approve', { by, reason, op, now });
+    delete t.escalation;
   }, { by, what: `批准了${reason ? `：${String(reason).slice(0, 200)}` : ''}`, now });
 }
 
@@ -1164,8 +1195,8 @@ export function rejectTask(id, { by = '我', reason, op, guard = null, now = new
     if (typeof guard === 'function') guard(t);
     if (t.status !== 'proposed') throw bad('这张卡不是等批的');
     t.status = 'dropped';
-    delete t.escalation;
     markReview(t, 'reject', { by, reason, op, now });
+    delete t.escalation;
   }, { by, what: `打回，不做${reason ? `：${String(reason).slice(0, 200)}` : ''}`, now });
 }
 
@@ -1341,6 +1372,7 @@ export function applyTasks(entry, actions, { now = new Date(), text } = {}) {
       } else if (a.evidence) {
         updateTask(target.id, (t) => {
           t.maybe_done = { evidence: a.evidence, entry_id: entry.id, quote_found: found, at: localIso(now) };
+          t.review_id = `rev_${crypto.randomBytes(6).toString('hex')}`;
           t.sources = src;
         }, { by: '自动整理', what: `记录 ${entry.id} 可能说做完了，等确认`, now });
         out.maybe.push(target.id);

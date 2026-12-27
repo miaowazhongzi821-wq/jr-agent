@@ -79,6 +79,10 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   addProject({ name: 'IRMAA Calc' });
   addProject({ name: 'Example Tool' });
 
+  const { createLesson } = await import('../../src/lessons.mjs');
+  const scopeLesson = createLesson({ title: '核查索引', when: '核查索引', do: '检查归档样本', status: 'confirmed', projects: ['example.com'] });
+  createLesson({ title: '其他站经验', do: '其他站的证据', status: 'confirmed', projects: ['elsewhere.example'] });
+  createLesson({ title: '未确认', do: '候选不可见', projects: ['example.com'] });
   const hdTask = createTask({
     title: '核查 example.com 索引',
     project: 'Example Tool',
@@ -177,6 +181,15 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
   assert.equal(claimRes.isError, undefined, JSON.stringify(claimRes));
   const claimId = claimRes.structuredContent.claim_id;
   assert.match(claimId, /^clm_[a-f0-9]{12}$/);
+  assert.deepEqual(claimRes.structuredContent.playbook.map(x => x.id), [scopeLesson.id]);
+  const held = await cHd.callTool({ name: 'list_ops_work', arguments: { my_turn: true, task_limit: 1 } });
+  assert.equal(held.structuredContent.task_queue[0].id, hdTask.id);
+  assert.ok(held.structuredContent.task_queue[0].my_actions.includes('complete'));
+  assert.equal('claim_id' in held.structuredContent.task_queue[0], false);
+  for (const reader of [cMaster, cUnmapped, cRead]) {
+    const none = await reader.callTool({ name: 'list_ops_work', arguments: { my_turn: true } });
+    assert.equal(none.structuredContent.tasks_total, 0);
+  }
 
   // 列表不暴露 claim_id
   const opsList = await cHd.callTool({ name: 'list_ops_work', arguments: { assignee: 'huangdou' } });
@@ -280,6 +293,9 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     arguments: { site: 'example.com', task_id: dunTaskId, action: 'claim', op_key: 'dun-clm-1' },
   });
   assert.equal(dunClaim.isError, undefined, JSON.stringify(dunClaim));
+  assert.equal('playbook' in dunClaim.structuredContent, false);
+  const mine = await cDunManaged.callTool({ name: 'list_site_work', arguments: { site: 'example.com', my_turn: true, limit: 1 } });
+  assert.deepEqual(mine.structuredContent.tasks.map(t => t.id), [dunTaskId]);
   const dunCid = dunClaim.structuredContent.claim_id;
   const dunReview = await cDunManaged.callTool({
     name: 'dispatch_followup',
@@ -359,4 +375,19 @@ test('task-dispatch multi-token SDK workflow (strict principal.id binding + coex
     arguments: { site: 'example.com', task_id: noProposerTask.id, key: 'cust-no-proposer-1', reason: '来源不明应拒绝' },
   });
   assert.equal(unknownProposerApprove.isError, true);
+
+  // 只有审核权限也能独立验收；同站最早的一堆非本人工作不能挤占当前页。
+  const auditToken = createMcpToken({ name: '独立复核', agentKey: 'landun', transport: 'bearer', capabilities: ['tasks.read', 'tasks.approve'] }, { JOT_DATA: dir });
+  const audit = await connectClient(port, auditToken.token);
+  t.after(() => audit.close());
+  const inbox = await audit.callTool({ name: 'list_ops_work', arguments: { my_turn: true, task_limit: 1 } });
+  assert.equal(inbox.structuredContent.task_queue[0].id, hdTask.id);
+  assert.ok(inbox.structuredContent.task_queue[0].my_actions.includes('return'));
+  assert.equal(inbox.structuredContent.task_queue[0].actionable, false);
+  const claimOnly = await audit.callTool({ name: 'list_ops_work', arguments: { my_turn: true, actionable_only: true } });
+  assert.equal(claimOnly.structuredContent.tasks_total, 0);
+  const verdict = await audit.callTool({ name: 'dispatch_followup', arguments: { site: 'example.com', task_id: hdTask.id, action: 'return', review_id: inbox.structuredContent.task_queue[0].review_id, op_key: 'return-hd-1', reason: '补充核对页面时间和样本' } });
+  assert.equal(verdict.structuredContent.task.dispatch_state, 'ready');
+  const reclaimed = await cHd.callTool({ name: 'list_ops_work', arguments: { my_turn: true, actionable_only: true } });
+  assert.deepEqual(reclaimed.structuredContent.task_queue.map(t => t.id), [hdTask.id]);
 });

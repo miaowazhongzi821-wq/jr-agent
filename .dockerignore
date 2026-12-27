@@ -36,6 +36,8 @@
 !integrations/dot-mcp/package.json
 !integrations/dot-mcp/package-lock.json
 !integrations/dot-mcp/server.mjs
+!integrations/dot-mcp/task-turn.mjs
+!integrations/dot-mcp/mcp-policy.mjs
 !integrations/dot-mcp/snapshot.mjs
 !integrations/dot-mcp/*-read.mjs
 !integrations/dot-mcp/gfs-portfolio.mjs

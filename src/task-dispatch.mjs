@@ -63,6 +63,8 @@ export const WAIT_KIND_CN = {
   observe: '观察',
   manual: '阻塞',
 };
+export const MAX_HANDOFFS = 2;
+export const MAX_REVIEW_RETURNS = 2;
 export const DISPATCH_TAG_EXECUTE = 'agent_execute';
 export const DISPATCH_TAG_EXECUTE_CN = '见单即办';
 export const DISPATCH_TIME_ZONE = 'Asia/Shanghai';
@@ -490,7 +492,7 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
   const whoLabel = assigneeLabel || assigneeDisplayName(assigneeKey);
   if (t?.next_action) return cleanText(t.next_action, 300);
   if (state === 'proposed') return '等待批准后再指派执行';
-  if (state === 'maybe_done') return '等待人工核验完成证据并确认关闭';
+  if (state === 'maybe_done') return '由独立同伴核验当前版本证据';
   if (state === 'claimed') return `${t.claimed_by || whoLabel || 'agent'} 执行中`;
   if (state === 'done') return '已完成';
   if (state === 'dropped') return '已取消';
@@ -512,7 +514,7 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
 /**
  * 统一计算任务调度视图（页面 / CLI / MCP 共用）。
  * 规则铁律：
- * - proposed / claimed / maybe_done / blocked / done / dropped / owner / decide 一律 actionable=false，不打 agent_execute 标签。
+ * - 只有最终状态 ready 可领取；评审、验收、硬锁或已有租约一律不打 agent_execute 标签。
  * - 等数据/观察/等回复：未到 next_check_at 且无 reply_at 时 actionable=false；到期或收到回复后（且无其他阻塞）才 actionable=true。
  * - 只有非硬人工、明确路由给 agent 且当前可直接领取的卡才打 tag='agent_execute'（显示“见单即办”）。
  */
@@ -552,7 +554,6 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
 
   let state = 'open';
   let reason = '';
-  let actionable = false;
   let blockCode = null;
 
   if (t?.status === 'done') {
@@ -564,16 +565,16 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   } else if (t?.status === 'proposed') {
     state = 'proposed';
     reason = '待审批：批准后才会进入执行队列';
+  } else if (t?.status === 'blocked') {
+    state = 'blocked';
+    blockCode = 'blocked_status';
+    reason = cleanText(t?.blocked_reason, 260) || (delegatedFromOwner ? '已阻塞，由 Dun 跟进核查' : '已阻塞，需先解除原因');
   } else if (t?.maybe_done) {
     state = 'maybe_done';
     reason = '待验收：已交完成证据，等确认关闭';
   } else if (claimedActive) {
     state = 'claimed';
     reason = `${t.claimed_by || assigneeLabel} 执行中${t.claim_until ? `（租期至 ${formatBjTime(t.claim_until)}）` : ''}`;
-  } else if (t?.status === 'blocked') {
-    state = 'blocked';
-    blockCode = 'blocked_status';
-    reason = cleanText(t?.blocked_reason, 260) || (delegatedFromOwner ? '已阻塞，由 Dun 跟进核查' : '已阻塞，需先解除原因');
   } else if (rawAssignee === 'owner' && hardOwner) {
     state = 'manual';
     blockCode = t?.blocked_by === 'owner'
@@ -595,7 +596,6 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
       reason = '等回复：复查时间格式非法，请修正 next_check_at';
     } else if (checkDue && wait.nextCheckAt) {
       state = 'ready';
-      actionable = true;
       reason = `已过复查时间 ${formatBjTime(wait.nextCheckAt)}，可查是否收到回复`;
     } else {
       state = 'waiting_reply';
@@ -610,7 +610,6 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
   } else if (wait.kind === 'manual') {
     if (checkDue && wait.nextCheckAt && isAgentAssignee(assignee)) {
       state = 'ready';
-      actionable = true;
       reason = `已到约定复核时间 ${formatBjTime(wait.nextCheckAt)}，自动恢复可执行`;
     } else {
       state = 'manual';
@@ -639,7 +638,6 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
         : '原标手动且意图未明，由 Dun 跟进核实后再放行';
     } else {
       state = 'ready';
-      actionable = true;
       if (replyReceived && wait.kind === 'reply') {
         reason = `已收到回复（${formatBjTime(t.reply_at)}），可立即跟进`;
       } else if ((wait.kind === 'data' || wait.kind === 'observe') && wait.nextCheckAt) {
@@ -654,15 +652,12 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     }
   }
 
-  // 安全闸门：如果明确属于需要额外人工授权（blocked_by=owner），即使 assignee 写了跟进 agent 也不能直接下发
-  if (t?.blocked_by === 'owner' && !['done', 'dropped', 'proposed', 'maybe_done'].includes(state)) {
+  // 新加的人工锁优先于旧租约、交验和发布评审；只收紧调度视图，不迁改历史卡。
+  if (hardOwner && !isClosed && state !== 'proposed' && (t?.blocked_by === 'owner' || state === 'claimed' || state === 'maybe_done')) {
     state = 'manual';
-    actionable = false;
-    blockCode = 'explicit_owner_lock';
-    reason = cleanText(t?.blocked_reason || wait.event, 260) || `等站长完成本人操作/授权后由 ${assigneeLabel} 接手`;
+    blockCode = t?.blocked_by === 'owner' ? 'explicit_owner_lock' : (ownerOp ? 'owner_operation' : 'owner_major_decision');
+    reason = cleanText(t?.blocked_reason || wait.event, 260) || '授权边界未解除';
   }
-
-  const tag = actionable && isAgentAssignee(assignee) ? DISPATCH_TAG_EXECUTE : null;
   const proposer = resolveProposer(t, customLabels);
   const reviewPolicy = resolveReviewPolicy(t);
   const approvalPlan = resolveApprovalPlan(t, { proposer: proposer.key, ownerAssignee: assignee });
@@ -672,10 +667,11 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
 
   if (publishPending) {
     state = 'publish_review';
-    actionable = false;
     reason = `待 Dot 评审（版本 ${publishReview.revision || '未标'}）：通过后由 ${assigneeDisplayName(publishOwner, customLabels)} 发布`;
   }
 
+  const actionable = state === 'ready' && isAgentAssignee(assignee);
+  const tag = actionable ? DISPATCH_TAG_EXECUTE : null;
   const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
   const escalatedReview = state === 'maybe_done'
     && Boolean(t?.escalation && t.escalation.active && t.escalation.stage === 'maybe_done' && t.escalation.target === ESCALATION_ACTOR)
@@ -716,13 +712,15 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
         : ['approve_followup', 'reject_followup', 'escalate'];
     }
     if (state === 'publish_review') return ['approve_publish', 'return_publish'];
-    if (state === 'ready') return ['claim'];
+    if (actionable) return ['claim'];
     if (state === 'claimed') {
       if (publishRequired && publishStage !== 'published') {
         if (publishStage === 'approved') return ['record_publish', 'submit_for_review', 'block', 'defer', 'release'];
         return ['submit_for_review', 'block', 'defer', 'release'];
       }
-      return ['complete', 'review', 'block', 'defer', 'release', 'handoff'];
+      const actions = ['complete', 'review', 'block', 'defer', 'release'];
+      if ((t.handoff_history?.length || 0) < MAX_HANDOFFS) actions.push('handoff');
+      return actions;
     }
     if (state === 'maybe_done') {
       return (escalatedReview || agyReviewConflict) ? ['accept', 'return'] : ['accept', 'return', 'escalate'];
@@ -731,9 +729,11 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     if (state === 'waiting_reply' && isAgentAssignee(assignee) && !replyReceived) return ['signal_reply', 'schedule'];
     return [];
   })();
-  const nextAction = state === 'proposed'
+  const nextAction = hardOwner && state === 'manual'
+    ? '暂停在授权边界，跳过该项，继续其他获准工作；不以改派或验收代替授权'
+    : state === 'proposed'
     ? (approvalPlan.tier === 'owner'
-        ? `等待站长审批：${approvalPlan.reason}`
+        ? `暂停：${approvalPlan.reason}；跳过该项，继续其他获准工作`
         : `等待 ${effectiveAssigneeLabel} 审批${approvalPlan.alternates.length ? `（替补：${approvalPlan.alternates.map((k) => assigneeDisplayName(k, customLabels)).join('/')}）` : ''}`)
     : (state === 'publish_review'
         ? `等待 Dot 评审版本 ${publishReview?.revision || ''}（通过后由 ${assigneeDisplayName(publishOwner, customLabels)} 发布）`

@@ -1068,3 +1068,132 @@ test('v11 分析性付费对象/否定买链/条件后续提案不误锁站长�
 test.after(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+
+test('发布评审先确定最终状态再算领取标签；普通决策独立互批，硬锁仅暂停', () => {
+  const review = buildDispatch({
+    status: 'open', assignee: 'huangdou', wait_kind: 'none',
+    publish_review: { id: 'rev_000000000001', stage: 'pending', by: 'huangdou', revision: 'draft-1' },
+  });
+  assert.equal(review.state, 'publish_review');
+  assert.equal(review.tag, null);
+  assert.equal(review.actionable, false);
+  assert.equal(review.tag_label, null);
+  assert.deepEqual(review.allowed_actions, ['approve_publish', 'return_publish']);
+  const proposal = buildDispatch({ status: 'proposed', kind: 'decide', title: '选择复核样本', proposed_by: 'huangdou', assignee: 'dun' });
+  assert.equal(proposal.approval_tier, 'peer');
+  assert.equal(proposal.next_actor, 'landun');
+  assert.doesNotMatch(proposal.next_action, /站长/);
+  const locked = buildDispatch({ status: 'proposed', title: '付款', proposed_by: 'huangdou', assignee: 'landun' });
+  assert.equal(locked.approval_tier, 'owner');
+  assert.deepEqual(locked.allowed_actions, []);
+  assert.match(locked.next_action, /暂停|跳过/);
+});
+
+test('独立退回补证刷新验收版本、保留历史；连续两次退回暂停，重试不累计', () => {
+  const now = new Date('2026-12-26T05:00:00Z');
+  const t = createTask({ title: '核验样本', executor: 'agent', assignee: 'landun', proposed_by: 'dun', status: 'proposed', review_policy: 'release' });
+  approveTask(t.id, { by: 'huangdou', reason: '已核对原提案条件', now });
+  const submit = (n) => {
+    const claim = dispatchTask(t.id, 'claim', { actor: 'landun', opKey: `proof-claim-${n}`, now });
+    return dispatchTask(t.id, 'complete', { actor: 'landun', claimId: claim.dispatch.claim_id, opKey: `proof-send-${n}`, evidence: `核验样本第${n}版`, now });
+  };
+  const first = submit(1);
+  const returned = { actor: 'huangdou', opKey: 'proof-return-1', reviewId: first.dispatch.review_id, reason: '缺少小屏证据', now };
+  const back = dispatchTask(t.id, 'return', returned);
+  assert.equal(back.dispatch.state, 'ready');
+  assert.equal(back.dispatch.assignee, 'landun');
+  assert.equal(dispatchTask(t.id, 'return', returned).duplicate, true);
+  const second = submit(2);
+  assert.notEqual(first.dispatch.review_id, second.dispatch.review_id);
+  assert.throws(() => dispatchTask(t.id, 'accept', { ...returned, opKey: 'proof-accept-old', evidence: '验证旧证据' }), /review_id/);
+  const paused = dispatchTask(t.id, 'return', { ...returned, opKey: 'proof-return-2', reviewId: second.dispatch.review_id, reason: '仍缺少小屏证据' });
+  assert.equal(paused.task.status, 'blocked');
+  assert.equal(paused.dispatch.actionable, false);
+  assert.deepEqual(paused.dispatch.allowed_actions, []);
+  assert.match(paused.dispatch.next_action, /暂停/);
+  assert.equal(paused.task.done_at, undefined);
+  assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'landun', opKey: 'proof-again', now }), /不可领取/);
+  const history = readTask(t.id).review_history;
+  assert.deepEqual(history.map(r => r.action), ['approve', 'return', 'return']);
+  assert.equal(history[0].reason, '已核对原提案条件');
+  assert.equal(history[1].review_id, first.dispatch.review_id);
+  assert.equal(history[1].evidence, '核验样本第1版');
+  assert.equal(history[1].reason, '缺少小屏证据');
+  assert.equal(history[2].review_id, second.dispatch.review_id);
+});
+
+test('人工锁优先于活动租约和旧验收，收到回复不能解除人工锁', () => {
+  const now = new Date('2026-12-26T05:00:00Z');
+  const t = createTask({ title: '对照样本', executor: 'agent', assignee: 'huangdou', wait_kind: 'none' });
+  const claim = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'locked-claim', now });
+  setTask(t.id, { owner_required: true }, { now });
+  assert.deepEqual(taskDispatch(readTask(t.id), { now }).allowed_actions, []);
+  assert.throws(() => dispatchTask(t.id, 'complete', { actor: 'huangdou', claimId: claim.dispatch.claim_id, opKey: 'locked-report', evidence: '旧租约交付', now }));
+  const r = createTask({ title: '对照样本', executor: 'agent', assignee: 'landun', review_policy: 'release' });
+  const c = dispatchTask(r.id, 'claim', { actor: 'landun', opKey: 'late-lock-claim', now });
+  const review = dispatchTask(r.id, 'complete', { actor: 'landun', claimId: c.dispatch.claim_id, opKey: 'late-lock-submit', evidence: '本次对照样本', now });
+  setTask(r.id, { blocked_by: 'owner' }, { now });
+  assert.deepEqual(taskDispatch(readTask(r.id), { now }).allowed_actions, []);
+  assert.throws(() => dispatchTask(r.id, 'accept', { actor: 'huangdou', reviewId: review.dispatch.review_id, opKey: 'late-lock-accept', evidence: '旧版核查结果', now }));
+  const reply = recordReplyEvent(r.id, { evidence: '收到普通回复', now });
+  assert.equal(reply.blocked_by, 'owner');
+});
+
+test('仅允许有效租约有限移交给其他同伴；不转站长、不回环、不重放', () => {
+  const t = createTask({ title: '分析样本', executor: 'agent', assignee: 'dun', wait_kind: 'none' });
+  const claim = actor => dispatchTask(t.id, 'claim', { actor, opKey: `handoff-${actor}` }).dispatch.claim_id;
+  const transfer = (actor, claimId, toAssignee) => dispatchTask(t.id, 'handoff', {
+    actor, claimId, toAssignee, opKey: `move-${actor}-${toAssignee}`, reason: '交给更匹配的同伴',
+  });
+  const c1 = claim('dun');
+  assert.throws(() => transfer('dun', c1, 'owner'), /同伴|目标/);
+  assert.throws(() => transfer('dun', c1, 'agent_111111111111'), /已注册/);
+  const first = transfer('dun', c1, 'huangdou');
+  assert.equal(first.dispatch.assignee, 'huangdou');
+  assert.equal(transfer('dun', c1, 'huangdou').duplicate, true);
+  const c2 = claim('huangdou');
+  assert.throws(() => transfer('huangdou', c2, 'dun'), /回环/);
+  transfer('huangdou', c2, 'landun');
+  const c3 = claim('landun');
+  assert.equal(taskDispatch(readTask(t.id)).allowed_actions.includes('handoff'), false);
+  assert.throws(() => transfer('landun', c3, 'antigravity'), /上限/);
+  assert.equal(readTask(t.id).handoff_history.length, 2);
+  assert.equal(readTask(t.id).claimed_by, 'landun');
+});
+
+test('其他开工入口替换待验收证据后，旧 review_id 不能验收新证据', async () => {
+  const { reviewTask } = await import('../src/tasks.mjs');
+  const t = createTask({ title: '核实样本', executor: 'agent', assignee: 'huangdou', review_policy: 'release' });
+  const claim = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'replace-claim' });
+  const old = dispatchTask(t.id, 'complete', { actor: 'huangdou', claimId: claim.dispatch.claim_id, opKey: 'replace-submit', evidence: '提交首版样本' });
+  const latest = reviewTask(t.id, { by: 'huangdou', evidence: '改正后的完整样本' });
+  assert.notEqual(taskDispatch(latest).review_id, old.dispatch.review_id);
+  assert.throws(() => dispatchTask(t.id, 'accept', { actor: 'landun', reviewId: old.dispatch.review_id, opKey: 'accept-replaced', evidence: '核实旧版结果' }), /review_id/);
+});
+
+test('历史已批卡首次退回保存原审批人和理由；查看队列不迁改旧卡', async () => {
+  const { updateTask } = await import('../src/tasks.mjs');
+  const t = createTask({ title: '核对公开资料', executor: 'agent', assignee: 'dun', review_policy: 'release' });
+  updateTask(t.id, x => Object.assign(x, { review_decision: 'approve', reviewed_by: 'huangdou', reviewed_at: '2026-12-01T10:00:00Z', review_reason: '原始审批理由' }));
+  taskDispatch(readTask(t.id));
+  assert.equal(readTask(t.id).review_history, undefined);
+  const c = dispatchTask(t.id, 'claim', { actor: 'dun', opKey: 'legacy-review-claim' });
+  const sent = dispatchTask(t.id, 'complete', { actor: 'dun', claimId: c.dispatch.claim_id, opKey: 'legacy-review-send', evidence: '已有公开资料' });
+  const back = dispatchTask(t.id, 'return', { actor: 'landun', reviewId: sent.dispatch.review_id, opKey: 'legacy-review-return', reason: '补齐公开出处' });
+  assert.equal(back.task.review_history[0].by, 'huangdou');
+  assert.equal(back.task.review_history[0].reason, '原始审批理由');
+  assert.equal(back.task.review_history[1].by, 'landun');
+});
+
+test('连续两次发布退回暂停，历史保留版本；不放宽 Dot 或原 Muse 绑定', () => {
+  const t = createTask({ title: '正式发布文案', executor: 'agent', assignee: 'landun', publish_required: true });
+  for (const n of [1, 2]) {
+    const c = dispatchTask(t.id, 'claim', { actor: 'landun', opKey: `publish-bound-c${n}` });
+    const sent = dispatchTask(t.id, 'submit_for_review', { actor: 'landun', opKey: `publish-bound-s${n}`, revision: `v${n}`, claimId: c.dispatch.claim_id, evidence: '截屏和回滚点' });
+    const back = dispatchTask(t.id, 'return_publish', { actor: 'dun', opKey: `publish-bound-r${n}`, revision: `v${n}`, reviewId: sent.dispatch.publish_review_id, reason: '缺少公开出处' });
+    assert.equal(back.dispatch.state, n === 1 ? 'ready' : 'blocked');
+    assert.equal(back.dispatch.publish_owner, 'landun');
+  }
+  assert.deepEqual(readTask(t.id).review_history.map(r => r.revision), ['v1', 'v2']);
+});
