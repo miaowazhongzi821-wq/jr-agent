@@ -1225,7 +1225,7 @@ export function dispatchTask(id, action, {
       text: `${task.id} 已提交证据，等独立验收：${task.title}\n证据：${line(evidence, 900)}`,
       source: ['codex', 'claude', 'grok'].includes(who) ? who : 'cli',
       key: `task-dispatch-review:${task.id}:${key}`,
-      preset: { title: `交验收 ${task.id} ${task.title}`.slice(0, 60), type: '记录', project: task.project, summary: null },
+      preset: { title: `交验收 ${task.id} ${task.title}`.slice(0, 60), type: '记录', project: task.project, summary: null, dispatch_review_task: task.id },
       now,
     });
     updateTask(id, (x) => {

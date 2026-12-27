@@ -214,11 +214,13 @@ async function dayActivity(date) {
   return foldByProject(rows.map((r) => ({ ...r, short: shortProject(r.project), title: r.kind === 'git' ? commitLine(r.title) : r.title })));
 }
 
-async function calendarView(ym) {
+async function calendarView(ym, owner) {
   const { start, end } = gridRange(ym);
   const rows = await activityRange(start, end);
   const entries = index.all();
-  return { ym, start, end, totals: monthTotals({ rows, entries, ym }), days: buildDays({ rows, entries, tasks: index.allTasks(), sop: sopDays(start, end), start, end }) };
+  // Calendar folds completed tasks to plain strings; redact before losing ids.
+  const tasks=index.allTasks().map(t=>!owner && managedWebTask(t) ? {...t,title:'托管任务（登录后查看）'} : t);
+  return { ym, start, end, totals: monthTotals({ rows, entries, ym }), days: buildDays({ rows, entries, tasks, sop: sopDays(start, end), start, end }) };
 }
 
 async function loadRegisteredAgents() {
@@ -461,10 +463,34 @@ function managedWebTask(t) {
     || t.review_op || t.review_paused || t.defer_count || t.publish_review || t.publish_required || t.review_policy === 'release'
     || (t.site_ref?.domain && !(t.executor === 'human' && t.site_request_id)) || /\[dot-op:/i.test(t.context));
 }
+// Pre-marker review entries use a generator-specific envelope shared with the
+// legacy CLI. Require linkage to a *managed* card, not just a title or date.
+// sources survives accept/return and previous rounds, unlike maybe_done.
+function dispatchReviewEntry(e) {
+  if (!e) return false;
+  if (e.dispatch_review_task) return true;
+  if (!['cli','codex','claude','grok'].includes(e.source)) return false;
+  const taskId = /^(T-\d+) 已提交证据，等独立验收：[^\n]+\n证据：/.exec(e.text)?.[1];
+  if (!taskId) return false; // The owner may have renamed either the task or the entry.
+  const t = index.tasks.get(taskId);
+  return managedWebTask(t) && (t.maybe_done?.entry_id === e.id || t.sources?.includes(e.id));
+}
 function webProjection(req) {
   let owner;
   return (_key, row) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    if (typeof row.id === 'string' && /^\d{8}-\d{6}-[a-f\d]{4}$/.test(row.id)) {
+      // Day, recent, mentions and calendar hold projections without provenance.
+      if (dispatchReviewEntry(row) || dispatchReviewEntry(index.byId.get(row.id))) {
+        owner ??= ownerSession(req);
+        if (!owner) {
+          const { id, date, captured_at, type, status, todos }=row;
+          return { id, date, captured_at, type, status, todos, title:'托管验收记录（登录后查看）', text:'' };
+        }
+        const { dispatch_review_task, ...entry }=row;
+        return entry;
+      }
+    }
     if (typeof row.id === 'string' && /^L-\d+$/.test(row.id)) {
       const { delivery_keys, review_op, ...lesson } = row;
       return lesson;
@@ -657,10 +683,10 @@ const routes = [
       .map((t) => ({ id: t.id, text: t.title, done_at: t.done_at, done_by: t.done_by || null, entry_id: t.sources.at(-1) || null }));
     return { date, entries: index.onDate(date).map(slim), due, done_todos: doneTodos };
   }],
-  ['GET', /^\/api\/calendar$/, ({ q }) => {
+  ['GET', /^\/api\/calendar$/, ({ q, req }) => {
     const ym = q.get('ym') || localDate().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(ym)) throw Object.assign(new Error('bad ym'), { status: 400 });
-    return calendarView(ym);
+    return calendarView(ym, ownerSession(req));
   }],
   ['GET', /^\/api\/calendar\/projects$/, ({ q }) => {
     const ym = q.get('ym') || localDate().slice(0, 7);
@@ -1011,9 +1037,10 @@ const routes = [
     return t;
   }],
   // 经验卡：页面上过目。确认、划掉、标过时、放回候选，或者改几个字。都记成“我”做的
-  ['GET', /^\/api\/lessons$/, () => {
+  ['GET', /^\/api\/lessons$/, ({ req }) => {
     const list = listLessons();
-    const title = new Map(index.all().map((e) => [e.id, e.title || firstLine(e.text)]));
+    const owner=ownerSession(req);
+    const title = new Map(index.all().map((e) => [e.id, !owner && dispatchReviewEntry(e) ? null : e.title || firstLine(e.text)]));
     return {
       lessons: list.map(({ log: history, ...l }) => ({ ...l, source_titles: l.sources.map((s) => title.get(s) || null), last: history.at(-1) || null })),
       counts: lessonCounts(list),

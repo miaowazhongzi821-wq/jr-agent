@@ -222,3 +222,63 @@ for(const mode of ['local','demo','owner']) test(`任务 Web 投影 ${mode}：�
   const after=T.readTask(id);
   for(const key of ['claim_id','context','dispatch_ops','review_op','review_history','publish_review','shared_evidence']) assert.deepEqual(after[key],orig[key]);
 });
+
+for(const mode of ['local','demo','owner']) test(`托管交验记录 ${mode}：正文、标题、历史退回和通过后不从条目或列表外泄`,{timeout:20000},async t=>{
+  const {addEntry,readEntry,updateEntry}=await import('../src/store.mjs');
+  const owner=mode==='owner';
+  const day='2030-01-08',at=new Date(day+'T04:00:00Z');
+  const handwritten=addEntry({text:`手写正文 ${mode}`,preset:{title:'手写标题',type:'记录'},now:at});
+  const ordinary=T.createTask({title:`本地验收 ${mode}`,executor:'agent'},{now:at});
+  const localId=T.reviewTask(ordinary.id,{by:'codex',evidence:'本地交验照常可见',now:at}).maybe_done.entry_id;
+  const ids=[],taskIds=[];
+  for(const [action,verdict] of [['review',null],['complete','return'],['record_publish','accept']]) {
+    const published=action==='record_publish';
+    const {id}=create({title:`private-dispatch-title ${action} ${mode}`,sources:[handwritten.id],publish_required:published,due:day});
+    const step=(action,opts={})=>T.dispatchTask(id,action,{actor:'landun',opKey:`op-${action}`,now:at,...opts});
+    let claimId=step('claim').dispatch.claim_id;
+    const pre={};
+    if(published) {
+      pre.revision='v77';
+      pre.reviewId=step('submit_for_review',{claimId,...pre,evidence:'版本和回滚点已核对'}).dispatch.publish_review_id;
+      step('approve_publish',{...pre,actor:'dun',evidence:'确认草稿版本'});
+      claimId=step('claim',{opKey:'reclaim-after-publish'}).dispatch.claim_id;
+    }
+    const report=step(action,{...pre,claimId,evidence:`test-private-proof ${action}`});
+    const entryId=report.task.maybe_done.entry_id;
+    assert.ok(entryId);ids.push(entryId);taskIds.push(id);
+    if(verdict) {
+      step(verdict,{actor:report.dispatch.reviewer,reviewId:report.dispatch.review_id,reason:'需要独立补证',evidence:'检查结果符合预期'});
+      const task=T.readTask(id);
+      assert.ok(!task.maybe_done && task.sources.includes(entryId));
+      // Simulate pre-marker data, then rename the card to ensure association is by id.
+      updateEntry(entryId,{dispatch_review_task:undefined,...(verdict==='return'?{title:'已改名的交验记录'}:{})});
+      T.updateTask(id,row=>{row.title=`已改名 ${action}`;});
+    }
+    assert.match(readEntry(entryId).text,/test-private-proof/);
+  }
+  const {get,login}=await webFixture(t,{loginEnabled:mode!=='local',demo:mode==='demo'});
+  if(owner) {assert.equal((await get(`entry/${ids[0]}`)).status,401);await login();}
+  const read=async path=>{
+    const response=await get(path);assert.equal(response.status,200,path);
+    const result=await response.json();
+    const all=JSON.stringify(result);
+    if(!owner) assert.doesNotMatch(all,/private-dispatch-title|test-private-proof/,path);
+    assert.doesNotMatch(all,/dispatch_review_task|dispatch_ops|shared_evidence/,path);
+    return result;
+  };
+  for(const id of ids) {
+    const entry=await read(`entry/${id}`);assert.equal(entry.id,id);
+    if(owner){assert.match(entry.text,/test-private-proof/);assert.equal(entry.title,readEntry(id).title);}
+  }
+  assert.equal((await read(`entry/${handwritten.id}`)).text,`手写正文 ${mode}`);
+  assert.match((await read(`entry/${localId}`)).text,/本地交验照常可见/);
+  for(const rows of [(await read(`day?date=${day}`)).entries,(await read('recent?limit=50')).entries,
+    (await read('month?ym=2030-01')).days[day].entries,(await read('search')).entries]) {
+    for(const id of ids)assert.ok(rows.some(r=>r.id===id),`missing entry ${id}`);
+    assert.equal(rows.find(r=>r.id===handwritten.id).title,'手写标题');
+  }
+  await read('overview');await read('mention?q=private-dispatch-title');
+  const calendar=await read('calendar?ym=2030-01');
+  assert.ok(calendar.days[day].notes.some(note=>note.id===ids[0]));
+  assert.equal(readEntry(ids[0]).dispatch_review_task,taskIds[0]);
+});

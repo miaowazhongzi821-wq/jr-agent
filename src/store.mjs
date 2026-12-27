@@ -124,6 +124,8 @@ export function addEntry({ text = '', images = [], source = 'web', key, eventDat
     project: preset?.project ?? null,
     tags: preset?.tags ?? [],
     summary: preset?.summary ?? null,
+    // Set only by the trusted dispatch writer, in the same write as the body.
+    ...(/^T-\d+$/.test(preset?.dispatch_review_task) ? { dispatch_review_task: preset.dispatch_review_task } : {}),
     images: saved.map((s) => s.rel),
     ocr: null,
     sensitive: hits > 0,
