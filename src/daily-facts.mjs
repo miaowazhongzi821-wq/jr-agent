@@ -78,6 +78,15 @@ export function sampleReceipt(value) {
   const text=String(value ?? '').normalize('NFKC').replace(/\p{Cf}/gu,'');
   return /模拟|演示|演练|预演|测试|示例|样例|示范|举例|假设|假如|假想|虚构|虚拟回执|转述|据说|据称|传闻|听说|转引|仅供参考|仅作参考|非真实|并非真实|仿真|沙盒|\b(?:dry[ -]?run|simulat(?:ion|ed)|mock|fictional|demo|example|test(?:ing)?|rehearsal|unconfirmed|unverified)\b(?!\.\w)/iu.test(text);
 }
+// Older verified receipts have no environment metadata. Once present, every
+// explicit indicator must agree on production; unknown values are not proof.
+const nonProductionFlags=['dryRun','dry_run','preview','isPreview','is_preview','simulated','simulation','mock','isExample','is_example','test','isTest','is_test','testMode','test_mode','sandbox'];
+export function productionReceipt(row) {
+  if(nonProductionFlags.some(k=>Object.hasOwn(row,k) && row[k]!==false)) return false;
+  if(['production','isProduction','is_production'].some(k=>Object.hasOwn(row,k) && row[k]!==true)) return false;
+  return ['mode','environment','env'].every(k=>!Object.hasOwn(row,k) || (typeof row[k]==='string' &&
+    /^(?:prod(?:uction)?|live|real|actual|publish(?:ed)?|release|生产|正式|正式发布|线上)$/i.test(row[k].trim())));
+}
 export function disputedRelease(value) {
   const event=String(value ?? '').normalize('NFKC').replace(/\p{Cf}/gu,'')
     .replace(/零未发布草稿|无剩余草稿差异|待发布改动为?\s*0(?!\d)/g,'');
@@ -142,11 +151,13 @@ export function opsFacts({day, entries=[], sites=[]}) {
     if(e.kind==='release' && (typeof occurredAt!=='string' || !instant.test(occurredAt) || Date.parse(occurredAt)>Date.parse(recorded))) { partial=true;continue; }
     if(!eventDay(recorded) || !eventDay(occurredAt) || Date.parse(occurredAt)>Date.parse(recorded)+60000) {partial=true;continue;}
     if(eventDay(occurredAt)!==day) continue;
+    if((e.kind==='release' || /^vid-pub-/.test(e.key)) && !productionReceipt(e)) {partial=true;continue;}
     const urls=e.urls.map(publicUrl).filter(Boolean);
     const ref=fingerprint(JSON.stringify([e.kind,e.key,urls]));
     if(e.kind==='release' && e.key===`release-v${e.releaseVersion}` && Number.isSafeInteger(e.releaseVersion) && e.releaseVersion>0 && urls.some(u=>u.host===site) && !disputedRelease(`${e.title ?? ''}\n${text}`)) {
       facts.push(fact(occurredAt,'release',site,`v${e.releaseVersion}`,'published',ref));
     } else if(e.kind==='backlink' && /^backlink-/.test(e.key) && !/recheck|existing|review/i.test(e.key) && !/复检|已有|复查|日报/.test(e.title)) {
+      if(!productionReceipt(e) || sampleReceipt(e.title) || sampleReceipt(text)) {partial=true;continue;}
       const submit=urls.find(u=>u.host!==site && /^\/(?:submit|add)(?:\/|$)/.test(u.path));
       if(submit && urls.some(u=>u.host===site) && /提交.{0,30}队列/.test(text) && /(?:^|[，,；;。\s])确认\s*(?:THANKS )?YOUR (?:GAME|SITE|TOOL) IS IN THE QUEUE\b/i.test(text) && !/未提交|未收到|未确认|不确定|不成功|失败|待提交|模拟|无回执/.test(text)) {
         facts.push(fact(occurredAt,'submitted',site,fingerprint(submit.host),'queued',ref));

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { batchHash, disputedRelease, eventDay, fact, fingerprint, knownFeature, publicUrl, publishedAction, sampleReceipt, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
+import { batchHash, disputedRelease, eventDay, fact, fingerprint, knownFeature, productionReceipt, publicUrl, publishedAction, sampleReceipt, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
 
 const invalid = () => {throw Error('Invalid daily source or request.');};
 function dir(path) {
@@ -82,8 +82,7 @@ function releaseReceipt(site,name,raw) {
     const r=JSON.parse(raw.replace(/^\uFEFF/,''));
     const at=r.publishedAt ?? r.published_at;
     const version=r.publishedVersion ?? r.published_version;
-    if (r.dryRun || r.dry_run || r.simulated || r.mock || r.preview || r.isExample ||
-        [r.mode,r.environment,r.note,r.notes,r.title,r.summary].some(disputedRelease) ||
+    if (!productionReceipt(r) || [r.note,r.notes,r.title,r.summary].some(disputedRelease) ||
         r.domain!==site || publicUrl(r.url)?.host!==site || !eventDay(at) ||
         !Number.isSafeInteger(version) || version<1 || version!==(r.liveVersion ?? r.live_version) ||
         (r.domainReady ?? r.domain_ready)!==true || r.status!=='published') return;

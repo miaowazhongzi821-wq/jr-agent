@@ -522,3 +522,33 @@ test('结构化版本和回执时间不能替明示模拟的记录背书',async 
     assert.equal(result.coverage,'partial');
   }
 });
+
+test('结构化环境和模式必须指向生产，预览、沙盒及未知环境都降级',async t=>{
+  const cfg=makeLocal(t);
+  const file=join(cfg.seoRoot,'reports/sites/leaf.org',day+'-work','release.json');
+  const release={domain:'leaf.org',url:'https://leaf.org/',publishedAt:day+'T09:00:00Z',publishedVersion:2,liveVersion:2,status:'published',domainReady:true};
+  const ops={...receipts()[0],kind:'release',key:'release-v2',releaseVersion:2,summary:'线上版本已确认',releaseCreatedAt:day+'T01:00:00Z',createdAt:day+'T08:00:00Z'};
+  for(const mode of [{mode:'preview'},{mode:'dry_run'},{environment:'staging'},{environment:'SANDBOX'},{environment:'unknown'},
+    {mode:'production',environment:'dev'},{isPreview:true},{is_test:true},{environment:'prod',mode:'live'}]) {
+    const production=mode.environment==='prod' && mode.mode==='live';
+    writeFileSync(file,JSON.stringify({...release,...mode}));
+    const local=await collectDailyFacts(cfg);
+    const ledger=opsFacts({day,sites,entries:[{...ops,...mode}]});
+    for(const [source,site] of [[local,'leaf.org'],[ledger,'garden.org']]) {
+      assert.equal(source.facts.some(f=>f.kind==='release' && f.site===site),production,JSON.stringify(mode));
+      if(!production) assert.equal(source.coverage,'partial');
+    }
+  }
+});
+
+test('明确为样例或非生产的运营提交和视频不计成果，正常入队仍可计入',()=>{
+  const [submission,video]=receipts();
+  const check=e=>opsFacts({day,sites,entries:[e]});
+  for(const row of [submission,video]) {
+    for(const extra of [{title:`演练：${row.title}`},{summary:row.summary+' 备注：仅为示例'},{environment:'staging'},{mode:'dry_run'}]) {
+      const out=check({...row,...extra});
+      assert.equal(out.facts.length,0,JSON.stringify(extra));assert.equal(out.coverage,'partial');
+    }
+    assert.equal(check({...row,environment:'production',dryRun:false}).facts.length,1);
+  }
+});
