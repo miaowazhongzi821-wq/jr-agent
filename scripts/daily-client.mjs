@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { batchHash, eventDay, fact, fingerprint, publicUrl, publishedAction, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
+import { batchHash, eventDay, fact, fingerprint, knownFeature, publicUrl, publishedAction, scopeHash, validDay, validDomain, validFact, validProject, yesterday } from '../src/daily-facts.mjs';
 
 const invalid = () => {throw Error('Invalid daily source or request.');};
 function dir(path) {
@@ -24,10 +24,14 @@ function backlinks(root, day, allowed, add, miss) {
   const submitted=read(join(ledger,'02-submissions.md'));
   const immediate=new Set();
   let submittedCount=0,liveCount=0;
-  if(!rows(submitted).some(r=>r[8]==='submitted_at' && r[10]==='evidence_path')) miss();
-  for(const r of rows(submitted)) {
-    if(r.length!==11 || (r[8]?.includes(day) && !ledgerDate(r[8]))) {miss();continue;}
-    if(ledgerDate(r[8])!==day) continue;
+  const submissions=rows(submitted);
+  const header=r=>r.length===11 && r[0]==='target_site' && r[8]==='submitted_at' && r[10]==='evidence_path';
+  if(!submissions.some(header)) miss();
+  for(const r of submissions) {
+    if(header(r) || (r.length===11 && r.every(v=>/^:?-{3,}:?$/.test(v)))) continue;
+    const submittedAt=ledgerDate(r[8]);
+    if(r.length!==11 || !validDay(submittedAt)) {miss();continue;}
+    if(submittedAt!==day) continue;
     const [site,source,target,listing,direct]=r;
     if(!allowed.has(site) || !validDomain(source) || publicUrl(target)?.host!==site || !['已上线','待审核'].includes(r[7])) {miss();continue;}
     const name=`${site}__${source}.png`;
@@ -75,7 +79,7 @@ function releaseReceipt(site,name,raw) {
     if (r.domain!==site || publicUrl(r.url)?.host!==site || !eventDay(at) ||
         !Number.isSafeInteger(version) || version<1 || version!==(r.liveVersion ?? r.live_version) ||
         (r.domainReady ?? r.domain_ready)!==true || r.status!=='published') return;
-    const tags=Array.isArray(r.publishedFeatures)?[...r.publishedFeatures]:[];
+    const tags=Array.isArray(r.publishedFeatures)?r.publishedFeatures.filter(knownFeature):[];
     if(r.firstLaunch===true && Number.isSafeInteger(r.pageCount)) tags.unshift('launch_'+r.pageCount);
     return {at,version,action:publishedAction(tags)};
   }
@@ -94,7 +98,12 @@ function releaseReceipt(site,name,raw) {
       const tags=[];
       const post=text.split(`## v${transition} 发布后复核`)[1]?.split(/\n## /)[0] ?? '';
       if(/含新增模板页/.test(line) && /新模板页[^。\n]*HTTP 200/.test(post) && /模板页渲染 [1-9]\d* 张样卡/.test(post)) tags.push('templates');
-      if(/快捷导出/.test(post) && /实际图像解码为 [1-9]\d*×[1-9]\d*/.test(post)) tags.push('export');
+      // A decoded preview or a download attempt is not a generation result.
+      // Require the action and the actual image dimensions in the same clause.
+      const generation=post.split(/[\n。；，]/).map(s=>s.trim()).filter(s=>/快捷(?:生成|导出)/.test(s));
+      const decoded=s=>/^(?:模板页)?快捷生成后实际图像解码为 [1-9]\d*×[1-9]\d*$/.test(s);
+      const control=s=>/^快捷导出(?:可打开|分别为 [a-z]+(?: \/ [a-z]+)*)$/.test(s);
+      if(generation.some(decoded) && generation.every(s=>decoded(s) || control(s))) tags.push('export');
       if(header && /新增素材（已上传至主站/.test(text) && /^\s*- (?:首页明信片[^\n]*；)?编辑器新增[^，。；\n]{0,16}插画/m.test(text)) tags.push('illustrations');
       return {at,version:transition,action:publishedAction(tags)};
     }

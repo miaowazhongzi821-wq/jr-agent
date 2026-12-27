@@ -51,7 +51,7 @@ function makeLocal(t) {
   const file = (i,name,text) => writeFileSync(join(root,'sites',domains[i],day+'-work',name),text);
   file(0,'RELEASE.md',`# 发布记录（${day}）\n- **主站 (garden.org)**：v3 → v4（零未发布草稿，check 通过）。\n- 新增素材（已上传至主站）：\n  - 编辑器新增两套花朵插画。`);
   file(1,'launch.md',`# 首次发布与验收\n[正式首页](https://tea.org/) · ${day} 23:30（北京时间） · 英文 12 页，版本 v1，待发布改动 0。release abc123。\n- 引擎复检 12/12、0 错误。\n- 浏览器抽查：主域 HTTPS 返回 200；个人卡 PNG 已触发下载。`);
-  file(2,'acceptance.md',`${day} 14:22（北京时间）确认发布后，v8 → v9；引擎确认无剩余草稿差异。发布后 [地图](https://fruit.org/sitemap.xml) HTTP 200，含新增模板页。\n## v9 发布后复核\n新模板页为 HTTP 200；快捷导出可打开，模板页渲染 3 张样卡。实际图像解码为 600×600。尚不能确认设备保存。`);
+  file(2,'acceptance.md',`${day} 14:22（北京时间）确认发布后，v8 → v9；引擎确认无剩余草稿差异。发布后 [地图](https://fruit.org/sitemap.xml) HTTP 200，含新增模板页。\n## v9 发布后复核\n新模板页为 HTTP 200；快捷导出可打开，模板页渲染 3 张样卡。模板页快捷生成后实际图像解码为 600×600；下载捕获超时，尚不能确认设备保存。`);
   file(3,'README.md','2025 年 2 月 4 日 00:01（北京时间），[站点](https://leaf.org/) 已从 v4 发布到 v5，发布后复查线上版本为 5，待发布改动为 0。');
   file(3,'release.json', JSON.stringify({url:'https://leaf.org/', checked_utc:'2025-02-03T16:00:01Z',live_version:5,published_version:5}));
   const git = (...args) => execFileSync('git',args,{cwd:seoRoot,env:{...process.env,GIT_AUTHOR_DATE:'2024-01-01T00:00:00Z',GIT_COMMITTER_DATE:`${day}T15:59:59Z`}});
@@ -79,7 +79,7 @@ test('上海昨天：按凭证而非目录归日，58+1、9+5、同片两平台�
   assert.match(digest.text,/YouTube.*Pinterest.*处理中/);
   assert.match(digest.text,/garden\.org[^。；]*插画/);
   assert.match(digest.text,/tea\.org[^。；]*12 页[^。；]*卡/);
-  assert.match(digest.text,/fruit\.org 上线了新模板页，图片导出已验证可用/);
+  assert.match(digest.text,/fruit\.org 上线了新模板页，已验证能生成图片/);
   assert.match(digest.text,/work[^。；]*任务误锁/);
   assert.doesNotMatch(digest.text,/复检转正|设备保存|下载成功/);
   assert.doesNotMatch(digest.text,/leaf\.org|T-\d|abc@|用户|C:|指令|queue77/);
@@ -139,6 +139,61 @@ test('时间、审核及处理中措辞必须有确定的原始证据',()=>{
   assert.equal(extract({...nextDay,summary:`${day} 15:30 UTC ${q.summary}`}).facts.length,1);
   assert.equal(extract({...q,createdAt:'2025-02-01T10:10:00Z',occurredAt:day+'T09:30:00Z'}).facts.length,1);
   assert.equal(extract({...q,occurredAt:day+'T17:00:00Z'}).facts.length,0);
+});
+
+test('仅接受公开回执中独立的当前可播结论，不能拿未来或草稿状态充数',()=>{
+  const [,v]=receipts();
+  const result=suffix=>opsFacts({day,sites,entries:[{...v,summary:`视频发布 queue77 YouTube 帖子已公开${suffix}`}]});
+  for(const tail of ['，仍在处理中，预计明天视频可播放','，预计明天视频可播放','，尚未核实视频可播放','，视频可播放，仍在处理中','，视频可播放，未核实']) {
+    assert.equal(digestCounts(result(tail).facts).videos,0,tail);
+  }
+  const confirmed=result(' Shorts可播放 评论已贴 去重Studio无同名公开草稿处理中');
+  assert.equal(digestCounts(confirmed.facts).videos,1);
+  assert.equal(digestCounts(confirmed.facts).processing,0);
+});
+
+test('提交列空值、斜线和不存在的日期均降低覆盖，即使其他提交和来源齐全',async t=>{
+  const options=makeLocal(t);
+  const root=join(options.seoRoot,'reports');
+  rmSync(join(root,'sites/leaf.org',day+'-work','release.json'));
+  const path=join(root,'backlinks/ledger/02-submissions.md');
+  const [header,...lines]=readFileSync(path,'utf8').split('\n');
+  const body=[header,'| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',...lines].join('\n');
+  writeFileSync(path,body);
+  assert.equal((await collectDailyFacts(options)).coverage,'complete');
+  for(const bad of ['',day.replaceAll('-','/'),'2025-02-31']) {
+    // Modify a pending row, so an unrelated immediate-link cross-check cannot mask the date bug.
+    writeFileSync(path,body.replace(`待审核 | ${day} +08:00`,`待审核 | ${bad}`));
+    const result=await collectDailyFacts(options);
+    assert.equal(digestCounts(result.facts).submitted,57);
+    assert.equal(result.coverage,'partial');
+  }
+});
+
+test('失败或仅解码预览图不证明能生成图片',async t=>{
+  const options=makeLocal(t);
+  const root=join(options.seoRoot,'reports/sites');
+  const file=join(root,'fruit.org',day+'-work','acceptance.md');
+  const raw=readFileSync(file,'utf8');
+  for(const statement of ['快捷导出失败，预览图实际图像解码为 600×600','快捷导出失败，模板页快捷生成后实际图像解码为 600×600']) {
+    writeFileSync(file,raw.replace('模板页快捷生成后实际图像解码为 600×600',statement));
+    const {facts}=await collectDailyFacts(options);
+    const {text}=buildDigest({day,facts});
+    assert.doesNotMatch(text,/导出|生成图片/);
+    assert.match(text,/新模板页/);
+  }
+});
+
+test('结构化回执首发页数须有专属字段，标签不能伪造',async t=>{
+  const options=makeLocal(t);
+  const root=join(options.seoRoot,'reports/sites');
+  const json=join(root,'leaf.org',day+'-work','release.json');
+  const entry={domain:'leaf.org',url:'https://leaf.org/',publishedAt:`${day}T02:00:00Z`,liveVersion:1,publishedVersion:1,domainReady:true,status:'published',publishedFeatures:['launch_99','search']};
+  writeFileSync(json,JSON.stringify(entry));
+  const action=async()=> (await collectDailyFacts(options)).facts.find(v=>v.kind==='release' && v.site==='leaf.org').action;
+  assert.equal(await action(),'search');
+  writeFileSync(json,JSON.stringify({...entry,firstLaunch:true,pageCount:7}));
+  assert.equal(await action(),'launch_7+search');
 });
 
 test('时间仅见于复查列或注释不能证明完整，伪域名、否定直链及检查失败不计入',async t=>{

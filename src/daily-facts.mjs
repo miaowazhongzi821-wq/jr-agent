@@ -40,6 +40,7 @@ export function batchHash({day,scope,coverage,facts,upload}) {
 }
 const features = {templates:'新模板页',export:'图片导出',illustrations:'新插画',cards:'个人卡片',
   search:'搜索',filters:'筛选',sharing:'分享',editor:'编辑器',mobile:'移动端体验',accessibility:'无障碍支持'};
+export const knownFeature = tag => typeof tag==='string' && Object.hasOwn(features,tag);
 export function publishedAction(tags=[]) {
   const selected=[];
   for(const tag of new Set(tags)) {
@@ -54,7 +55,7 @@ function describeRelease(v) {
   const pages=tags.find(s=>s.startsWith('launch_'))?.slice(7);
   const labels=tags.filter(k=>k!=='export').map(k=>features[k]).filter(Boolean).join('和');
   const change=pages ? `首次上线 ${pages} 页`+(labels?'，包括'+labels:'') : labels?'上线了'+labels:'';
-  const verified=tags.includes('export')?'图片导出已验证可用':'';
+  const verified=tags.includes('export')?'已验证能生成图片':'';
   return `${v.site} ${[change,verified].filter(Boolean).join('，')}`;
 }
 export function validFact(v, day) {
@@ -69,6 +70,19 @@ export function validFact(v, day) {
     case 'video': return hash.test(v.subject) && /^(?:youtube|pinterest)(?:_processing)?$/.test(v.action);
     default: return false;
   }
+}
+
+// A receipt has a platform publication marker, then a status, then optional
+// metadata. Future predictions and the draft-deduplication note are not states.
+function videoState(platform,text) {
+  const marker=platform==='youtube' ? /\bYouTube\s*(?:帖子)?已公开(?=$|[\s，,；;。])/i :
+    /\bPinterest(?:[\w -]{1,64}板)?\s*(?:帖子)?已公开(?=$|[\s，,；;。])/i;
+  const hit=marker.exec(text);
+  if(!hit) return null;
+  const tail=text.slice(hit.index+hit[0].length).trim();
+  const status=tail.split(/\s+(?=评论|去重|简介)/,1)[0].split(/[\s，,；;。]+/).filter(Boolean);
+  if(status.some(s=>/^(?:视频|Shorts)?(?:仍在|正在)?(?:转码|上传|编码)?处理中$/i.test(s))) return 'processing';
+  return status.length===1 && /^(?:Shorts|视频)(?:已)?可播放$/i.test(status[0]) ? 'playable' : null;
 }
 
 // Inf receipts: match positive, typed evidence; never use a note or an old
@@ -105,11 +119,9 @@ export function opsFacts({day, entries=[], sites=[]}) {
       const queue=/\bqueue(\d{1,12})(?!\d)/i.exec(text)?.[1] ?? /视频发布\s*queue(\d{1,12})(?!\d)/i.exec(text)?.[1];
       const link=urls.find(u=>platform==='youtube' ? u.host==='youtube.com' && /^\/shorts\/[a-zA-Z0-9_-]{11}\/?$/.test(u.path) :
         u.host==='pinterest.com' && /^\/pin\/\d{6,25}\/?$/.test(u.path));
-      const processing=/视频(?:仍在|正在)?(?:转码|上传|编码)?处理中|视频(?:正在|仍在)?转码|稍后可播放/.test(text);
-      const playable=/(?:Shorts|视频|[，,；;。\s])(?:已)?可播放(?:$|[，,；;。\s])/i.test(text);
-      if(!link || !queue || !text.toLowerCase().includes(platform) || !/已公开/.test(text) || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟|尚未确认|未能确认/.test(text) ||
-        (!processing && !playable)) {partial=true; continue;}
-      facts.push(fact(occurredAt,'video',site,fingerprint('queue'+queue),platform+(processing?'_processing':''),fingerprint(link.host+link.path)));
+      const state=videoState(platform,text);
+      if(!link || !queue || !state || /未公开|无法播放|不可播放|未(?:成功)?发布|发布失败|模拟|尚未确认|未能确认/.test(text)) {partial=true; continue;}
+      facts.push(fact(occurredAt,'video',site,fingerprint('queue'+queue),platform+(state==='processing'?'_processing':''),fingerprint(link.host+link.path)));
     } else if(e.kind==='release' || /^vid-pub-/.test(e.key)) partial=true;
   }
   return {facts,coverage:partial || !facts.length?'partial':'complete'};
