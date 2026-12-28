@@ -62,7 +62,7 @@ function withDb(env, write, cb) {
     if (!write && e.code === 'ENOENT') return cb(null);
     throw new McpTokenError('mcp_tokens_unavailable');
   }
-  if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600) {
+  if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600)) {
     throw new McpTokenError('mcp_tokens_unavailable');
   }
   const db = new DatabaseSync(file, { readOnly: !write });
@@ -730,4 +730,34 @@ export function listMcpToolAudit({ tokenId, limit = 20 } = {}, env = process.env
       detail: r.detail,
     }));
   });
+}
+
+/** 内部只读查询：按工具名集合读取近期成功的脱敏调用审计，用于站点日历回溯历史写入 Agent。 */
+export function listRecentMcpToolAudit({ toolNames = [], limit = 2000 } = {}, env = process.env) {
+  const validTools = (Array.isArray(toolNames) ? toolNames : []).filter(t => KNOWN_TOOL_NAMES.has(t));
+  const lim = Number.isInteger(limit) ? Math.min(2000, Math.max(1, limit)) : 2000;
+  try {
+    return withDb(env, false, db => {
+      if (!db || !hasTable(db, 'mcp_tool_audit')) return [];
+      const rows = validTools.length
+        ? db.prepare(`SELECT id, at, token_id, agent_key, agent_label, transport, tool_name, action, outcome
+            FROM mcp_tool_audit WHERE outcome='ok' AND tool_name IN (${validTools.map(() => '?').join(',')})
+            ORDER BY id DESC LIMIT ?`).all(...validTools, lim)
+        : db.prepare(`SELECT id, at, token_id, agent_key, agent_label, transport, tool_name, action, outcome
+            FROM mcp_tool_audit WHERE outcome='ok' ORDER BY id DESC LIMIT ?`).all(lim);
+      return rows.map(r => ({
+        id: r.id,
+        at: r.at,
+        tokenId: r.token_id,
+        agentKey: r.agent_key,
+        agentLabel: r.agent_label,
+        transport: r.transport,
+        toolName: r.tool_name,
+        action: r.action,
+        outcome: r.outcome,
+      }));
+    });
+  } catch {
+    return [];
+  }
 }

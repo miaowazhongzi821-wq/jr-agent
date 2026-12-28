@@ -31,6 +31,7 @@ export function projectGfsRegistry(selection, inventory) {
       engineLabel: engines.get(remote.engineId) || 'GFS 引擎',
       name: stored.label || remote.name || remote.domain,
       liveVersion: Number.isSafeInteger(remote.liveVersion) && remote.liveVersion > 0 ? remote.liveVersion : null,
+      firstPublishedAt: typeof remote.firstPublishedAt === 'string' && remote.firstPublishedAt ? remote.firstPublishedAt : null,
       domainReady: remote.domainReady === true,
       status: remote.status,
     });

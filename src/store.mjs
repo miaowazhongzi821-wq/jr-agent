@@ -118,6 +118,8 @@ export function addEntry({ text = '', images = [], source = 'web', key, eventDat
     captured_at: localIso(now),
     event_date: eventDate || null,
     source,
+    ...(preset?.agent_key ? { agent_key: preset.agent_key } : {}),
+    ...(preset?.agent_label ? { agent_label: preset.agent_label } : {}),
     status: preset ? 'organized' : 'pending',
     title: preset?.title ?? null,
     type: preset?.type ?? null,

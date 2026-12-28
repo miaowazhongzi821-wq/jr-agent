@@ -55,7 +55,7 @@ function withDb(root, write, action) {
   }
   let stat;
   try { stat = lstatSync(file); } catch (e) { if (!write && e.code === 'ENOENT') return null; throw e; }
-  if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077)) throw Error();
+  if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.mode & 0o077))) throw Error();
   const db = new DatabaseSync(file, { readOnly: !write });
   try {
     db.exec('PRAGMA busy_timeout=3000');
@@ -70,6 +70,9 @@ function withDb(root, write, action) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS ops_completions (
       entry_id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS entry_actors (
+      entry_id INTEGER PRIMARY KEY, agent_key TEXT NOT NULL, agent_label TEXT NOT NULL
     ) STRICT;`);
     else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entries'").get()) return null;
     return action(db);
@@ -168,7 +171,63 @@ export function recordedRelease(site, key, env) {
     WHERE engine_id=? AND site_id=? AND kind='release' AND item_key=?`).get(site.engineId, site.siteId, key)));
 }
 
-export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv(), verifiedRelease = null } = {}) {
+function normalizeActorMeta(actor) {
+  if (!actor || typeof actor !== 'object') return null;
+  const rawKey = typeof actor.agentKey === 'string' ? actor.agentKey.trim() : '';
+  const rawLabel = typeof actor.agentLabel === 'string' ? actor.agentLabel.replace(/[\x00-\x1f\x7f<>]/g, '').trim() : '';
+  if (!rawKey || !/^[a-z0-9_-]{1,40}$/i.test(rawKey)) return null;
+  return { agentKey: rawKey.toLowerCase(), agentLabel: (rawLabel || rawKey).slice(0, 40) };
+}
+
+export function readAllOpsEntries({ env = effectiveWorkspaceEnv(), limit = 2000 } = {}) {
+  const state = setup(env);
+  const empty = { sites: [], entries: [] };
+  if (state.status !== 'ready') return { ...empty, ...state };
+  const cap = Number.isInteger(limit) ? Math.min(5000, Math.max(1, limit)) : 2000;
+  try {
+    const entries = withDb(state.root, false, db => {
+      const hasTable = (name) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
+      const hasActors = hasTable('entry_actors');
+      const hasRelDates = hasTable('ops_release_dates');
+      const hasCompletions = hasTable('ops_completions');
+      const siteMap = new Map(state.sites.map(s => [s.engineId + '/' + s.siteId, s]));
+      const actorCols = hasActors ? 'a.agent_key, a.agent_label' : 'NULL AS agent_key, NULL AS agent_label';
+      const relJoin = hasRelDates ? 'LEFT JOIN ops_release_dates r ON r.entry_id = e.id' : '';
+      const compJoin = hasCompletions ? 'LEFT JOIN ops_completions c ON c.entry_id = e.id' : '';
+      const actorJoin = hasActors ? 'LEFT JOIN entry_actors a ON a.entry_id = e.id' : '';
+      const occurredExpr = hasRelDates && hasCompletions
+        ? `CASE WHEN e.kind='release' AND r.occurred_at IS NOT NULL THEN r.occurred_at WHEN e.proposed_payload IS NOT NULL AND c.occurred_at IS NOT NULL THEN c.occurred_at ELSE e.created_at END`
+        : hasRelDates
+          ? `CASE WHEN e.kind='release' AND r.occurred_at IS NOT NULL THEN r.occurred_at ELSE e.created_at END`
+          : 'e.created_at';
+      const rows = db.prepare(`SELECT e.id, e.engine_id, e.site_id, e.payload, e.created_at,
+        ${occurredExpr} AS occurred_at, ${actorCols}
+        FROM entries e ${relJoin} ${compJoin} ${actorJoin}
+        ORDER BY e.id DESC LIMIT ?`).all(cap);
+      const out = [];
+      for (const row of rows) {
+        const site = siteMap.get(row.engine_id + '/' + row.site_id);
+        if (!site) continue;
+        try {
+          const entry = toEntry(row, site);
+          out.push({
+            ...entry,
+            rowId: row.id,
+            occurredAt: typeof row.occurred_at === 'string' && row.occurred_at ? row.occurred_at : entry.createdAt,
+            domain: site.domain,
+            siteLabel: site.label,
+            agentKey: typeof row.agent_key === 'string' && row.agent_key ? row.agent_key : null,
+            agentLabel: typeof row.agent_label === 'string' && row.agent_label ? row.agent_label : null,
+          });
+        } catch { /* skip malformed historical row */ }
+      }
+      return out;
+    }) ?? [];
+    return { status: 'ready', sites: state.sites, entries };
+  } catch { return { ...empty, ...issue('error', 'ops_storage_unavailable') }; }
+}
+
+export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv(), verifiedRelease = null, actor = null } = {}) {
   const state = setup(env);
   if (state.status !== 'ready') return state;
   if (!input || !validPair(input.engineId, input.siteId)) return issue('error', 'invalid_ops_entry');
@@ -179,18 +238,23 @@ export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv(), veri
     if (Object.keys(input).some(k => !['engineId','siteId','kind','key','title','summary','urls','releaseVersion','result'].includes(k))) throw Error();
     item = encode(input, site);
   } catch { return issue('error', 'invalid_ops_entry'); }
+  const actorMeta = normalizeActorMeta(actor);
   try {
     const payload = JSON.stringify(item);
     return withDb(state.root, true, db => {
       const values = [site.engineId, site.siteId, item.kind, item.key];
       db.exec('BEGIN IMMEDIATE');
       try {
-        const existing = db.prepare('SELECT payload,proposed_payload,created_at FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?').get(...values);
+        const existing = db.prepare('SELECT id,payload,proposed_payload,created_at FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?').get(...values);
         let answer;
         if (!existing) {
           const created_at = new Date().toISOString();
           const inserted = db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)')
             .run(...values, payload, created_at);
+          if (actorMeta && inserted?.lastInsertRowid != null) {
+            db.prepare('INSERT OR REPLACE INTO entry_actors(entry_id,agent_key,agent_label) VALUES(?,?,?)')
+              .run(Number(inserted.lastInsertRowid), actorMeta.agentKey, actorMeta.agentLabel);
+          }
           // Internal verified source only; payload and dedup semantics stay unchanged.
           const at = verifiedRelease?.releaseCreatedAt;
           if (item.kind === 'release' && verifiedRelease?.liveVersion === item.releaseVersion
@@ -209,6 +273,10 @@ export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv(), veri
           } else {
             db.prepare('UPDATE entries SET payload=?, proposed_payload=? WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?')
               .run(payload, existing.payload, ...values);
+            if (actorMeta && existing.id != null) {
+              db.prepare('INSERT OR REPLACE INTO entry_actors(entry_id,agent_key,agent_label) VALUES(?,?,?)')
+                .run(Number(existing.id), actorMeta.agentKey, actorMeta.agentLabel);
+            }
             if (item.result === 'done') {
               db.prepare(`INSERT INTO ops_completions(entry_id,occurred_at)
                 SELECT id,? FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?`)

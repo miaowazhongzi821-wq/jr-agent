@@ -55,7 +55,16 @@
     rename(lessons, '知识中心', '知识中心：经验卡、SOP 与 Muse 提交的候选经验');
     rename(settings, '系统设置', '系统设置：数据源、MCP 令牌、侧栏与系统更新');
 
-    // Create AI 团队 and 增长中心 links once
+    // Create 站点日历, AI 团队 and 增长中心 links once
+    let calendar = byTab('calendar');
+    if (!calendar) {
+      calendar = document.createElement('a');
+      calendar.className = 'sn-item';
+      calendar.dataset.tab = 'calendar';
+      calendar.href = '#/calendar';
+      calendar.title = '站点日历：按月看每个站每天做了什么，支持按站点、动作类型与执行 Agent 筛选';
+      calendar.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="2"/><path d="M2.2 6.4h11.6M5.4 1.8v2.6M10.6 1.8v2.6M5.2 9.4h1.4M8.8 9.4h2"/></svg><span class="sn-l">站点日历</span>';
+    }
     let team = byTab('team');
     if (!team) {
       team = document.createElement('a');
@@ -81,8 +90,8 @@
       if (trafficSub) extraNav.insertBefore(trafficSub, traffic.nextSibling);
     }
 
-    // Reorder primary 7 modules
-    [home, overview, todos, team, lessons, growth, settings].forEach((el) => {
+    // Reorder primary 8 modules
+    [home, overview, calendar, todos, team, lessons, growth, settings].forEach((el) => {
       if (el) mainNav.appendChild(el);
     });
 

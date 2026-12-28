@@ -1632,6 +1632,20 @@ const server = http.createServer(async (req, res) => {
         const { portfolioPulse } = await import('../integrations/dot-mcp/portfolio-pulse.mjs');
         return send(res, 200, portfolioPulse({ days }));
       }
+      if (pathname === '/api/inf/site-calendar') {
+        if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
+        const month = url.searchParams.get('month') || undefined;
+        if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+          return send(res, 400, { status: 'error', reason: 'invalid_month', error: '月份格式应为 YYYY-MM' });
+        }
+        const site = url.searchParams.get('site') || undefined;
+        const agent = url.searchParams.get('agent') || undefined;
+        const type = url.searchParams.get('type') || undefined;
+        const refresh = url.searchParams.get('refresh') === '1';
+        index.refresh();
+        const { loadSiteCalendar } = await import('./inf-site-calendar.mjs');
+        return send(res, 200, await loadSiteCalendar({ month, site, agent, type, refresh, index }));
+      }
       if (pathname === '/api/inf/snapshot') {
         if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });
         const site = url.searchParams.get('site') || '';

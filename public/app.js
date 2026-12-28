@@ -664,6 +664,12 @@ async function renderKeywordsPage() {
   view.innerHTML = '<div id="infKeywordsRoot"></div>';
   if (window.InfKeywords) await window.InfKeywords.mount($('#infKeywordsRoot'));
 }
+async function renderSiteCalendarPage(ym) {
+  state.route = { name: 'calendar', ym: ym || '' };
+  setTab('calendar');
+  view.innerHTML = '<div id="infSiteCalendarRoot"></div>';
+  if (window.InfSiteCalendar) await window.InfSiteCalendar.mount($('#infSiteCalendarRoot'), ym);
+}
 
 // ---------- 今天/某天 ----------
 function dayFrame(date) {
@@ -5942,6 +5948,7 @@ async function navigate() {
     else if (r.name === 'team') await renderTeamPage();
     else if (r.name === 'growth') await renderGrowthPage();
     else if (r.name === 'keywords') await renderKeywordsPage();
+    else if (r.name === 'calendar') await renderSiteCalendarPage(r.arg);
     else if (r.name === 'month') await renderMonth(r.arg || ymOf(today()));
     else if (r.name === 'todos') await renderTodos();
     else if (r.name === 'lessons') await renderLessons();

@@ -155,29 +155,34 @@ function auditActionOf(toolName, args) {
   }
   return 'call';
 }
+function resolvePrincipalIdentity(principalObj) {
+  const isManaged = principalObj?.permission === 'custom' && principalObj?.policy;
+  if (isManaged) {
+    return {
+      agentKey: principalObj.policy.agentKey,
+      agentLabel: principalObj.policy.agentLabel,
+      transport: principalObj.policy.transport,
+    };
+  }
+  if (principalObj?.permission === 'dun_url') {
+    return { agentKey: 'dun', agentLabel: 'Dun', transport: 'url' };
+  }
+  if (principalObj?.id) {
+    const mapped = resolveKeywordPoolActor(principalObj, {
+      DOT_MCP_ACTOR_MAP: process.env.DOT_MCP_ACTOR_MAP || effectiveWorkspaceEnv().DOT_MCP_ACTOR_MAP || '',
+    });
+    return {
+      agentKey: mapped ? mapped.role : 'unbound',
+      agentLabel: mapped ? mapped.role : (typeof principalObj.name === 'string' && principalObj.name.trim() ? principalObj.name.trim().slice(0, 32) : '未绑定'),
+      transport: 'bearer',
+    };
+  }
+  return { agentKey: 'master', agentLabel: '主令牌', transport: 'legacy_master' };
+}
 function safeAuditWrite(principalObj, toolName, args, outcome, detail = '') {
   try {
-    const isManaged = principalObj?.permission === 'custom' && principalObj?.policy;
     const tokenId = principalObj?.id || 'master';
-    let agentKey = 'master';
-    let agentLabel = '主令牌';
-    let transport = 'legacy_master';
-    if (isManaged) {
-      agentKey = principalObj.policy.agentKey;
-      agentLabel = principalObj.policy.agentLabel;
-      transport = principalObj.policy.transport;
-    } else if (principalObj?.permission === 'dun_url') {
-      agentKey = 'dun';
-      agentLabel = 'Dun';
-      transport = 'url';
-    } else if (principalObj?.id) {
-      const mapped = resolveKeywordPoolActor(principalObj, {
-        DOT_MCP_ACTOR_MAP: process.env.DOT_MCP_ACTOR_MAP || effectiveWorkspaceEnv().DOT_MCP_ACTOR_MAP || '',
-      });
-      agentKey = mapped ? mapped.role : 'unbound';
-      agentLabel = mapped ? mapped.role : '未绑定';
-      transport = 'bearer';
-    }
+    const { agentKey, agentLabel, transport } = resolvePrincipalIdentity(principalObj);
     recordMcpToolAudit({
       tokenId,
       agentKey,
@@ -572,16 +577,18 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
         return submitGrowth(args, principalName);
       }));
   }
+  const principalIdentity = resolvePrincipalIdentity(principalObj);
   if ((isManaged ? hasCap('ops.record') : canWrite) && effectiveWorkspaceEnv().DOT_OPS_ALLOW_WRITE === '1') {
     registerToolGuarded('record_ops_result', spec('Save a site operations result',
       'Write a finished or blocked rank, keyword, competitor or backlink result to inf-agent only. Exact allowlisted site, stable task key. Does not execute findings or contact anyone.',
       z.object({...opsSite,...noteFields,kind:z.enum(['data','rank','keyword','competitor','backlink']),
-        key:z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,119}$/i),result:z.enum(['proposed','done','blocked'])}).strict(), false), wrap(recordOpsEntry));
+        key:z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,119}$/i),result:z.enum(['proposed','done','blocked'])}).strict(), false),
+      wrap(args => recordOpsEntry(args, { actor: principalIdentity })));
     registerToolGuarded('record_ops_release', spec('Save a verified live release summary',
       'Checks the exact live GFS version and domain then records a synopsis in jr-agent. Does not publish or request indexing.',
       z.object({...opsSite,...noteFields,urls:z.array(z.string().max(500)).min(1).max(8),
         releaseVersion:z.number().int().min(1).max(99999)}).strict(), false),
-      wrap(gfsRead(recordVerifiedOpsRelease)));
+      wrap(gfsRead(args => recordVerifiedOpsRelease(args, { actor: principalIdentity }))));
   }
   // Journal tools serve every ops-allowlisted site (propose/note/list/release);
   // on a clean volume with no allowlist they stay off until IRMAA project exists.
@@ -750,7 +757,8 @@ function buildServer(principal = { name: actor, permission: 'write' }) {
     const t = `${resolved.label} v${v.version} 已上线`;
     const payload = [t,'上线日期（北京时间）：'+d,'改动：'+safe(v.changes),'已验收：'+safe(v.verified),'线上地址：https://'+resolved.domain+'/'].join('\n');
     const out = addEntry({text:payload,source:actor,key:`${resolved.domain}:release:v${v.version}`,eventDate:d,
-      preset:{title:t,type:'记录',project:resolved.project,tags:['Dot','发布'],summary:safe(v.changes)}});
+      preset:{title:t,type:'记录',project:resolved.project,tags:['Dot','发布'],summary:safe(v.changes),
+        agent_key:principalIdentity.agentKey,agent_label:principalIdentity.agentLabel}});
     if (out.duplicate && readEntry(out.id).text.trim() !== payload) throw new Error('This release version already has a different saved record.');
     return {site:resolved.domain,entry_id:out.id,duplicate:out.duplicate};
   })));
