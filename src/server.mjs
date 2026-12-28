@@ -1641,10 +1641,11 @@ const server = http.createServer(async (req, res) => {
         const site = url.searchParams.get('site') || undefined;
         const agent = url.searchParams.get('agent') || undefined;
         const type = url.searchParams.get('type') || undefined;
+        const includePending = url.searchParams.get('includePending') === '1';
         const refresh = url.searchParams.get('refresh') === '1';
         index.refresh();
         const { loadSiteCalendar } = await import('./inf-site-calendar.mjs');
-        return send(res, 200, await loadSiteCalendar({ month, site, agent, type, refresh, index }));
+        return send(res, 200, await loadSiteCalendar({ month, site, agent, type, includePending, refresh, index }));
       }
       if (pathname === '/api/inf/snapshot') {
         if (req.method !== 'GET') return send(res, 405, { status: 'error' }, { Allow: 'GET' });

@@ -250,6 +250,12 @@ html:not(.pv-on) .inf-cal-private-note { display: none !important; }
   border-color: var(--ink-3, #8e8a81);
 }
 
+.inf-cal-reset-btn.is-on {
+  border-color: var(--now, #f2b661);
+  color: var(--now, #f2b661);
+  background: color-mix(in srgb, var(--now, #f2b661) 12%, transparent);
+}
+
 /* Agent 胶囊筛选栏 */
 .inf-cal-agent-bar {
   display: flex;
@@ -604,6 +610,11 @@ html:not(.pv-on) .inf-cal-private-note { display: none !important; }
   border-color: var(--ink-4, #6d6960);
 }
 
+.inf-cal-ev-card.is-pending {
+  opacity: .76;
+  border-style: dashed;
+}
+
 .inf-cal-ev-row {
   width: 100%;
   display: flex;
@@ -766,6 +777,37 @@ html:not(.pv-on) .inf-cal-private-note { display: none !important; }
 .inf-cal-ev-link:hover {
   color: var(--ink, #f0ede7);
   border-color: var(--ink-3, #8e8a81);
+}
+
+.inf-cal-raw-box {
+  margin-top: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, .1));
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: var(--bg, #181715);
+  font-size: 12px;
+}
+
+.inf-cal-raw-box > summary {
+  cursor: pointer;
+  color: var(--ink-3, #8e8a81);
+  user-select: none;
+}
+
+.inf-cal-raw-title {
+  margin-top: 8px;
+  color: var(--ink-2, #b6b2a9);
+  font-weight: 560;
+}
+
+.inf-cal-raw-pre {
+  margin: 6px 0 2px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-3, #8e8a81);
 }
 
 .inf-cal-empty {

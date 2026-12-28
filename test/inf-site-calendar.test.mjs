@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildSiteCalendar, normalizeAgent } from '../src/inf-site-calendar.mjs';
+import { buildSiteCalendar, humanizeEvent, normalizeAgent } from '../src/inf-site-calendar.mjs';
 import { submitGrowth } from '../src/inf-growth.mjs';
 import { serialize } from '../src/store.mjs';
 import { readAllOpsEntries, recordOpsEntry } from '../integrations/dot-mcp/ops-ledger.mjs';
@@ -241,6 +241,79 @@ test('normalizeAgent maps aliases cleanly without fabricating unknown actors', (
   assert.deepEqual(normalizeAgent('dot'), { key: 'dun', label: 'Dun' });
   assert.deepEqual(normalizeAgent('我'), { key: 'owner', label: '站长' });
   assert.deepEqual(normalizeAgent(''), { key: 'unknown', label: '未标记' });
+});
+
+test('executed-only default hides proposed/blocked/no-op/open-experiment and humanizes shift jargon', (t) => {
+  const { env } = makeFixture(t);
+  const now = new Date();
+  const ym = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(now).slice(0, 7);
+
+  // 待执行（proposed）-> 默认隐藏
+  recordOpsEntry({
+    engineId: 'eng_main', siteId: 's_frost', kind: 'competitor', key: 'pending-demand',
+    title: 'Demand research 2026-12-28',
+    summary: 'Proposed gap T-0092',
+    result: 'proposed',
+  }, { env, actor: { agentKey: 'landun', agentLabel: '蓝墩儿' } });
+
+  // 受阻（blocked）-> 默认隐藏
+  recordOpsEntry({
+    engineId: 'eng_main', siteId: 's_bingo', kind: 'backlink', key: 'blocked-captcha',
+    title: 'ProjectRadar 提交被验证阻挡',
+    summary: '停在 Cloudflare 验证',
+    result: 'blocked',
+  }, { env, actor: { agentKey: 'landun', agentLabel: '蓝墩儿' } });
+
+  // 无产出的例行巡检 -> 默认隐藏
+  recordOpsEntry({
+    engineId: 'eng_main', siteId: 's_frost', kind: 'data', key: 'noop-gap',
+    title: '15:35内容缺口:无新提案,vicerra/jepa缺口非新页可补',
+    summary: '2026-12-28 15:35内容缺口|playbook已确认10条,15:12流量无异动,alerts28条已知下降',
+    result: 'done',
+  }, { env, actor: { agentKey: 'huangdou', agentLabel: '黄豆儿' } });
+
+  // 未验证实验（experiment + open）-> 默认隐藏
+  submitGrowth({
+    kind: 'experiment', site: 'sendfrostpost.com', key: 'exp-running',
+    title: '首页按钮文案 A/B 实验',
+    detail: '实验刚开启，等待 14 天样本',
+    evidence: '已上线观察中',
+  }, '黄豆儿', { env });
+
+  // 已完成的 QA 巡检（growth qa + open）-> 默认显示，且 result 为 done（不显示“进行中”）
+  submitGrowth({
+    kind: 'qa', site: 'sendfrostpost.com', key: 'qa-frost-pass',
+    title: '12-28产品QA frostpost双端通过',
+    detail: '桌面+移动首页及/pricing均200无横向溢出;Reveal without swiping揭晓信件正常',
+    evidence: '双端实测通过',
+  }, '蓝墩儿', { env });
+
+  const def = buildSiteCalendar({ month: ym, env, now });
+  assert.equal(def.includePending, false);
+  assert.equal(def.hiddenPendingCount, 4);
+  assert.equal(def.events.length, 1);
+  assert.equal(def.events[0].type, 'qa');
+  assert.equal(def.events[0].executed, true);
+  assert.equal(def.events[0].result, 'done');
+  assert.match(def.events[0].title, /网站体验巡检通过/);
+  assert.match(def.events[0].summary, /电脑和手机端打开正常/);
+
+  const all = buildSiteCalendar({ month: ym, includePending: true, env, now });
+  assert.equal(all.includePending, true);
+  assert.equal(all.events.length, 5);
+  assert.equal(all.events.filter((e) => !e.executed).length, 4);
+
+  const h = humanizeEvent({
+    type: 'research',
+    site: 'vicerra.app',
+    siteLabel: 'Vicerra',
+    title: '11:35竞品:Vicerra+JEPA.click',
+    detail: '2026-12-28 11:35竞品轮换:playbook已确认10条,11:12流量无异动,alerts28条已知下降,公开检索(非官方排名):Vicerra七宗罪词未进前四',
+  });
+  assert.equal(h.title, '竞品对比调研：Vicerra+JEPA.click');
+  assert.ok(!h.summary.includes('playbook'));
+  assert.ok(!h.summary.includes('alerts'));
+  assert.match(h.summary, /搜索实查：Vicerra七宗罪词未进前四/);
 });
 
 test('HTTP GET /api/inf/site-calendar returns aggregated month data and validates inputs', async (t) => {

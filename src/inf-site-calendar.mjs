@@ -1,11 +1,6 @@
-// 站点日历聚合服务：按月聚合 INF 内各站的真实动作，并区分执行 Agent。
-// 数据源（只读、零编造）：
-// 1) GFS 站点清单 / 组合缓存（firstPublishedAt → 上线）
-// 2) 运营台账 ops-ledger.sqlite（release/backlink/competitor/keyword/rank/data）
-// 3) 日记/发版记录 data/entries（record_site_release 及站点手记）
-// 4) 任务结单 data/tasks（status === 'done'）
-// 5) 增长中心 data/inf-growth.json（qa / competitor / experiment）
-// 6) 本地外链库 data/backlinks.json（如存在）
+// 站点日历聚合服务：按月聚合 INF 内各站的真实动作，区分执行 Agent，并转为易读中文摘要。
+// 默认只展示「已执行」的有效动作（过滤待执行、受阻、未完成实验、无产出的例行空跑），
+// 可通过 includePending=true 查看含未完成/受阻的全量记录。
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.mjs';
@@ -21,14 +16,14 @@ import { listMcpAgents, listRecentMcpToolAudit } from '../integrations/dot-mcp/m
 import { effectiveWorkspaceEnv } from '../integrations/dot-mcp/workspace-settings.mjs';
 
 export const SITE_CALENDAR_TYPES = Object.freeze([
-  { key: 'launch', label: '上线' },
-  { key: 'release', label: '发版' },
-  { key: 'backlink', label: '外链' },
-  { key: 'video', label: '视频' },
-  { key: 'card', label: '任务结单' },
-  { key: 'research', label: '研究' },
-  { key: 'qa', label: 'QA' },
-  { key: 'other', label: '其他' },
+  { key: 'launch', label: '上线', desc: '新站首次发布上线' },
+  { key: 'release', label: '发版', desc: '网站改版或更新发布新版本' },
+  { key: 'backlink', label: '外链', desc: '发布免费/付费外链或复查外链存活' },
+  { key: 'video', label: '视频', desc: '制作或发布海外社媒推广视频' },
+  { key: 'card', label: '任务结单', desc: '完成并关闭了一张待办任务卡' },
+  { key: 'research', label: '研究', desc: '竞品对比、关键词或流量分析' },
+  { key: 'qa', label: 'QA', desc: '实测网站电脑端和手机端功能体验' },
+  { key: 'other', label: '其他', desc: '流量异常监测等其他运营动作' },
 ]);
 
 const TYPE_KEYS = new Set(SITE_CALENDAR_TYPES.map((t) => t.key));
@@ -41,7 +36,10 @@ const TASK_ID_RE = /\b(T-\d{4,})\b/i;
 const VIDEO_RE = /(?:视频发布|剧情视频|视频制作|youtube\s*short|youtube|pinterest|tiktok|reels|shorts|视频)/i;
 const QA_RE = /(?:发版验收|产品\s*qa|只读\s*qa|双端(?:通过|qa)|qa\s*验收|\bqa\b|无回归)/i;
 const BACKLINK_RE = /(?:外链|反链|indieshelf|globaltoolsbox|dlegames|dlehunt|projectradar|aitoolindex|wordlelike|free\s+submission|免费提交|目录提交|listing|pitch)/i;
-const RESEARCH_RE = /(?:竞品|全站分析|曝光下降|流量分析|分析报告|关键词|ctr\s*诊断|机会词|复盘|调研|研究|证据包)/i;
+const RESEARCH_RE = /(?:竞品|全站分析|曝光下降|流量分析|分析报告|关键词|ctr\s*诊断|机会词|复盘|调研|研究|证据包|内容缺口|demand\s+research)/i;
+
+// 识别「未真正做成 / 受阻 / 无产出空跑」的记录，在默认「只看已执行」视图中隐藏
+const UNEXECUTED_TITLE_RE = /(?:受阻|被验证阻挡|登录墙|验证码|无\s*Google\s*会话|未发布|未提交|无新提案|缺口非新页可补|勿重投|已在待审队列|待回复|等回复|待审批)/i;
 
 const EXTRA_AGENT_LABELS = Object.freeze({
   owner: '站长',
@@ -103,6 +101,162 @@ function safeHttpsUrls(urls) {
     } catch {}
   }
   return [...new Set(out)];
+}
+
+/** 清理 Agent 班次日志里的内部对账套话，只留下人能一眼看懂的实质内容 */
+function stripAgentJargon(raw) {
+  let s = String(raw || '').replace(/\r\n/g, '\n').trim();
+  if (!s) return '';
+  // 去掉开头的日期/班次时间戳和内部标签
+  s = s
+    .replace(/^(?:20\d\d-\d\d-\d\d|\d\d-\d\d)\s*(?:\d\d:\d\d(?:\s*(?:CST|UTC|Asia\/Shanghai))?)?\s*/i, '')
+    .replace(/^(?:Track\d+\s*)?(?:免费外链|内容缺口|竞品轮换(?:\([^)]*\))?|发版验收|视频发布(?:\s*queue\d+)?)\s*[:：|｜]?\s*/i, '')
+    .replace(/playbook\s*(?:空|已读|已确认\s*\d+\s*条(?:\([^)]*\))?)\s*[,，;；|｜]?\s*/gi, '')
+    .replace(/\d\d:\d\d\s*(?:流量无异动|值守[^,，;；|｜。]*)\s*[,，;；|｜]?\s*/gi, '')
+    .replace(/无新流量异动(?:\([^)]*\))?\s*[,，;；|｜]?\s*/gi, '')
+    .replace(/alerts?\s*\d*\s*条?[^,，;；|｜。]*[,，;；|｜]?\s*/gi, '')
+    .replace(/队列\s*\d*\s*卡(?:\([^)]*\))?[^,，;；|｜。]*[,，;；|｜]?\s*/gi, '')
+    .replace(/队列无[^,，;；|｜。]*[,，;；|｜]?\s*/gi, '')
+    .replace(/proposed[^,，;；|｜。]*[,，;；|｜]?\s*/gi, '')
+    .replace(/无\s*maybe_done\s*[,，;；|｜。]?\s*/gi, '')
+    .replace(/(?:已\s*)?submit_growth[^,，;；|｜。]*[,，;；|｜。]?\s*/gi, '')
+    .replace(/供\s*\d\d:\d\d\s*复盘\.?\s*/gi, '')
+    .replace(/growth\s+gr_[a-z0-9]+\.?\s*/gi, '')
+    .replace(/^\s*[,，;；|｜。：:]+\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s;
+}
+
+function stripLeadingCode(title) {
+  return String(title || '')
+    .replace(/^(?:20\d\d-\d\d-\d\d|\d\d-\d\d)\s*/i, '')
+    .replace(/^\d\d:\d\d\s*/, '')
+    .replace(/^T-\d{4,}\s*(?:结单\s*[:：]\s*)?/i, '')
+    .replace(/^(?:\[待[^]]+\]|\[执行\]|\[只读[^]]+\])+\s*/g, '')
+    .trim();
+}
+
+/** 将各类 Agent/系统原始标题与详情整理成老板一眼看懂的大白话（原始全文保留给展开区） */
+export function humanizeEvent(ev) {
+  const rawTitle = String(ev.title || '').trim();
+  const rawDetail = String(ev.detail || '').trim();
+  const siteName = ev.siteLabel && ev.siteLabel !== ev.site ? ev.siteLabel : (ev.site === 'all' ? '全站' : ev.site);
+  const cleanTitleStr = stripLeadingCode(rawTitle);
+  const cleanedDetail = stripAgentJargon(rawDetail);
+
+  let displayTitle = cleanTitleStr || rawTitle;
+  let displaySummary = cleanedDetail;
+
+  if (ev.type === 'launch') {
+    displayTitle = `新站首次上线：${siteName}`;
+    displaySummary = ev.releaseVersion
+      ? `网站已正式对外发布上线，当前线上版本 v${ev.releaseVersion}`
+      : '网站已正式对外发布上线';
+  } else if (ev.type === 'release') {
+    const vStr = ev.releaseVersion ? `v${ev.releaseVersion}` : (rawTitle.match(VERSION_RE)?.[0] || '新版本');
+    displayTitle = `网站发版上线（${vStr}）`;
+    const firstChange = cleanedDetail
+      .replace(/^上线日期[^。\n]*[。\n]?/, '')
+      .replace(/^改动[:：]\s*/, '')
+      .trim();
+    displaySummary = firstChange || `${siteName} 已发布 ${vStr} 并完成线上核验`;
+  } else if (ev.type === 'qa') {
+    if (/双端通过|全200无溢出|无回归|产品\s*qa/i.test(`${rawTitle}\n${rawDetail}`)) {
+      if (ev.site === 'all') {
+        const m = rawTitle.match(/(\d+\s*站)/);
+        displayTitle = m ? `全站发版体验巡检通过（${m[1]}）` : '全站发版体验巡检通过';
+      } else {
+        displayTitle = `网站体验巡检通过（电脑 + 手机正常）`;
+      }
+      displaySummary = cleanedDetail
+        .replace(/桌面\+移动(?:首页)?(?:及\/pricing)?(?:均)?200无横向溢出[;；,，\s]*/gi, '电脑和手机端打开正常、排版无错位；')
+        .replace(/桌面\d+x\d+\+移动\d+x\d+(?:均)?200无横向溢出[;；,，\s]*/gi, '电脑和手机端打开正常、排版无错位；')
+        .replace(/^；+/, '')
+        .trim() || '已实测页面打开与核心交互，电脑和手机端均正常。';
+    } else {
+      displayTitle = `体验巡检：${cleanTitleStr.replace(/^产品\s*QA\s*[:：]?\s*/i, '') || '网站功能测试'}`;
+    }
+  } else if (ev.type === 'backlink') {
+    if (/复检|复查|存活/i.test(rawTitle)) {
+      const target = cleanTitleStr
+        .replace(/^外链复检\s*/i, '')
+        .replace(/\b(?:存活|有效|正常)\b/g, '')
+        .trim();
+      displayTitle = target ? `复查外链：${target}（仍存活）` : '复查外链存活状态';
+      displaySummary = /200|存活|直链/.test(rawDetail)
+        ? '已确认对方页面可正常访问，本站外链仍有效。'
+        : (cleanedDetail || '已完成外链存活复查。');
+    } else if (/已上线|收录|上线/i.test(rawTitle)) {
+      const platform = cleanTitleStr
+        .replace(new RegExp(ev.site.split('.')[0], 'ig'), '')
+        .replace(/免费提交|已上线|外链|提交/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      displayTitle = platform ? `免费外链已上线：${platform}` : '免费外链已上线';
+      displaySummary = /noindex/i.test(rawDetail)
+        ? '目录收录页已上线并带直链（含引荐流量，页面标 noindex）。'
+        : (cleanedDetail || '免费外链页面已成功上线。');
+    } else if (/free\s+submission|提交|队列/i.test(`${rawTitle}\n${rawDetail}`)) {
+      const platform = cleanTitleStr
+        .replace(/free\s+submission/i, '')
+        .replace(new RegExp(ev.site, 'ig'), '')
+        .replace(/^外链\s*/i, '')
+        .trim();
+      displayTitle = platform ? `提交免费外链：${platform}` : '提交免费外链';
+      displaySummary = /queued|待审|review/i.test(rawDetail)
+        ? '已按免费通道提交收录，等待对方平台审核。'
+        : (cleanedDetail || '已完成免费外链提交。');
+    } else {
+      displayTitle = `外链动作：${cleanTitleStr.replace(/^外链[:：]?\s*/i, '')}`;
+    }
+  } else if (ev.type === 'video') {
+    const plat = [];
+    if (/youtube/i.test(`${rawTitle}\n${rawDetail}`)) plat.push('YouTube');
+    if (/pinterest/i.test(`${rawTitle}\n${rawDetail}`)) plat.push('Pinterest');
+    if (/tiktok/i.test(`${rawTitle}\n${rawDetail}`)) plat.push('TikTok');
+    const topic = cleanTitleStr
+      .replace(/^视频发布\s*(?:Pinterest\+YouTube|YouTube|Pinterest|TikTok)?\s*[:：]?\s*/i, '')
+      .trim();
+    displayTitle = plat.length
+      ? `发布推广视频（${plat.join(' + ')}）${topic ? `：${topic}` : ''}`
+      : `推广视频：${topic || cleanTitleStr}`;
+    displaySummary = /可播放|已公开/.test(rawDetail)
+      ? '视频已公开发布并可正常播放' + (/utm|外链/i.test(rawDetail) ? '，已附带追踪链接。' : '。')
+      : (cleanedDetail || '已完成推广视频发布。');
+  } else if (ev.type === 'card') {
+    const body = cleanTitleStr || rawTitle;
+    displayTitle = `完成任务：${body}`;
+    displaySummary = cleanedDetail
+      .replace(/状态\s*done\s*·?\s*/gi, '')
+      .trim() || '该任务卡已执行完成并结单。';
+  } else if (ev.type === 'research') {
+    if (/^demand\s+research/i.test(cleanTitleStr)) {
+      displayTitle = '新需求与竞品缺口调研';
+    } else if (/^竞品[:：]?/i.test(cleanTitleStr)) {
+      displayTitle = `竞品对比调研：${cleanTitleStr.replace(/^竞品[:：]?\s*/i, '')}`;
+    } else if (/^内容缺口[:：]?/i.test(cleanTitleStr)) {
+      displayTitle = `内容缺口排查：${cleanTitleStr.replace(/^内容缺口[:：]?\s*/i, '')}`;
+    } else if (!/调研|研究|分析|对比|排查|复盘/.test(cleanTitleStr)) {
+      displayTitle = `竞品与搜索研究：${cleanTitleStr}`;
+    }
+    displaySummary = cleanedDetail
+      .replace(/^公开检索\(非官方排名\)[:：]\s*/i, '搜索实查：')
+      .trim() || '已完成竞品与搜索机会分析，点击展开看详情。';
+  } else if (/流量异动/.test(rawTitle)) {
+    displayTitle = /接力复核/.test(rawTitle)
+      ? '流量异动复核：页面与访问均正常'
+      : '监测到流量明显波动（已排查来源）';
+    displaySummary = cleanedDetail || '已完成该站异常流量的来源核查。';
+  }
+
+  return {
+    ...ev,
+    title: displayTitle.slice(0, 120),
+    summary: displaySummary.slice(0, 220),
+    rawTitle,
+    detail: rawDetail,
+  };
 }
 
 function buildAgentDirectory(env) {
@@ -182,7 +336,6 @@ export function normalizeAgent(raw, directory, explicitLabel = null) {
 function inferAgentFromText(text, directory) {
   const raw = String(text || '');
   if (!raw) return null;
-  // 去掉“待XX复审 / 交XX / 供XX”等后续指派短语，避免把接收人当成执行人
   const cleaned = raw
     .replace(/(?:待|交|交给|供|请|由待|转给|委派给)\s*(?:黄豆儿|蓝墩儿|antigravity|agy|dun|dot|站长)/gi, ' ')
     .replace(/队列无(?:黄豆儿|蓝墩儿|antigravity|agy|dun|dot)可领/gi, ' ');
@@ -292,7 +445,6 @@ function buildSiteCatalog({ env, gfsPortfolio, gfsRegistry }) {
     }
   } catch {}
 
-  // 兼容历史项目名
   if (byDomain.has('irmaacalc.xyz')) byLabel.set('irmaa calc', 'irmaacalc.xyz');
 
   const resolveDomain = (rawSite, project, textHint = '') => {
@@ -374,6 +526,7 @@ export function buildSiteCalendar({
   site = '',
   agent = '',
   type = '',
+  includePending = false,
   env = effectiveWorkspaceEnv(),
   index = null,
   gfsPortfolio = null,
@@ -404,7 +557,7 @@ export function buildSiteCalendar({
 
   const rawEvents = [];
 
-  // 1) GFS 首次上线日期（launch）
+  // 1) GFS 首次上线日期（launch，始终为已执行）
   for (const info of catalog.byDomain.values()) {
     if (!info.firstPublishedAt) continue;
     const parts = toBjParts(info.firstPublishedAt);
@@ -429,11 +582,72 @@ export function buildSiteCalendar({
       taskId: null,
       releaseVersion: info.liveVersion || null,
       result: 'done',
+      executed: true,
       urls: [`https://${info.domain}/`],
     });
   }
 
-  // 2) 运营台账（ops-ledger.sqlite）
+  // 2) 增长中心（先读增长中心，方便识别同分钟的 ops 汇总条目避免刷屏重复）
+  const growthMinuteKeys = new Set();
+  try {
+    const growth = listGrowth({ env });
+    if (growth?.status === 'ready' && Array.isArray(growth.items)) {
+      for (const item of growth.items) {
+        const parts = toBjParts(item.created_at || item.updated_at);
+        if (!parts) continue;
+        const domain = catalog.resolveDomain(item.site, null, item.title);
+        if (!domain) continue;
+        const hay = `${item.title || ''}\n${item.detail || ''}`;
+        const evType = VIDEO_RE.test(hay)
+          ? 'video'
+          : (item.kind === 'qa' ? 'qa' : 'research');
+        const agentInfo = normalizeAgent(item.created_by || item.updated_by, directory);
+
+        // 增长中心判定：
+        // - blocked 一律视为未完成/受阻
+        // - experiment 仅 verified/closed 算已出结论（open/testing/watching 仍在跑）
+        // - qa / competitor 由 Muse 提交时后端默认写 status='open'，实际检查/调研已完成，标为 executed=true 且不显示“进行中”
+        const isBlocked = item.status === 'blocked';
+        const isPendingExperiment = item.kind === 'experiment' && !['verified', 'closed'].includes(item.status);
+        const isBlockedByText = UNEXECUTED_TITLE_RE.test(item.title || '');
+        const executed = !isBlocked && !isPendingExperiment && !isBlockedByText;
+
+        if (executed) {
+          growthMinuteKeys.add(`${parts.date}|${parts.time}|${agentInfo.key}|${evType}`);
+        }
+
+        const detail = [
+          cleanText(item.detail, 700),
+          item.evidence ? `证据：${cleanText(item.evidence, 400)}` : '',
+          item.outcome_note ? `结论：${cleanText(item.outcome_note, 300)}` : '',
+        ].filter(Boolean).join('\n');
+
+        rawEvents.push({
+          id: `growth:${item.id}`,
+          date: parts.date,
+          time: parts.time,
+          at: parts.iso,
+          site: domain,
+          siteLabel: catalog.byDomain.get(domain)?.label || domain,
+          type: evType,
+          title: cleanText(item.title, 140),
+          detail,
+          source: 'growth',
+          sourceLabel: '增长中心',
+          agentKey: agentInfo.key,
+          agentLabel: agentInfo.label,
+          agentSource: agentInfo.key === 'unknown' ? 'unknown' : 'recorded',
+          taskId: item.linked_task_id || null,
+          releaseVersion: null,
+          result: executed ? 'done' : (item.status || 'open'),
+          executed,
+          urls: safeHttpsUrls(item.url ? [item.url] : []),
+        });
+      }
+    }
+  } catch {}
+
+  // 3) 运营台账（ops-ledger.sqlite）
   const opsData = readAllOpsEntries({ env, limit: 3000 });
   const opsReleaseKeys = new Set();
   if (opsData.status === 'ready') {
@@ -479,8 +693,17 @@ export function buildSiteCalendar({
       }
       if (!agentInfo) agentInfo = { key: 'unknown', label: EXTRA_AGENT_LABELS.unknown };
 
+      // 若同一分钟同一 Agent 已在增长中心写入了细粒度单站研究/QA，则跳过重复的班次汇总条目
+      if ((evType === 'research' || evType === 'qa') && /submit_growth/i.test(entry.summary || '')) {
+        if (growthMinuteKeys.has(`${parts.date}|${parts.time}|${agentInfo.key}|${evType}`)) {
+          continue;
+        }
+      }
+
+      const executed = entry.result === 'done' && !UNEXECUTED_TITLE_RE.test(entry.title || '');
+
       const versionNum = entry.releaseVersion ?? (evType === 'release' ? Number(hay.match(VERSION_RE)?.[1] || 0) || null : null);
-      if (evType === 'release' && versionNum) {
+      if (evType === 'release' && versionNum && executed) {
         opsReleaseKeys.add(`${parts.date}|${entry.domain}|v${versionNum}`);
       }
 
@@ -502,12 +725,13 @@ export function buildSiteCalendar({
         taskId,
         releaseVersion: versionNum,
         result: entry.result || null,
+        executed,
         urls: safeHttpsUrls(entry.urls),
       });
     }
   }
 
-  // 3) 日记 / record_site_release 记录（data/entries）
+  // 4) 日记 / record_site_release 记录（data/entries）
   for (const e of allEntries) {
     if (!e || typeof e !== 'object') continue;
     const rawDate = e.event_date && DATE_RE.test(String(e.event_date))
@@ -522,7 +746,7 @@ export function buildSiteCalendar({
     const hay = `${e.title || ''}\n${e.summary || ''}\n${e.text || ''}`;
     const versionNum = evType === 'release' ? (Number(hay.match(VERSION_RE)?.[1] || 0) || null) : null;
     if (evType === 'release' && versionNum && opsReleaseKeys.has(`${rawDate}|${domain}|v${versionNum}`)) {
-      continue; // 避免与 ops-ledger 同日同版本发版重复展示
+      continue;
     }
 
     let agentInfo = null;
@@ -548,6 +772,7 @@ export function buildSiteCalendar({
     const title = cleanText(e.title || String(e.text || '').split('\n')[0] || '站点记录', 140);
     const detail = cleanText(e.summary || e.text || '', 1200);
     const taskMatch = hay.match(TASK_ID_RE);
+    const executed = !UNEXECUTED_TITLE_RE.test(title);
 
     rawEvents.push({
       id: `entry:${e.id}`,
@@ -567,11 +792,12 @@ export function buildSiteCalendar({
       taskId: taskMatch ? taskMatch[1].toUpperCase() : null,
       releaseVersion: versionNum,
       result: 'done',
+      executed,
       urls: [],
     });
   }
 
-  // 4) 任务结单（data/tasks，仅 status === 'done'）
+  // 5) 任务结单（data/tasks，仅 status === 'done'）
   for (const t of allTasks) {
     if (!t || t.status !== 'done') continue;
     const rawTs = t.done_at || t.reviewed_at || t.updated_at || t.created_at;
@@ -582,9 +808,8 @@ export function buildSiteCalendar({
     const reviewerInfo = t.reviewed_by ? normalizeAgent(t.reviewed_by, directory) : null;
     const detailParts = [
       t.evidence ? cleanText(t.evidence, 600) : '',
-      `状态 done`,
-      agentInfo.key !== 'unknown' ? `执行：${agentInfo.label}` : '',
-      reviewerInfo && reviewerInfo.key !== 'unknown' && reviewerInfo.key !== agentInfo.key ? `验收：${reviewerInfo.label}` : '',
+      agentInfo.key !== 'unknown' ? `执行人：${agentInfo.label}` : '',
+      reviewerInfo && reviewerInfo.key !== 'unknown' && reviewerInfo.key !== agentInfo.key ? `复核人：${reviewerInfo.label}` : '',
     ].filter(Boolean);
 
     rawEvents.push({
@@ -605,53 +830,10 @@ export function buildSiteCalendar({
       taskId: t.id,
       releaseVersion: null,
       result: 'done',
+      executed: true,
       urls: [],
     });
   }
-
-  // 5) 增长中心（data/inf-growth.json）
-  try {
-    const growth = listGrowth({ env });
-    if (growth?.status === 'ready' && Array.isArray(growth.items)) {
-      for (const item of growth.items) {
-        const parts = toBjParts(item.created_at || item.updated_at);
-        if (!parts) continue;
-        const domain = catalog.resolveDomain(item.site, null, item.title);
-        if (!domain) continue;
-        const hay = `${item.title || ''}\n${item.detail || ''}`;
-        const evType = VIDEO_RE.test(hay)
-          ? 'video'
-          : (item.kind === 'qa' ? 'qa' : 'research');
-        const agentInfo = normalizeAgent(item.created_by || item.updated_by, directory);
-        const detail = [
-          cleanText(item.detail, 700),
-          item.evidence ? `证据：${cleanText(item.evidence, 400)}` : '',
-          item.outcome_note ? `结论：${cleanText(item.outcome_note, 300)}` : '',
-        ].filter(Boolean).join('\n');
-
-        rawEvents.push({
-          id: `growth:${item.id}`,
-          date: parts.date,
-          time: parts.time,
-          at: parts.iso,
-          site: domain,
-          siteLabel: catalog.byDomain.get(domain)?.label || domain,
-          type: evType,
-          title: cleanText(item.title, 140),
-          detail,
-          source: 'growth',
-          sourceLabel: '增长中心',
-          agentKey: agentInfo.key,
-          agentLabel: agentInfo.label,
-          agentSource: agentInfo.key === 'unknown' ? 'unknown' : 'recorded',
-          taskId: item.linked_task_id || null,
-          releaseVersion: null,
-          result: item.status || null,
-          urls: safeHttpsUrls(item.url ? [item.url] : []),
-        });
-      }
-    }
-  } catch {}
 
   // 6) 本地外链库（data/backlinks.json）
   try {
@@ -668,6 +850,7 @@ export function buildSiteCalendar({
       const domain = catalog.resolveDomain(b.site || b.target, b.project);
       if (!domain) continue;
       const media = b.media || b.from || b.domain || '';
+      const executed = b.status === 'published' || b.indexed === 'yes';
       rawEvents.push({
         id: `backlink:${b.id || `${domain}:${parts.date}:${media}`}`,
         date: parts.date,
@@ -676,7 +859,7 @@ export function buildSiteCalendar({
         site: domain,
         siteLabel: catalog.byDomain.get(domain)?.label || domain,
         type: 'backlink',
-        title: cleanText(media ? `外链：${media}` : '外链记录', 120),
+        title: cleanText(media ? `外链已上线：${media}` : '外链记录', 120),
         detail: cleanText([b.anchor ? `锚文本：${b.anchor}` : '', b.note || '', b.indexed ? `收录：${b.indexed}` : ''].filter(Boolean).join(' · '), 600),
         source: 'backlinks',
         sourceLabel: '外链库',
@@ -685,21 +868,26 @@ export function buildSiteCalendar({
         agentSource: 'recorded',
         taskId: null,
         releaseVersion: null,
-        result: b.status === 'published' || b.indexed === 'yes' ? 'done' : null,
+        result: executed ? 'done' : 'proposed',
+        executed,
         urls: safeHttpsUrls([b.article_url, b.url].filter(Boolean)),
       });
     }
   } catch {}
 
-  // 按时间倒序排列（同日新动作在前）
-  rawEvents.sort((a, b) => String(b.date).localeCompare(String(a.date))
+  // 统一转为大白话展示字段（同时保留 rawTitle 和 detail 供展开查看）
+  const humanized = rawEvents.map(humanizeEvent);
+
+  // 按时间倒序排列
+  humanized.sort((a, b) => String(b.date).localeCompare(String(a.date))
     || String(b.at || '').localeCompare(String(a.at || ''))
     || String(a.id).localeCompare(String(b.id)));
 
-  const earliestDate = rawEvents.length ? rawEvents[rawEvents.length - 1].date : null;
-  const monthAll = rawEvents.filter((e) => e.date.startsWith(`${targetMonth}-`));
+  const earliestDate = humanized.length ? humanized[humanized.length - 1].date : null;
+  const monthRaw = humanized.filter((e) => e.date.startsWith(`${targetMonth}-`));
+  const hiddenPendingCount = monthRaw.filter((e) => !e.executed).length;
+  const monthAll = includePending ? monthRaw : monthRaw.filter((e) => e.executed);
 
-  // 统计全月站点、Agent、类型计数（始终基于整月未筛选数据，方便前端筛选器即时切换）
   const siteCounts = new Map();
   const agentCounts = new Map();
   const typeCounts = Object.fromEntries(SITE_CALENDAR_TYPES.map((t) => [t.key, 0]));
@@ -714,7 +902,6 @@ export function buildSiteCalendar({
     agentCounts.set(e.agentKey, prev);
   }
 
-  // 汇总站点下拉列表（全部已知站点 + 本月出现的站点）
   const siteSet = new Map();
   for (const info of catalog.byDomain.values()) {
     siteSet.set(info.domain, { domain: info.domain, label: info.label, count: siteCounts.get(info.domain) || 0 });
@@ -725,7 +912,6 @@ export function buildSiteCalendar({
   const sites = [...siteSet.values()].sort((a, b) => b.count - a.count || a.domain.localeCompare(b.domain));
   const topSite = sites.find((s) => s.count > 0) || null;
 
-  // 汇总 Agent 筛选列表（内置 4 位 + 自定义 Agent + 本月出现的其他身份）
   const agentMap = new Map();
   for (const info of directory.byKey.values()) {
     if (['huangdou', 'landun', 'antigravity', 'dun'].includes(info.key) || !info.builtin) {
@@ -758,7 +944,6 @@ export function buildSiteCalendar({
     || agents.find((a) => a.count > 0)
     || null;
 
-  // 可选服务端过滤（若前端传参）
   const normSite = String(site || '').trim().toLowerCase();
   const normAgent = String(agent || '').trim().toLowerCase();
   const normType = String(type || '').trim().toLowerCase();
@@ -774,7 +959,11 @@ export function buildSiteCalendar({
     month: targetMonth,
     today,
     earliestDate,
-    dataNote: '实时聚合自 INF 运营台账、发版记录、任务结单、增长中心与 GFS 站点清单（注：INF 台账最早自 2026-12-18 起，此前除首次上线外记录较少，不代表未做事）。',
+    includePending: Boolean(includePending),
+    hiddenPendingCount,
+    dataNote: includePending
+      ? '当前包含未执行/受阻与例行空跑记录（INF 台账最早自 2026-12-18 起）。'
+      : `默认只显示已真实执行的动作（已自动隐藏本月 ${hiddenPendingCount} 条待执行/受阻/空跑记录；INF 台账最早自 2026-12-18 起）。`,
     totalCount: monthAll.length,
     filteredCount: events.length,
     typeCounts,
@@ -786,7 +975,7 @@ export function buildSiteCalendar({
   };
 }
 
-export async function loadSiteCalendar({ month, site, agent, type, refresh = false, index = null, env = effectiveWorkspaceEnv() } = {}) {
+export async function loadSiteCalendar({ month, site, agent, type, includePending = false, refresh = false, index = null, env = effectiveWorkspaceEnv() } = {}) {
   try {
     await refreshGfsRegistry({ maxWait: refresh ? 3500 : 1200 });
   } catch {}
@@ -795,6 +984,7 @@ export async function loadSiteCalendar({ month, site, agent, type, refresh = fal
     site,
     agent,
     type,
+    includePending,
     env,
     index,
     gfsRegistry: currentGfsRegistry(),

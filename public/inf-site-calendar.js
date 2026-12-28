@@ -1,17 +1,18 @@
-/* 站点日历（#/calendar）：按月查看各站每天做了什么，按站点、类型与执行 Agent 筛选。
+/* 站点日历（#/calendar）：按月查看各站每天真实做了什么，支持按站点、动作类型与执行 Agent 筛选。
+   默认只看「已执行」动作，主卡片直白展示中文结论，原始日志收纳进展开区。
    classic script，挂在 window.InfSiteCalendar.mount(root, ym) */
 (function () {
   'use strict';
 
   const TYPES = [
-    { key: 'launch', label: '上线', colorVar: 'var(--cal-launch)' },
-    { key: 'release', label: '发版', colorVar: 'var(--cal-release)' },
-    { key: 'backlink', label: '外链', colorVar: 'var(--cal-backlink)' },
-    { key: 'video', label: '视频', colorVar: 'var(--cal-video)' },
-    { key: 'card', label: '任务结单', colorVar: 'var(--cal-card)' },
-    { key: 'research', label: '研究', colorVar: 'var(--cal-research)' },
-    { key: 'qa', label: 'QA', colorVar: 'var(--cal-qa)' },
-    { key: 'other', label: '其他', colorVar: 'var(--cal-other)' },
+    { key: 'launch', label: '上线', desc: '新站首次发布上线', colorVar: 'var(--cal-launch)' },
+    { key: 'release', label: '发版', desc: '改站或更新后发布新版本', colorVar: 'var(--cal-release)' },
+    { key: 'backlink', label: '外链', desc: '发布免费/付费外链或复查存活', colorVar: 'var(--cal-backlink)' },
+    { key: 'video', label: '视频', desc: '制作或发布海外推广视频', colorVar: 'var(--cal-video)' },
+    { key: 'card', label: '任务结单', desc: '完成并关闭一张待办任务卡', colorVar: 'var(--cal-card)' },
+    { key: 'research', label: '研究', desc: '竞品对比、关键词或流量分析', colorVar: 'var(--cal-research)' },
+    { key: 'qa', label: 'QA', desc: '实测网站电脑端与手机端体验', colorVar: 'var(--cal-qa)' },
+    { key: 'other', label: '其他', desc: '流量异常监测等其他动作', colorVar: 'var(--cal-other)' },
   ];
   const TYPE_MAP = Object.fromEntries(TYPES.map((t) => [t.key, t]));
 
@@ -36,15 +37,12 @@
     unknown: '未标记',
   };
 
-  const RESULT_CN = {
-    done: '已完成',
+  const PENDING_RESULT_CN = {
     proposed: '待执行',
-    blocked: '受阻',
-    open: '进行中',
+    blocked: '受阻未成',
+    open: '未完成',
     watching: '观察中',
     testing: '实验中',
-    verified: '已验证',
-    closed: '已关闭',
   };
 
   const CUSTOM_PALETTE = ['#e11d48', '#0284c7', '#16a34a', '#9333ea', '#ca8a04', '#0891b2'];
@@ -75,6 +73,14 @@
   function shortSiteName(domain, label) {
     if (!domain || domain === 'all') return label || '全站';
     return domain.split('.')[0] || domain;
+  }
+
+  function friendlySiteDisplay(e) {
+    if (!e.site || e.site === 'all') return '全站';
+    if (e.siteLabel && e.siteLabel.toLowerCase() !== e.site.toLowerCase()) {
+      return `${e.siteLabel}（${e.site}）`;
+    }
+    return e.site;
   }
 
   function agentStyle(key, label) {
@@ -129,6 +135,7 @@
       siteFilter: '',
       agentFilter: '',
       offTypes: new Set(),
+      includePending: false,
       selectedDate: '',
       expandedIds: new Set(),
       loading: false,
@@ -170,6 +177,7 @@
       render();
       try {
         const qs = new URLSearchParams({ month: state.ym });
+        if (state.includePending) qs.set('includePending', '1');
         if (forceRefresh) qs.set('refresh', '1');
         const data = await api(`/api/inf/site-calendar?${qs.toString()}`);
         if (isStale()) return;
@@ -208,11 +216,16 @@
       const tInfo = TYPE_MAP[e.type] || TYPE_MAP.other;
       const agStyle = agentStyle(e.agentKey, e.agentLabel);
       const isOpen = state.expandedIds.has(e.id);
-      const statusText = e.result && e.result !== 'done' ? (RESULT_CN[e.result] || e.result) : '';
+      const pendingLabel = e.executed === false
+        ? (PENDING_RESULT_CN[e.result] || '未执行/空跑')
+        : '';
       const sourceText = AGENT_SOURCE_CN[e.agentSource] || '已记录';
-      const detailPreview = String(e.detail || '').replace(/\s+/g, ' ').trim();
+      const plainSummary = String(e.summary || e.detail || '').replace(/\s+/g, ' ').trim();
+      const hasRawLog = Boolean((e.detail && e.detail !== plainSummary) || (e.rawTitle && e.rawTitle !== e.title));
 
-      const card = el('article', { class: `inf-cal-ev-card ${isOpen ? 'is-open' : ''}` });
+      const card = el('article', {
+        class: `inf-cal-ev-card ${isOpen ? 'is-open' : ''} ${e.executed === false ? 'is-pending' : ''}`,
+      });
       const rowBtn = el('button', {
         type: 'button',
         class: 'inf-cal-ev-row',
@@ -223,7 +236,7 @@
           render();
         },
       },
-        el('span', { class: 'inf-cal-ev-type', style: `--type-color:${tInfo.colorVar}`, text: tInfo.label }),
+        el('span', { class: 'inf-cal-ev-type', style: `--type-color:${tInfo.colorVar}`, title: tInfo.desc, text: tInfo.label }),
         el('div', { class: 'inf-cal-ev-body' },
           el('div', { class: 'inf-cal-ev-top' },
             el('span', { class: 'inf-cal-ev-title', text: e.title }),
@@ -236,12 +249,12 @@
               e.agentLabel,
             ),
             e.releaseVersion ? el('span', { class: 'inf-cal-ev-status', text: `v${e.releaseVersion}` }) : null,
-            statusText ? el('span', { class: `inf-cal-ev-status ${e.result === 'blocked' ? 'is-blocked' : ''}`, text: statusText }) : null,
+            pendingLabel ? el('span', { class: `inf-cal-ev-status ${e.result === 'blocked' ? 'is-blocked' : ''}`, text: pendingLabel }) : null,
             e.time ? el('span', { class: 'inf-cal-ev-time', text: e.time }) : null,
           ),
           el('div', { class: 'inf-cal-ev-sub' },
-            el('span', { class: 'inf-cal-ev-site', text: e.site === 'all' ? '全站' : e.site }),
-            detailPreview ? ` · ${detailPreview}` : '',
+            el('span', { class: 'inf-cal-ev-site', text: friendlySiteDisplay(e) }),
+            plainSummary ? ` · ${plainSummary}` : '',
           ),
         ),
         el('span', { class: 'inf-cal-ev-chev', 'aria-hidden': 'true', text: '›' }),
@@ -271,13 +284,23 @@
           }));
         }
 
+        const rawDetails = hasRawLog
+          ? el('details', { class: 'inf-cal-raw-box' },
+              el('summary', { text: '查看 Agent 原始记录（技术明细）' }),
+              e.rawTitle ? el('div', { class: 'inf-cal-raw-title', text: `原标题：${e.rawTitle}` }) : null,
+              e.detail ? el('pre', { class: 'inf-cal-raw-pre', text: e.detail }) : null,
+            )
+          : null;
+
         const detailBox = el('div', { class: 'inf-cal-ev-detail' },
-          e.detail ? el('p', { class: 'inf-cal-ev-detail-text', text: e.detail }) : null,
+          plainSummary ? el('p', { class: 'inf-cal-ev-detail-text', text: plainSummary }) : null,
           el('div', { class: 'inf-cal-ev-meta' },
-            el('span', { text: `来源：${e.sourceLabel || e.source}` }),
+            el('span', { text: `类型：${tInfo.label}（${tInfo.desc}）` }),
             el('span', { text: `执行 Agent：${e.agentLabel}（${sourceText}）` }),
-            el('span', { text: `日期：${e.date}${e.time ? ' ' + e.time : ''}` }),
+            el('span', { text: `来源：${e.sourceLabel || e.source}` }),
+            el('span', { text: `时间：${e.date}${e.time ? ' ' + e.time : ''}` }),
           ),
+          rawDetails,
           links.childElementCount ? links : null,
         );
         card.append(detailBox);
@@ -347,27 +370,23 @@
 
       if (!state.data && state.loading) {
         content.append(el('div', { class: 'inf-cal-empty' },
-          el('strong', { text: '正在聚合站群动作与 Agent 记录…' }),
-          '正在读取运营台账、发版记录、任务结单、增长中心与 GFS 站点清单。',
+          el('strong', { text: '正在整理本月已执行的站群动作…' }),
+          '正在汇总发版、外链、视频、任务结单、体验巡检与研究记录。',
         ));
         wrap.append(content);
         root.replaceChildren(wrap);
         return;
       }
 
-      const data = state.data || { events: [], sites: [], agents: [], typeCounts: {}, today: '' };
+      const data = state.data || { events: [], sites: [], agents: [], typeCounts: {}, today: '', hiddenPendingCount: 0 };
       const visible = filteredEvents();
 
-      // 计算当前筛选下的统计
       const siteCountMap = new Map();
       const agentCountMap = new Map();
-      const typeCountMap = Object.fromEntries(TYPES.map((t) => [t.key, 0]));
       for (const e of visible) {
-        typeCountMap[e.type] = (typeCountMap[e.type] || 0) + 1;
         if (e.site && e.site !== 'all') siteCountMap.set(e.site, (siteCountMap.get(e.site) || 0) + 1);
         agentCountMap.set(e.agentKey, (agentCountMap.get(e.agentKey) || 0) + 1);
       }
-      // 类型胶囊上的计数按“站点 + Agent 已选，不含类型自身关闭”计算，方便看出被关掉的类型原来有几条
       const preTypeCounts = Object.fromEntries(TYPES.map((t) => [t.key, 0]));
       const preAgentCounts = new Map();
       for (const e of (data.events || [])) {
@@ -389,7 +408,7 @@
       // 2. 汇总条
       const statsRow = el('div', { class: 'inf-cal-stats' },
         el('span', { class: 'inf-cal-total' },
-          hasActiveFilter ? '当前筛选共 ' : '本月共 ',
+          hasActiveFilter ? '当前筛选共 ' : (state.includePending ? '本月共 ' : '本月已执行 '),
           el('strong', { text: String(visible.length) }),
           ' 个动作',
         ),
@@ -432,7 +451,7 @@
         content.append(el('p', { class: 'inf-cal-note', text: data.dataNote }));
       }
 
-      // 3. 筛选区：站点下拉 + Agent 切换胶囊 + 8 类动作色标
+      // 3. 筛选区：站点 + 已执行开关 + Agent + 8 类动作色标
       const siteSelect = el('select', {
         class: 'inf-cal-select',
         'aria-label': '按站点筛选',
@@ -444,10 +463,28 @@
       const allSites = Array.isArray(data.sites) ? data.sites : [];
       siteSelect.append(el('option', { value: '', text: `全部站点（${allSites.length} 个）` }));
       for (const s of allSites) {
-        const label = s.count > 0 ? `${s.domain}（${s.count}）` : s.domain;
+        const display = s.label && s.label.toLowerCase() !== s.domain.toLowerCase()
+          ? `${s.label} · ${s.domain}`
+          : s.domain;
+        const label = s.count > 0 ? `${display}（${s.count}）` : display;
         siteSelect.append(el('option', { value: s.domain, text: label }));
       }
       siteSelect.value = state.siteFilter;
+
+      const pendingToggle = (data.hiddenPendingCount > 0 || state.includePending)
+        ? el('button', {
+            type: 'button',
+            class: `inf-cal-reset-btn ${state.includePending ? 'is-on' : ''}`,
+            title: '默认只看已执行的动作；开启后可查看待执行、受阻或无产出的例行巡检',
+            text: state.includePending
+              ? '✓ 正在显示未执行/空跑（点此仅看已执行）'
+              : `查看未执行/受阻（${data.hiddenPendingCount}）`,
+            onClick: () => {
+              state.includePending = !state.includePending;
+              load(false);
+            },
+          })
+        : null;
 
       const agentBar = el('div', { class: 'inf-cal-agent-bar', role: 'group', 'aria-label': '按执行 Agent 筛选' });
       const totalPreAgent = [...preAgentCounts.values()].reduce((a, b) => a + b, 0);
@@ -469,7 +506,7 @@
           type: 'button',
           class: `inf-cal-agent-pill ${isActive ? 'is-active' : ''} ${isDim ? 'is-dim' : ''}`,
           style: `--pill-color:${st.color}`,
-          title: `只看 ${a.label} 的动作`,
+          title: `只看 ${a.label} 的已执行动作`,
           onClick: () => {
             state.agentFilter = isActive ? '' : a.key;
             render();
@@ -488,6 +525,7 @@
           type: 'button',
           class: `inf-cal-type-pill ${isOff ? 'is-off' : ''}`,
           style: `--type-color:${t.colorVar}`,
+          title: `${t.label}：${t.desc}`,
           'aria-pressed': isOff ? 'false' : 'true',
           onClick: () => {
             if (state.offTypes.has(t.key)) state.offTypes.delete(t.key);
@@ -505,6 +543,7 @@
         el('div', { class: 'inf-cal-filter-row' },
           el('span', { class: 'inf-cal-filter-label', text: '站点' }),
           siteSelect,
+          pendingToggle,
           hasActiveFilter
             ? el('button', { type: 'button', class: 'inf-cal-reset-btn', text: '重置筛选', onClick: resetFilters })
             : null,
@@ -552,7 +591,7 @@
           tags.append(el('div', {
             class: 'inf-cal-chip',
             style: `--type-color:${tInfo.colorVar}`,
-            title: `[${tInfo.label}] ${ev.site} · ${ev.title}（${ev.agentLabel}）`,
+            title: `[${tInfo.label}] ${friendlySiteDisplay(ev)} · ${ev.title}（${ev.agentLabel}）`,
           },
             el('span', { class: 'inf-cal-chip-dot' }),
             el('span', { class: 'inf-cal-chip-text', text: shortSiteName(ev.site, ev.siteLabel) }),
@@ -572,7 +611,7 @@
         const cell = el('button', {
           type: 'button',
           class: `inf-cal-cell ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`,
-          'aria-label': `${dateKey}，${dayEvs.length} 个动作`,
+          'aria-label': `${dateKey}，${dayEvs.length} 个已执行动作`,
           onClick: () => {
             state.selectedDate = dateKey;
             render();
@@ -591,7 +630,6 @@
         grid.append(cell);
       }
 
-      // 补齐末尾空格，让底部网格对齐
       const tail = (firstDow + daysInMonth) % 7;
       if (tail > 0) {
         for (let i = 0; i < 7 - tail; i++) {
@@ -601,7 +639,7 @@
       board.append(grid);
       content.append(board);
 
-      // 5. 选中日期的当日动作明细面板（对照截图 1）
+      // 5. 选中日期的当日已执行动作明细
       const activeDate = state.selectedDate || pickDefaultDate(data);
       const dayEvents = byDate.get(activeDate) || [];
       const dayAgentCounts = new Map();
@@ -636,7 +674,7 @@
           el('div', { class: 'inf-cal-day-title-wrap' },
             el('h2', { class: 'inf-cal-day-title', text: fmtDayHeading(activeDate) }),
             activeDate === data.today ? el('span', { class: 'inf-cal-today-tag', text: '今天' }) : null,
-            el('span', { class: 'inf-cal-day-sub', text: `${dayEvents.length} 个动作` }),
+            el('span', { class: 'inf-cal-day-sub', text: `${dayEvents.length} 个已执行动作` }),
           ),
           dayAgentsWrap.childElementCount ? dayAgentsWrap : null,
         ),
@@ -644,8 +682,8 @@
 
       if (!dayEvents.length) {
         dayPanel.append(el('div', { class: 'inf-cal-empty' },
-          el('strong', { text: `${activeDate} 暂无符合条件的动作` }),
-          hasActiveFilter ? '可以点上方「重置筛选」查看当天全部记录。' : '点击日历中有记录的日期查看详细动作与执行 Agent。',
+          el('strong', { text: `${activeDate} 暂无已执行的动作` }),
+          hasActiveFilter ? '可以点上方「重置筛选」查看当天全部已执行记录。' : '点击日历中有记录的日期查看详细动作与执行 Agent。',
         ));
       } else {
         const listEl = el('div', { class: 'inf-cal-ev-list' }, ...dayEvents.map(renderEventCard));
