@@ -1306,7 +1306,7 @@ test('能力分配：按本次交付路由，明确指定、原租约、发布�
 test('只读报告不进发布队列；实际写入、显式要求和历史评审保持原闸门', () => {
   const report = { status: 'open', kind: 'check', title: '只读 SEO 诊断', assignee: 'huangdou',
     done_when: '输出评估报告，列出后续建议。', context: '本次仅交报告；后续发布需另行审批。上线前检查结果存档。' };
-  for (const context of [report.context, '只交诊断报告。发布另走审批。', '输出报告；记录上线时间与发布版本。', '仅做调研。提出上线建议，不实施。',
+  for (const context of [report.context, '只读核验 v2 部署后数据', '只读复核修复版 v2，部署后检查线上状态', '只交诊断报告。发布另走审批。', '输出报告；记录上线时间与发布版本。', '仅做调研。提出上线建议，不实施。',
     '只读评估是否需要发布', '仅交报告，不涉及发布', '只读核验发布前后流量', '仅交复检报告；不涉及改站或发布', '只读复核，不做任何部署', '只读复查，后续如需发布须单独提案']) {
     const d = taskDispatch({ ...report, context });
     assert.equal(d.publish_required, false, context);
