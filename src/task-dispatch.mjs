@@ -96,7 +96,10 @@ const CONDITIONAL_PAID_SKIP_RE = /(?:如|如果|若)(?:果)?(?:要求|需要|强
 const MAJOR_DECISION_NEGATED_RE = /(?:不|无需|不用|不必|禁止|严禁|勿|仅|只)(?:做|执行|实施|推进|是)?\s*(?:研究|评估|调研|规划|方案|草稿)?\s*(?:上线新站|发布新站|新站上线|大重构|整体重构|重建架构|架构重构)/gi;
 const OWNER_MAJOR_DECISION_RE = /(?:(?:上线|发布|启动|开建|买域名并上线|部署上线)\s*(?:一个|1\s*个|全新|新)?\s*(?:新站|独立站|站)|新站(?:上线|发布)|launch(?:ing)?\s+(?:a\s+)?new\s+site|new\s+site\s+launch|(?:实质性?|较大?|重大?|整体|全站|全面|大)\s*(?:重构|重写|改版架构|架构改造)|重建架构|架构重构|major\s+refactor|full\s+rewrite|re-?architect)/i;
 const RELEASE_POLICY_RE = /(?:正式)?(?:发布|上线|改站|改代码|改配置|部署|推送|提示位置\s*QA|线上验收|v\d+.*(?:验收|QA|发布))/i;
-const ONLY_RESEARCH_CLAUSE_RE = /(?:仅限|只做|仅做|只评估|不直接改站|不改站|仅整理|只读|不发布|不上线|未发布|未改站)/i;
+const READ_ONLY_RE = /只读|仅(?:出|交|提交|输出|提供|做)(?:诊断|分析|调研|报告|建议|结论|清单)|read[- ]only/i;
+const TECH_WORK_RE = /开发|技术(?:核验|验证|排障|复核|检查|实现)|修复(?:脚本|代码|程序|接口)|重构|编程|调试|代码审查|修复\s*bug/i;
+const NEW_LINK_RE = /(?:外链|反链|目录|backlinks?)[^。；,，\n]{0,12}(?<!不|禁|非|勿|免|无)(?:新投(?:放|递)?|首次提交)|(?<!不|禁|非|勿|免|无)(?:新投(?:放|递)?|首次提交|提交新|提交(?=外链|反链))[^。；,，\n]{0,12}(?:外链|反链|目录|backlinks?)/i;
+const PRODUCT_QA_RE = /产品体验|手机端|移动端|同名变体|历史回执|候选(?:复检|核查|复查|复核)/i;
 const SIMPLE_SIGNAL_RE = /内链|标题|文案|日期|ads\.txt|补段|补一节|FAQ|检查|复测|观察|pitch|跟进|核查线上|验证线上|sitemap.*提交|IndexNow|目录|外链|QA|验收|经验|门槛|转录|爬虫|robots|收录|收编|候补/i;
 const COMPLEX_TECH_RE = /代码|开发|重构|Bug|修复脚本|架构|数据库|迁移|部署|服务器|Docker|容器|MCP|API|索引(异常|消失|归零)|归零|降权|处罚|暴跌/i;
 const DUN_RE = /新词演练|新需求|病毒趋势|独立候选研究|竞品发现/i;
@@ -188,7 +191,22 @@ export function extractOriginalContext(rawContext) {
 }
 
 const ACTUAL_PUBLISH_ACTION_RE = /(?:正式)?(?:发布|上线|部署|推送到线上|线上发布|publish(?:ing)?\s+(?:live|changes?|the\s+site|to\s+prod)|deploy(?:ing)?\s+(?:to\s+prod|live|changes?)|go\s+live)/i;
-const NOT_PUBLISH_CONTEXT_RE = /(?:发布后|上线后|已上线|已发布|未发布|未改站|不改站|不直接改站|不发布|不上线|发布另行批准|(?:编辑|平台|人工|目录)?\s*审核后\s*上线|(?:列出|列明|明确|说明|标注|评估|建议|汇报)[^。；\n]{0,18}(?:需站长确认的)?(?:发布|上线|打勾)|发布(?:项|清单|建议|计划|规划)|上线清单|launch_tick|仅限|只做|仅做|只读|草案|草稿|候选|release\s*词|观察期|复测|诊断|调研)/i;
+// 仅去掉非操作对象本身，不能因同句出现“只读/候选/诊断”而吞掉另一个真实发布动作。
+const NO_RELEASE_RE = /不直接改站|(?:已|未)(?:正式)?(?:发布|上线|部署)|(?:不涉及|不做任何|不执行|严禁|禁止|不得|不要|不)(?:单独|直接|正式)?(?:改站|发布|上线|部署)(?:[或、/](?:改站|发布|上线|部署))*|(?:核查|评估|判断)是否(?:需要|需)?(?:发布|上线|部署)|(?:发布|上线|部署)(?:需|须|要)?(?:另走|另行|另案|另开|单独)(?:审批|评审|提案|申请|确认|批准)|(?:编辑|平台|人工|目录)\s*审核后\s*上线/g;
+const RELEASE_REFERENCE_RE = /(?:发布|上线|部署)(?:前后|前|后)(?=的|检查|核查|复查|观察|复测|复盘|诊断|分析|验收|数据|流量|报告|提交\s*IndexNow|\s|$)|(?:发布|上线|部署)(?:清单|建议|计划|规划|时间|日期|历史|项|状态|记录|风险|条件)(?=$|[\s，,；;、。与和及）)\]])|(?:记录|核对|核查|检查|确认|查看)(?:当前|历史|原)?(?:发布|上线|部署)版本|发布\/打勾项/gi;
+function releaseActions(t) {
+  return [t?.title, t?.done_when, extractOriginalContext(t?.context)]
+    // 不复用人工锁的整句清理：条件、付费提示等可能与真正的发布动作在同一段。
+    .flatMap(text => String(text || '').split(/[。；;\n，,]+/))
+    .map(part => {
+      part = part.replace(DEFERRED_RELEASE_RE, ' ').replace(ZERO_NO_ACTION_SLASH_RE, ' ')
+        .replace(ZERO_NO_ACTION_SINGLE_RE, ' ').replace(NEGATED_LIST_RE, ' ')
+        .replace(NO_RELEASE_RE, ' ').replace(NEGATED_CONSTRAINT_RE, ' ');
+      if (/(?:(?:修改|更新|调整|变更)[^，,]{0,16}|正式|执行|立即|然后|并|再)(?:发布|上线|部署)/.test(part)) return part;
+      return part.replace(RELEASE_REFERENCE_RE, ' ')
+        .replace(/(?:记录|核对|核查|检查|查看)\s*[与及、]\s*(?:发布|上线|部署)版本/g, ' ');
+    }).join('\n');
+}
 
 /** 判定是否为需要走「Dot 评审通过后再由原 Muse 发布」的真实发布任务 */
 export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
@@ -200,21 +218,7 @@ export function isActualPublishTask(t, { ownerAssignee = null } = {}) {
     return !actor || MUSE_PUBLISHERS.has(actor);
   }
   if (!actor || !MUSE_PUBLISHERS.has(actor)) return false;
-  const raw = `${t?.title || ''} ${t?.done_when || ''} ${extractOriginalContext(t?.context)}`;
-  const clauses = raw.split(/[。；;\n]+/).map((c) => c.trim()).filter(Boolean);
-  const hasAffirmativePublish = clauses.some((clause) => {
-    const subParts = clause.split(/(?:然后|并且|随后|后再|之后再|，并|,并)/);
-    return subParts.some((part) => {
-      const p = part.trim();
-      if (!p) return false;
-      if (NOT_PUBLISH_CONTEXT_RE.test(p) && !/(?:修改|更新|调整|改动|变更)[^。；\n]{0,12}(?:发布|上线|部署)/.test(p)) {
-        return false;
-      }
-      const stripped = stripNonActionClauses(p);
-      return ACTUAL_PUBLISH_ACTION_RE.test(stripped);
-    });
-  });
-  return hasAffirmativePublish;
+  return ACTUAL_PUBLISH_ACTION_RE.test(releaseActions(t));
 }
 
 const STOP_ON_PAID_RE = /(?:若|如|遇到|或|且)?\s*涉及\s*付费(?:\s*\/\s*私有路径)?\s*时\s*停止/gi;
@@ -386,24 +390,8 @@ export function resolveApprovalPlan(t, { proposer = null, ownerAssignee = null }
 
 export function resolveReviewPolicy(t) {
   if (t?.review_policy === 'release') return 'release';
-  const orig = extractOriginalContext(t?.context);
-  const raw = `${t?.title || ''} ${t?.done_when || ''} ${orig}`;
-  const clauses = raw.split(/[。；;\n]+/).map((c) => c.trim()).filter(Boolean);
-  const hasRealReleaseClause = clauses.some((clause) => {
-    const subParts = clause.split(/(?:然后|并且|随后|后再|之后再|，并|,并)/);
-    return subParts.some((part) => {
-      const p = part.trim();
-      if (!p) return false;
-      if (ONLY_RESEARCH_CLAUSE_RE.test(p) && !/(?:修改|更新|调整|改动|变更)(?:配置|代码|站点|页面)/.test(p)) {
-        return false;
-      }
-      const stripped = stripNonActionClauses(p);
-      return RELEASE_POLICY_RE.test(stripped);
-    });
-  });
-  if (hasRealReleaseClause) return 'release';
-  if (t?.review_policy === 'direct') return 'direct';
-  return 'direct';
+  const actions = releaseActions(t);
+  return ACTUAL_PUBLISH_ACTION_RE.test(actions) || RELEASE_POLICY_RE.test(actions) ? 'release' : 'direct';
 }
 
 export function resolveProposer(t, customLabels = null) {
@@ -436,14 +424,22 @@ export function resolveAssignee(t, complexity) {
   if (isValidAssignee(t?.assignee)) {
     return { key: t.assignee, explicit: true };
   }
-  const text = `${t?.title || ''} ${t?.blocked_reason || ''} ${t?.wait_for || ''} ${t?.wait_event || ''} ${t?.done_when || ''}`;
+  const text = taskFullText(t, { normalizeResearchContext: false });
   if (isHardOwnerTask(t)) return { key: 'owner', explicit: false };
   const simple = isSimpleTask(t, complexity);
   if (t?.executor === 'human' && !simple) return { key: 'owner', explicit: false };
+  // 不用新路由替换已有受管租约或真实版本的执行人。
+  if (t?.status === 'claimed' && t.claim_id && isAgentAssignee(t.claimed_by)) return { key: t.claimed_by, explicit: false };
+  if (MUSE_PUBLISHERS.has(t?.publish_review?.by)) return { key: t.publish_review.by, explicit: false };
+  if (isActualPublishTask(t, { ownerAssignee: 'huangdou' })) {
+    return { key: LANDUN_RE.test(text) ? 'landun' : 'huangdou', explicit: false };
+  }
+  if (TECH_WORK_RE.test(text) || NEW_LINK_RE.test(text)) return { key: 'antigravity', explicit: false };
+  if (PRODUCT_QA_RE.test(text)) return { key: 'landun', explicit: false };
   if (DUN_RE.test(text) && !LANDUN_RE.test(text)) return { key: 'dun', explicit: false };
   if (LANDUN_RE.test(text)) return { key: 'landun', explicit: false };
   if (COMPLEX_TECH_RE.test(text) && !HUANGDOU_RE.test(text)) return { key: 'antigravity', explicit: false };
-  if (HUANGDOU_RE.test(text)) return { key: 'huangdou', explicit: false };
+  if (HUANGDOU_RE.test(text) || DATA_RE.test(text)) return { key: 'huangdou', explicit: false };
   if (simple) return { key: 'huangdou', explicit: false };
   if (t?.executor === 'human') return { key: 'owner', explicit: false };
   return { key: 'antigravity', explicit: false };
@@ -521,13 +517,38 @@ function defaultNextAction(t, { state, assigneeKey, assigneeLabel, waitKind, wai
 // A reviewer is a role with live approval access, not merely a well-formed name.
 // Exclude everyone who authored or executed the work. AGY is escalation-only.
 export function deliveryReviewer(t, executor, canReview = key => AGENT_ASSIGNEES.has(key)) {
-  // Only the structured proposer is authoritative; a local log label is not an identity.
+  // A legacy log label can veto a possible self-review, never authorize a new escalation target.
   const involved = new Set([executor, t.assignee, t.proposed_by, ...(t.handoff_history || []).map(h => h.from)]);
-  const eligible = key => isAgentAssignee(key) && !involved.has(key) && canReview(key);
+  const suspectedAuthor = t.proposed_by ? null : resolveProposer(t).key;
+  const eligible = key => isAgentAssignee(key) && key !== suspectedAuthor && !involved.has(key) && canReview(key);
   const escalated = t.escalation?.active && t.escalation.stage === 'maybe_done' && t.escalation.target === ESCALATION_ACTOR;
-  if (escalated) return eligible(ESCALATION_ACTOR) ? ESCALATION_ACTOR : null;
+  // 历史卡可在 AGY 本人提案/执行时已被升级。仅冲突时回到独立同伴，失权不降级。
+  if (escalated && !involved.has(ESCALATION_ACTOR)) return eligible(ESCALATION_ACTOR) ? ESCALATION_ACTOR : null;
   return [t.reviewer, defaultReviewerFor(executor), ...PEER_APPROVER_ORDER]
     .find(key => key !== ESCALATION_ACTOR && eligible(key)) || null;
+}
+
+// 首次领取前的只读接力。仅新建的服务器自动派单；旧卡、显式指派、曾领/退/移交、
+// 任何等待或不确定的写入/外部动作均不参与。时间到只给候选，不改变责任人。
+const BACKUP_AFTER_MS = 24 * 3600_000;
+const BACKUP_PEERS = ['huangdou', 'landun', 'antigravity'];
+// 白名单仅覆盖取数、核查和报告用语。不能解释的任何剩余文本（包括技术动作）留给原人处理。
+const READ_ONLY_TERMS = /只读|read[- ]only|仅限|仅做|仅(?:交|提交)(?=(?:指标|数据|诊断|分析)?(?:报告|结论|清单|建议|证据))|仅提供|仅输出|仅出|核查|核对|检查|查看|复查|复核|复检|复测|诊断|分析|调研|对照|对比|汇总|统计|整理|列出|输出|报告|结论|清单|建议|证据|截图|样本|指标|数据|流量|点击|曝光|排名|收录|查询词|长尾词|趋势|变化|结果|手机端|移动端|产品|体验|页面|首页|外链|目录|候选|回执|历史|同名变体|不改站|不发布|不上线|不部署|GSC|SEO|Bing|PVUV|CTR|QA|本次|本站|最近|过去|天|日|周|月|的|与|和|及|[\s0-9,，。、;；：:()（）%/~-]/gi;
+function backupCandidates(t, { nowMs, assignee, wait, complexity, reviewPolicy, publishRequired }) {
+  if (t.assignment_source !== 'auto' || t.assignee || !t.site_ref?.domain || !isAgentAssignee(t.proposed_by)
+    || t.status !== 'open' || t.executor !== 'agent' || !['check', 'research'].includes(t.kind)
+    || !MUSE_PUBLISHERS.has(assignee) || t.review_policy !== 'direct' || reviewPolicy !== 'direct'
+    || publishRequired || t.publish_required || t.publish_review || t.review_paused || t.review_decision || t.reviewed_by
+    || t.review_history?.length || t.review_id || t.escalation || t.maybe_done || t.handoff_history?.length
+    || t.claim_id || t.claimed_by || t.claim_until || t.dispatch_ops?.length || t.defer_count || t.blocked_by || t.blocked_reason
+    || wait.kind !== 'none' || t.wait_event || t.wait_for || t.next_check_at || t.wait_until || t.reply_at
+    || complexity?.key !== 'simple' || !t.done_when?.trim()) return [];
+  const last = Math.max(Date.parse(t.created_at), Date.parse(t.updated_at));
+  if (!(nowMs - last >= BACKUP_AFTER_MS)) return [];
+  const text = `${taskFullText(t, { normalizeResearchContext: false })} ${t.next_action || ''}`;
+  if (!READ_ONLY_RE.test(text) || text.replace(READ_ONLY_TERMS, '') !== ''
+    || !(HUANGDOU_RE.test(text) || DATA_RE.test(text) || PRODUCT_QA_RE.test(text) || /QA|候选复检/i.test(text))) return [];
+  return BACKUP_PEERS.filter(k => k !== assignee && k !== t.proposed_by && k !== t.reviewer);
 }
 
 export function buildDispatch(t, { now = new Date(), complexity = null, readiness = null, customLabels = null, canReview = key => AGENT_ASSIGNEES.has(key) } = {}) {
@@ -686,6 +707,11 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
 
   const actionable = state === 'ready' && isAgentAssignee(assignee);
   const tag = actionable ? DISPATCH_TAG_EXECUTE : null;
+  const backups = actionable && !hardOwner && !delegatedFromOwner
+    ? backupCandidates(t, { nowMs, assignee, wait, complexity, reviewPolicy, publishRequired }) : [];
+  const publishWarning = !isClosed && publishStage && publishStage !== 'published'
+    && READ_ONLY_RE.test(taskFullText(t)) && !ACTUAL_PUBLISH_ACTION_RE.test(releaseActions(t))
+    ? '疑似只读报告误入发布流程，需人工复查原任务与版本；保留评审，勿据此发布或关单。' : null;
   const maybeBy = t?.maybe_done?.by && isValidAssignee(t.maybe_done.by) ? t.maybe_done.by : null;
   const agyProposalConflict = proposer.key === ESCALATION_ACTOR || assignee === ESCALATION_ACTOR
     || (state === 'proposed' && !canReview(ESCALATION_ACTOR));
@@ -777,6 +803,9 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     owner_assignee: assignee,
     owner_assignee_label: assigneeLabel,
     assignee_explicit: assigneeExplicit,
+    backup_candidate: backups.length > 0,
+    backup_candidates: backups,
+    publish_review_warning: publishWarning,
     delegated_from_owner: delegatedFromOwner,
     block_code: blockCode,
     review_policy: reviewPolicy,
@@ -815,7 +844,7 @@ export function buildDispatch(t, { now = new Date(), complexity = null, readines
     wait_event: wait.event,
     next_check_at: wait.nextCheckAt,
     next_check_bj: formatBjTime(wait.nextCheckAt),
-    next_action: nextAction,
+    next_action: publishWarning || nextAction,
     reply_at: t?.reply_at || null,
     reply_at_bj: formatBjTime(t?.reply_at),
     reply_evidence: t?.reply_evidence || null,

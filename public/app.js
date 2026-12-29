@@ -139,6 +139,16 @@ const TAB_TITLES = { home: '首页', overview: '总览', todos: '待办', traffi
   links: '外链', chat: '对话', day: '今天', month: '日历', lessons: '经验', sop: 'SOP',
   styles: '样式', archive: '归档', review: '复盘', connect: '接数据', site: '站点总表', projects: '项目',
   team: 'AI 团队', growth: '增长中心', keywords: '新词情报池' };
+// 与 design.css 底部导航断点一致。桌面“更多”是侧栏分组，手机上则是覆盖内容的弹层。
+const bottomNav = matchMedia('(max-width: 720px)');
+function syncMoreNav() {
+  const menu = document.querySelector('#tabs .inf-nav-more');
+  const active = document.querySelector('#tabs a[data-tab].on');
+  if (menu && bottomNav.matches) menu.open = false;
+  else if (menu && active?.closest('.inf-nav-more') === menu && !active.hidden) menu.open = true;
+  if (!bottomNav.matches) active?.scrollIntoView({ block: 'nearest' });
+}
+bottomNav.addEventListener('change', syncMoreNav);
 function setTab(tab) {
   document.documentElement.dataset.page = tab;
   document.title = TAB_TITLES[tab] ? `${TAB_TITLES[tab]} · inf-agent` : 'inf-agent';
@@ -148,10 +158,7 @@ function setTab(tab) {
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  const activeLink = document.querySelector('#tabs a[data-tab].on');
-  const extra = activeLink?.closest('.inf-nav-more');
-  if (extra && !activeLink.hidden) extra.open = true;
-  activeLink?.scrollIntoView({ block: 'nearest' });
+  syncMoreNav();
   requestAnimationFrame(paintSideFade);
   // 流量下面的三个子项：单站页看是哪种站页，总览看当前选的来源
   const rn = state.route?.name;
@@ -400,7 +407,80 @@ document.addEventListener('focusin', (ev) => {
 
 // ---------- 左侧栏 ----------
 // 没做完几件：侧栏、首页、待办页同一个数——含等批（等批也还没做完，单独标出来）
-const todoTotal = (o) => o.todos.overdue.length + o.todos.today.length + o.todos.upcoming.length + o.todos.undated.length + (o.todos.proposed?.length || 0);
+const TD_METRICS = [
+  ['created', '今日新增'], ['completed', '今日完成'], ['backlog', '执行积压'], ['blocked', '阻塞'],
+  ['overdue', '执行超时'], ['waiting', '等待观察'], ['review', '待评审验收'],
+];
+const TD_OTHER_METRICS = [['proposed', '待审批提案'], ['backups', '接力候选'], ['publishChecks', '发布标记待复查']];
+const TD_DATE_GROUPS = ['overdue', 'today', 'upcoming', 'undated'];
+const todoTotal = ({ todos }) => [...TD_DATE_GROUPS, 'proposed', 'waiting'].reduce((n, k) => n + (todos[k]?.length || 0), 0);
+const tdOpenRows = t => [...t.overdue, ...t.today, ...t.upcoming, ...t.undated, ...(t.waiting || [])];
+const tdWaiting = t => t.inWaitingQueue || ['waiting_data', 'waiting_reply', 'observing'].includes(t.dispatch?.state);
+function splitWaiting(todos) {
+  // 兼容升级中仍返回旧分组的服务端；有派单结果才分流，不能仅凭 wait_kind 判定。
+  if (Array.isArray(todos.waiting)) {
+    for (const t of todos.waiting) if (!t.dispatch) t.inWaitingQueue = true;
+    return;
+  }
+  todos.waiting = [];
+  for (const key of TD_DATE_GROUPS) {
+    todos.waiting.push(...todos[key].filter(tdWaiting));
+    todos[key] = todos[key].filter(t => !tdWaiting(t));
+  }
+}
+function nextTaskRefresh(o) {
+  const date = o.taskDashboard?.date;
+  let next = date ? Date.parse(`${date}T00:00:00+08:00`) + 86400000 : Infinity;
+  const consider = iso => {
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms)) next = Math.min(next, ms);
+  };
+  for (const row of o.todos.waiting || []) consider(row.dispatch?.next_check_at);
+  for (const key of TD_DATE_GROUPS) for (const row of o.todos[key]) consider(row.dispatch?.claim_until);
+  return next;
+}
+function tdMemberName(o, key) {
+  return TD_ASSIGNEES.find(([k]) => key === k)?.[1] || o.taskAgents?.find(a => a.key === key)?.label
+    || ({ unreviewable: '无人可验', unknown: '未归属' })[key] || key;
+}
+function taskDashboardHtml(o) {
+  const d = o?.taskDashboard;
+  if (!d) return '';
+  const cell = (key, n, label, member = '') => n
+    ? `<a href="#/todos?${esc(new URLSearchParams({ metric: key, ...(member ? { member } : {}) }).toString())}" aria-label="${esc(label)} ${n} 件" class="td-m-${key}">${n}</a>`
+    : '<span>0</span>';
+  const line = (name, counts, key = '') => `<tr><th scope="row">${esc(name)}</th>${TD_METRICS.map(([k, label]) =>
+    `<td data-label="${label}">${cell(k, key ? counts[k].length : counts[k], `${name} · ${label}`, key)}</td>`).join('')}</tr>`;
+  const extras = TD_OTHER_METRICS.map(([k, label]) => {
+    const n = k === 'proposed' ? d.totals[k] : d[k].length;
+    return n ? `<span>${label} ${cell(k, n, label)}</span>` : '';
+  }).join('');
+  return `<section class="td-team inf-shell-card" aria-label="团队任务">
+    <header class="inf-daily-head"><h2>团队任务</h2><time>${esc(d.date)} · 北京时间</time><a href="#/todos?queue=all">未完成 ${d.open} 件 →</a></header>
+    <table><thead><tr><th scope="col">成员</th>${TD_METRICS.map(([,label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${line('合计', d.totals)}${d.members.filter(m => m.key !== 'proposed').map(m => line(tdMemberName(o, m.key), m, m.key)).join('')}</tbody></table>
+    ${extras ? `<div class="td-team-extras">${extras}</div>` : ''}
+    <p>${!d.open && !d.totals.created && !d.totals.completed ? '暂无团队任务。' : ''}新增按提出人，完成按执行人。积压含可执行和执行中，超时是其中已过截止日的任务。等待数据、回复和观察到点再处理。</p>
+  </section>`;
+}
+function taskMetricFilter(o, q) {
+  const d = o.taskDashboard, key = q.get('metric'), member = q.get('member');
+  const label = [...TD_METRICS, ...TD_OTHER_METRICS].find(([k]) => k === key)?.[1];
+  if (!d || !label) return null;
+  const m = member && d.members.find(item => item.key === member);
+  if (member && (!m || !TD_METRICS.some(([k]) => k === key))) return null;
+  const ids = m ? m[key] : ['backups', 'publishChecks'].includes(key) ? d[key] : d.members.flatMap(item => item[key]);
+  return { label: member ? `${tdMemberName(o, member)} · ${label}` : label, ids, key };
+}
+function taskMetricHtml(o, filter) {
+  const rows = new Map([...tdOpenRows(o.todos), ...(o.todos.proposed || [])].map(t => [t.id, t]));
+  const links = filter.ids.map(id => {
+    const t = rows.get(id);
+    const title = t ? tdDisplayTitle(t) : filter.key === 'completed' ? '已完成 · 查看任务' : '已关闭 · 查看任务';
+    return `<a href="#/todos?task=${encodeURIComponent(id)}"><b>${esc(id)}</b> ${esc(title)}</a>`;
+  });
+  return `<div class="td-metric-list"><h2>${esc(filter.label)} · ${links.length} 件</h2>${links.join('') || '<p class="none">当前没有符合条件的任务</p>'}</div>`;
+}
 const RECENT_FOLD = 'jot-recent-fold-v1';
 const IMG_ICON = '<svg viewBox="0 0 16 16" aria-label="带图片"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1"/><path d="m3 11.5 3-2.5 2 1.5 2.5-2.5 2.5 2.5"/></svg>';
 
@@ -419,10 +499,17 @@ function paintSideRecent() {
 }
 
 let overviewInFlight = null;
+let overviewReadAt = 0;
+let taskRefreshAt = Infinity;
 function fetchOverview({ fresh = false } = {}) {
   if (!fresh && overviewInFlight) return overviewInFlight;
   const p = api('/api/overview').then((o) => {
+    splitWaiting(o.todos);
+    overviewReadAt = Date.now();
+    taskRefreshAt = nextTaskRefresh(o);
     state.overview = o;
+    const team = $('#tdTeam');
+    if (team) team.innerHTML = taskDashboardHtml(o);
     $('#todoCount').textContent = todoTotal(o) || '';
     $('#lessonCount').textContent = lessonPending(o) || '';
     $('#mailCount').textContent = o.mail?.pending || '';
@@ -553,6 +640,7 @@ function homeFrame() {
       </div>
     </div>
     <div class="home-meta" id="homeMeta"></div>
+    <div id="tdTeam"></div>
     <div class="home-low">
       <div id="homeRecent"></div>
       <aside class="stk" id="stickies" aria-label="便利贴"></aside>
@@ -609,6 +697,12 @@ async function paintHome() {
   if (typeof paintStickies === 'function') paintStickies(); // 便利贴在 stickies.js
 }
 
+function refreshTeamOverview() {
+  fetchOverview().catch(() => {
+    const team = $('#tdTeam');
+    if (team) team.innerHTML = '<p class="none" role="status">团队任务暂时无法更新，<a href="#/todos">查看待办</a></p>';
+  });
+}
 async function renderHome() {
   const q = parseRoute().q;
   const isGfs = Boolean(state.overview?.setup?.gfsWorkspace);
@@ -631,11 +725,13 @@ async function renderHome() {
           <header class="inf-daily-head"><h2 id="infDailyHeading">昨天的成果</h2><time data-inf-day></time></header>
           <p class="inf-daily-text" data-inf-daily role="status"></p>
         </section>
+        <div id="tdTeam">${taskDashboardHtml(state.overview)}</div>
         <div id="infPulseRoot"></div>
       </div>`;
       window.InfShell?.mountHomeSummary($('#infHomeSummary'));
       window.InfPulse.mount($('#infPulseRoot'));
     }
+    if (Date.now() - overviewReadAt > 30_000 || Date.now() >= taskRefreshAt) refreshTeamOverview();
     return;
   }
   const fresh = state.route?.name !== 'home' || !$('.home');
@@ -1081,11 +1177,11 @@ function paintTodos() {
   const open = todoTotal(o); // 与侧栏/首页/待办页同一口径：含等批
   const asks = t.proposed?.length || 0;
   const isToday = state.route?.date === today();
-  const rows = isToday ? [...(t.proposed || []), ...t.overdue, ...t.today, ...t.upcoming, ...t.undated].slice(0, 6) : state.day?.due || [];
+  const rows = isToday ? [...(t.proposed || []), ...tdOpenRows(t)].slice(0, 6) : state.day?.due || [];
   el.innerHTML = `<div class="side-h">${isToday ? `还有 ${open} 件待办${asks ? `（含 ${asks} 件等批）` : ''}` : `这天到期 ${rows.length} 件`}<a href="#/todos">全部待办 ${open}</a></div>
     ${rows.length ? rows.map((x) => `<div class="todo-row ${x.done ? 'done' : ''}">
-      <input class="check" type="checkbox" data-task="${esc(x.id)}" ${x.done ? 'checked' : ''} aria-label="完成">
-      <a href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.text)}${dueLabel(x.due)}${taskChips(x)}</a>
+      ${tdWaiting(x) ? '' : `<input class="check" type="checkbox" data-task="${esc(x.id)}" ${x.done ? 'checked' : ''} aria-label="完成">`}
+      <a href="${tdWaiting(x) ? `#/todos?task=${encodeURIComponent(x.id)}` : x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.text)}${tdWaiting(x) ? '' : dueLabel(x.due)}${taskChips(x)}</a>
     </div>`).join('') : `<div class="none">${isToday ? '没有未完成的待办' : '这天没有到期的待办'}</div>`}`;
 }
 
@@ -1918,12 +2014,13 @@ const TD_KINDS = [
   ['you', '你来做', 'var(--cc4)'],
   ['miss', '缺信息', 'var(--ink-4)'],
 ];
-const tdKind = (x) => (x.state === 'claimed' ? 'run' : x.state === 'blocked' ? 'block' : x.ready ? 'ready'
+const tdKind = (x) => (tdWaiting(x) ? 'wait' : x.state === 'claimed' ? 'run' : x.state === 'blocked' ? 'block' : x.ready ? 'ready'
   : x.state === 'waiting' ? 'wait' : x.executor === 'human' || x.kind === 'decide' ? 'you' : 'miss');
 // 这件事该谁动手：you 是你（你来做的、卡住的、可能做完了要确认的、到期了还没人接的），agent 是能接或正在做的，空的是在等或缺信息。项目页也按它分
 const tdWho = (x) => {
   if (x.state === 'proposed' || x.maybe_done) return 'you';
   const k = tdKind(x);
+  if (k === 'wait') return '';
   if (k === 'ready' || k === 'run') return 'agent';
   return k === 'you' || k === 'block' || (x.due && x.due <= today()) ? 'you' : '';
 };
@@ -1953,18 +2050,19 @@ const tdAssigneeList = () => {
   const extra = tdCustomAssignees.filter(([k]) => k && !seen.has(k));
   return [...TD_ASSIGNEES, ...extra];
 };
-const tdAssigneeKey = (x) => x.dispatch?.assignee || x.assignee || 'owner';
+const tdAssigneeKey = (x) => x.dispatch?.block_code === 'no_eligible_reviewer' ? 'unreviewable' : x.dispatch?.assignee || x.assignee || 'owner';
 const tdCat = (x) => {
   const hit = TD_CATS.find(([k]) => k === x.category?.key);
   if (hit) {
     return { ...x.category, label: tdNormalizeStateLabel(x.category?.label || hit[1], hit[1]) };
   }
+  if (tdWaiting(x)) return { key: 'observe', label: '等待观察', reason: '' };
   return { key: 'devin', label: '阻塞', reason: '' };
 };
 const tdTriad = (x) => {
   const c = tdCat(x);
   const proposer = tdProposerLabel(x);
-  const assignee = tdAssigneeLabel(x);
+  const assignee = tdAssigneeKey(x) === 'unreviewable' ? '无人可验' : tdAssigneeLabel(x);
   const stateLabel = tdNormalizeStateLabel(x.dispatch?.state_label || c.label, c.label);
   return `<div class="td-triad" aria-label="任务三元组">
     <span class="tchip td-chip-proposer">提出: ${esc(proposer)}</span>
@@ -1984,7 +2082,10 @@ const tdWhy = (x) => {
   } else if (waitEv) {
     line = `等待: ${esc(waitEv)}`;
   }
-  return line ? `<div class="td-dispatch-line">${line}</div>` : '';
+  if (tdWaiting(x) && !nextAt) line = `未定有效复查时间${line ? ` · ${line}` : ''}`;
+  const warning = x.dispatch?.publish_review_warning;
+  if (warning && nextAct.includes(warning) && !nextAt) line = '';
+  return `${warning ? `<div class="td-dispatch-line now">${esc(warning)}</div>` : ''}${line ? `<div class="td-dispatch-line">${line}</div>` : ''}`;
 };
 const tdIsoToBjInput = (iso) => {
   if (!iso) return '';
@@ -2031,21 +2132,42 @@ async function renderTodos() {
   setTab('todos');
   const o = await renderOverview();
   if (state.route?.name !== 'todos' || state.route.workspacePanel) return;
-  state.td = state.td || { sec: 'all', asg: 'all', pj: null, more: {} };
-  if (!state.td.asg) state.td.asg = 'all';
-  // 从项目页点“还有几件”过来（?pj=项目&who=you）：只看那个项目的那一类，直接停在列表上
   const q = parseRoute().q;
+  const heading = '<div class="page-head"><div class="ph-title"><h1>任务中心</h1></div></div>' + workspacePanelNav('todos');
+  if (q.has('metric')) {
+    const filter = taskMetricFilter(o, q);
+    view.innerHTML = heading + (filter ? taskMetricHtml(o, filter) : '<p class="none">该统计暂不可用，请返回首页刷新。</p>');
+    return;
+  }
+  const queue = ['all', 'waiting'].includes(q.get('queue')) ? q.get('queue') : 'work';
+  if (!state.td || state.td.queue !== queue || state.td.task) state.td = { sec: 'all', asg: 'all', queue, more: {} };
+  // 从项目页点“还有几件”过来（?pj=项目&who=you）：只看那个项目的那一类，直接停在列表上
   const pj = q.get('pj');
   const requested = q.get('task');
   const task = /^T-\d{4,}$/.test(requested || '') ? requested : null;
-  if (task) state.td = { sec: 'all', pj: null, more: {}, task };
+  if (task) {
+    if (![...tdOpenRows(o.todos), ...(o.todos.proposed || [])].some(x => x.id === task)) {
+      const closed = await api(`/api/task/${task}`).catch(() => null);
+      if (state.route?.name !== 'todos' || parseRoute().q.get('task') !== task) return;
+      const label = closed?.status === 'done' ? '已完成' : closed?.status === 'dropped' ? '已取消' : '已更新';
+      view.innerHTML = heading + (closed?.title
+        ? `<div class="td-metric-list"><h2>${esc(task)} · ${label}</h2><p>${esc(closed.title)}</p></div>`
+        : '<p class="none">任务已移除或当前无权查看。</p>');
+      return;
+    }
+    state.td = { sec: 'all', queue: o.todos.waiting.some(x => x.id === task) ? 'waiting' : 'work', more: {}, task };
+  }
   if (pj) {
-    state.td = { sec: 'all', pj, who: PJ_WHO[q.get('who')] ? q.get('who') : null, more: {} };
-    history.replaceState(null, '', '#/todos');
-    state.pageHash = '#/todos';
+    state.td = { sec: 'all', queue: 'all', pj, who: PJ_WHO[q.get('who')] ? q.get('who') : null, more: {} };
+    history.replaceState(null, '', '#/todos?queue=all');
+    state.pageHash = '#/todos?queue=all';
   }
   paintTodoPage(o);
-  if (task) document.getElementById('td-' + task)?.scrollIntoView({ block: 'center' });
+  if (task) {
+    const target = document.getElementById('td-' + task);
+    target?.classList.add('td-target');
+    target?.scrollIntoView({ block: 'center' });
+  }
   else if (pj) $('.td-bar')?.scrollIntoView({ block: 'start' });
 }
 
@@ -2055,8 +2177,16 @@ function paintTodoPage(o = state.overview) {
     ? o.taskAgents.filter((a) => a && !a.builtin && typeof a.key === 'string' && typeof a.label === 'string').map((a) => [a.key, a.label])
     : [];
   const T = state.td;
-  const all = [...t.overdue, ...t.today, ...t.upcoming, ...t.undated];
-  const asks = t.proposed || [];
+  const waiting = t.waiting || [];
+  const total = todoTotal(o);
+  const queueNav = `<nav class="td-queue-nav" aria-label="待办队列">${[['work', '待处理', total - waiting.length], ['waiting', '等待与观察', waiting.length], ['all', '全部', total]]
+    .map(([k, label, n]) => `<a href="#/todos${k === 'work' ? '' : `?queue=${k}`}"${T.queue === k ? ' aria-current="page"' : ''}>${label} ${n}</a>`).join('')}</nav>`;
+  const all = T.queue === 'waiting' ? waiting : T.queue === 'all' ? tdOpenRows(t) : TD_DATE_GROUPS.flatMap(k => t[k]);
+  const asks = T.queue === 'waiting' ? [] : t.proposed || [];
+  const overdue = T.queue === 'waiting' ? [] : t.overdue;
+  const assigneeFilters = tdAssigneeList();
+  if (all.some(x => tdAssigneeKey(x) === 'unreviewable')) assigneeFilters.push(['unreviewable', '无人可验']);
+  if (T.asg && !assigneeFilters.some(([k]) => k === T.asg)) T.asg = 'all';
   // 按分类分组（含等批）：每件只进一类，类名就是为什么还没做
   const groups = Object.fromEntries(TD_CATS.map(([k]) => [k, []]));
   [...asks, ...all].forEach((x) => groups[tdCat(x).key].push(x));
@@ -2065,7 +2195,7 @@ function paintTodoPage(o = state.overview) {
   const inScopeNoAsg = (list) => list.filter((x) => (!T.pj || pjOf(x) === T.pj) && (!T.who || tdWho(x) === T.who));
   const filteredGroups = Object.fromEntries(TD_CATS.map(([k]) => [k, inPj(groups[k])]));
   const filteredAll = inPj([...asks, ...all]);
-  const filteredOverdue = inPj(t.overdue);
+  const filteredOverdue = inPj(overdue);
   const scopeForAsg = inScopeNoAsg([...asks, ...all]);
 
   // 指标格：一类一格，点一格只看那一类；第一格是全部（随负责人/项目筛选联动）
@@ -2100,9 +2230,9 @@ function paintTodoPage(o = state.overview) {
 
   // 右边：各项目没做完几件，点一个只看它
   const pjCount = new Map();
-  all.forEach((x) => pjCount.set(pjOf(x), (pjCount.get(pjOf(x)) || 0) + 1));
+  [...asks, ...all].forEach((x) => pjCount.set(pjOf(x), (pjCount.get(pjOf(x)) || 0) + 1));
   const overPj = new Map();
-  t.overdue.forEach((x) => overPj.set(pjOf(x), (overPj.get(pjOf(x)) || 0) + 1));
+  overdue.forEach((x) => overPj.set(pjOf(x), (overPj.get(pjOf(x)) || 0) + 1));
   const rank = [...pjCount].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({
     name, n, on: T.pj === name, act: `data-td-pj="${esc(name)}"`,
     sub: overPj.get(name) ? `<span class="over">${overPj.get(name)} 件过期</span>` : '',
@@ -2111,8 +2241,8 @@ function paintTodoPage(o = state.overview) {
 
   // 列表：一组一个面板
   const card = (x) => `<div class="tcard td-row" id="td-${esc(x.id)}">
-      <input class="check" type="checkbox" data-task="${esc(x.id)}" aria-label="完成">
-      <div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>
+      ${tdWaiting(x) ? '' : `<input class="check" type="checkbox" data-task="${esc(x.id)}" aria-label="完成">`}
+      <div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${tdWaiting(x) ? '' : dueLabel(x.due)}</div>
       ${tdTriad(x)}
       ${tdWhy(x)}
       <div class="td-meta"><a class="meta" href="${x.entry_id ? `#/entry/${esc(x.entry_id)}` : '#/todos'}">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.entry_title ? `：${esc(x.entry_title)}` : ''}</a>
@@ -2152,7 +2282,7 @@ function paintTodoPage(o = state.overview) {
       ${tdEditForm(x)}</div>
       <div class="tacts"><button class="btn small" data-task-approve="${esc(x.id)}" title="你或 agent 都可批">批准</button><button class="text-btn" data-task-reject="${esc(x.id)}">不做</button><button class="text-btn" data-task-fill="${esc(x.id)}" data-missing="意见">补一句</button></div>
     </div>`;
-  const draw = (x) => (x.state === 'proposed' ? askCard(x) : x.maybe_done ? maybeCard(x) : x.dispatch?.state === 'publish_review' ? `<div class="tcard td-row" id="td-${esc(x.id)}"><div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>${tdTriad(x)}${tdWhy(x)}${x.dispatch?.publish_evidence ? `<div class="tquote">${esc(x.dispatch.publish_evidence)}</div>` : ''}<div class="td-meta"><span class="meta">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.dispatch?.publish_revision ? ` · 版本 ${esc(x.dispatch.publish_revision)}` : ''}</span></div></div></div>` : card(x));
+  const draw = (x) => (x.state === 'proposed' ? askCard(x) : tdWaiting(x) ? card(x) : x.maybe_done && (!x.dispatch || x.dispatch.state === 'maybe_done') ? maybeCard(x) : x.dispatch?.state === 'publish_review' ? `<div class="tcard td-row" id="td-${esc(x.id)}"><div class="td-main"><div class="txt">${esc(tdDisplayTitle(x))}${dueLabel(x.due)}</div>${tdTriad(x)}${tdWhy(x)}${x.dispatch?.publish_evidence ? `<div class="tquote">${esc(x.dispatch.publish_evidence)}</div>` : ''}<div class="td-meta"><span class="meta">${esc(x.id)}${x.project ? ` · ${esc(x.project)}` : ''}${x.dispatch?.publish_revision ? ` · 版本 ${esc(x.dispatch.publish_revision)}` : ''}</span></div></div></div>` : card(x));
   const want = T.sec === 'all' ? TD_CATS : TD_CATS.filter(([k]) => k === T.sec);
   const list = want.map(([k, name, cls, desc]) => {
     const items = filteredGroups[k];
@@ -2165,17 +2295,19 @@ function paintTodoPage(o = state.overview) {
   }).join('');
   const seg = `<div class="seg" role="group" aria-label="看哪一类">${[['all', `全部 ${filteredAll.length}`], ...TD_CATS.filter(([k]) => filteredGroups[k].length).map(([k, n]) => [k, `${n} ${filteredGroups[k].length}`])]
     .map(([k, n]) => `<button data-td-sec="${k}"${T.sec === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)}</button>`).join('')}</div>`;
-  const asgSeg = `<div class="seg" role="group" aria-label="按负责人筛选">${tdAssigneeList().map(([k, n]) => {
+  const asgSeg = `<div class="seg" role="group" aria-label="按负责人筛选">${assigneeFilters.map(([k, n]) => {
     const cnt = k === 'all' ? scopeForAsg.length : scopeForAsg.filter((x) => tdAssigneeKey(x) === k).length;
     return `<button data-td-asg="${esc(k)}"${(T.asg || 'all') === k ? ' class="on" aria-pressed="true"' : ''}>${esc(n)} ${cnt}</button>`;
   }).join('')}</div>`;
   const pjChip = T.pj ? `<button type="button" class="od-fc" data-td-pj="${esc(T.pj)}">只看 ${esc(T.pj)}<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
   const whoChip = T.who ? `<button type="button" class="od-fc" data-td-who>只看${esc(PJ_WHO[T.who])}的<svg viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6"/></svg></button>` : '';
 
-  const lede = !filteredAll.length ? '这一组没有未完成的待办。'
-    : `<b>${kbN(filteredAll.length)}</b> 件没做完 · ${TD_CATS.map(([k, name]) => `${name} <b>${filteredGroups[k].length}</b>`).join(' · ')}${filteredOverdue.length ? `，其中 <b class="over">${filteredOverdue.length}</b> 件已过期` : ''}。`;
+  const lede = T.queue === 'waiting' ? '等待数据、外部回复或观察结果，不计入执行超时。按北京时间复查，到点后自动回到待处理队列。'
+    : !filteredAll.length ? '这一组没有未完成的待办。'
+    : `<b>${kbN(filteredAll.length)}</b> 件没做完 · ${TD_CATS.filter(([k]) => filteredGroups[k].length).map(([k, name]) => `${name} <b>${filteredGroups[k].length}</b>`).join(' · ')}${filteredOverdue.length ? `，其中 <b class="over">${filteredOverdue.length}</b> 件已过期` : ''}。`;
   view.innerHTML = `<div class="page-head"><div class="ph-title"><h1>任务中心</h1></div><p class="lede">${lede}</p></div>
     ${workspacePanelNav('todos')}
+    ${queueNav}
     <div class="td-bar">${asgSeg}${seg}${pjChip}${whoChip}</div>
     ${list || '<div class="kb-empty">这一组没有待办</div>'}
     <details class="td-chart-fold"><summary>展开统计概览与按周分布</summary><div class="kb">${tiles}<div class="kb-row">${chart}${side}</div></div></details>`;
@@ -2353,11 +2485,11 @@ function pjNeeds(o) {
   const TAG = { run: (x) => `${x.claimed_by || 'agent'} 在做`, block: () => '卡住了', wait: () => '在等', miss: () => '缺信息' };
   const put = (n, who, x, rank, tag = '') => n[who].push({ id: x.id, tick: x.state !== 'proposed' && !x.maybe_done, text: x.text, due: x.due || null, captured: x.captured || '', rank, tag });
   for (const x of o.todos.proposed || []) put(get(x.project || PJ_NONE), 'you', x, 2, '等批');
-  for (const x of [...o.todos.overdue, ...o.todos.today, ...o.todos.upcoming, ...o.todos.undated]) {
+  for (const x of tdOpenRows(o.todos)) {
     const n = get(x.project || PJ_NONE);
     const k = tdKind(x);
     const who = tdWho(x);
-    const hot = Boolean(x.due && x.due <= o.today);
+    const hot = Boolean(k !== 'wait' && x.due && x.due <= o.today);
     if (hot) n.due += 1;
     if (!who) n[k] += 1;
     else if (x.maybe_done) put(n, who, x, hot ? 0 : 3, '可能做完了，等你确认');
@@ -5108,6 +5240,11 @@ setInterval(() => {
   if (m === lastMinute) return;
   lastMinute = m;
   if (state.route?.name === 'day') paintDialNow(state.viewDate);
+  // 复查到点、租约过期和北京日切未必有写事件。只在可见页重新读；编辑中不替换表单。
+  if (!document.hidden && Date.now() >= taskRefreshAt && !state.route?.workspacePanel) {
+    if (state.route?.name === 'home') refreshTeamOverview();
+    if (state.route?.name === 'todos' && !$('.td-edit-fold[open]')) renderTodos().catch(() => {});
+  }
 }, 1000);
 // 对话等回复时的秒数
 setInterval(() => {
@@ -6010,6 +6147,7 @@ function refreshSoon() {
     try {
       if (r.name === 'home') {
         if (r.legacy) await paintHome();
+        else refreshTeamOverview();
       }
       else refreshSide().catch(() => {});
       if (r.workspacePanel) return; // The panel refreshes its own data, never replace it with the native tab.

@@ -1,4 +1,4 @@
-/* 外链页分付费和免费两块（侧栏“外链”下面两个子项）。
+/* 外链页分付费、免费和站长的联合查重（#/links/registry，见 backlink-registry.js）。
    付费外链：买来的外链一条一行（发在哪、给哪个站、什么时候发的、质量、Google 收没收、链接还在不在、价钱和付没付），
    另一栏是卖家的报价单（挑下一批用）。免费外链见 backlinks-free.js。数据都在 data/backlinks.json（src/backlinks.mjs）。
    地址：#/links 买过的，查询参数 v（all / ordered / published / unindexed / problem / unpaid）、s（给哪个站）；
@@ -61,7 +61,17 @@ const blExt = (href, text, cls = 'bl-a', title = '') => `<a class="${cls}" href=
 // ---------- 进页面 ----------
 async function renderLinks(arg, q = new URLSearchParams()) {
   const prevFree = blIsFree();
-  BL.tab = ['offers', ...BL_FREE_TABS].includes(arg) ? arg : 'items';
+  const wasRegistry = BL.tab === 'registry';
+  BL.tab = ['offers', 'registry', ...BL_FREE_TABS].includes(arg) ? arg : 'items';
+  if (wasRegistry) view.innerHTML = '';
+  if (BL.tab === 'registry') {
+    ++BL.seq; // 不能让上一栏尚未完成的加载覆盖查重页。
+    BL.editing = '';
+    BL.adding = null;
+    state.route = { name: 'links', arg: 'registry' };
+    setTab('links');
+    return blRenderRegistry();
+  }
   // 付费和免费之间切换：搜索词不跟过去，表单也收起来
   if (prevFree !== blIsFree()) {
     BL.q = '';
@@ -76,6 +86,7 @@ async function renderLinks(arg, q = new URLSearchParams()) {
   if (blIsFree()) {
     state.route = { name: 'links', arg: BL.tab };
     setTab('links');
+    blRegistryNav().catch(() => {});
     if (!$('.bl-page')) view.innerHTML = `${blHead('正在读外链库…')}`;
     return flRender(q);
   }
@@ -84,11 +95,13 @@ async function renderLinks(arg, q = new URLSearchParams()) {
   BL.sort = BL_SORTS.some(([k]) => k === q.get('sort')) ? q.get('sort') : 'dr';
   state.route = { name: 'links', arg: BL.tab === 'offers' ? 'offers' : undefined };
   setTab('links');
+  blRegistryNav().catch(() => {});
   if (!$('.bl-page')) view.innerHTML = `${blHead('正在读外链库…')}`;
   await blLoad();
 }
 
 async function blLoad({ quiet = false } = {}) {
+  if (BL.tab === 'registry') return;
   const seq = ++BL.seq;
   try {
     if (BL.tab === 'offers') {
@@ -119,7 +132,7 @@ async function blLoad({ quiet = false } = {}) {
 
 /** 别处改了外链库（另一个窗口、jot 命令行、核对跑完）：表单开着就等关了再刷 */
 async function blOnEvent() {
-  if (state.route?.name !== 'links') return;
+  if (state.route?.name !== 'links' || BL.tab === 'registry') return;
   if (blIsFree()) return flLoad({ quiet: true });
   if (BL.editing || BL.adding) {
     BL.stale = true;
@@ -244,7 +257,7 @@ function blBoard() {
     <div class="kb-row">${blMonthChart(sc.items)}${blSiteRank(BL.glob || sc)}</div></section>`;
 }
 
-const blHead = (lede, acts = '') => `<div class="page-head bl-head"><div class="ph-title"><h1>${blIsFree() ? '免费外链' : '付费外链'}</h1></div>${lede ? `<p class="lede">${lede}</p>` : ''}${acts}</div>`;
+const blHead = (lede, acts = '') => `<div class="page-head bl-head"><div class="ph-title"><h1>${blIsFree() ? '免费外链' : '付费外链'}</h1></div>${lede ? `<p class="lede">${lede}</p>` : ''}${acts}<span data-br-entry>${blRegistryEntry()}</span></div>`;
 
 function blTabs() {
   const btn = (k, label, n) => `<button data-bl-tab="${k}"${BL.tab === k ? ' class="on" aria-pressed="true"' : ''}>${label}${n ? `<span class="n">${n}</span>` : ''}</button>`;

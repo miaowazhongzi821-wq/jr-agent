@@ -52,8 +52,9 @@ import { addEntry, capturedDate, firstLine, Index, readEntry, restoreEntry, save
 import { startDemo } from './demo.mjs';
 import { readRunningVersion, readSystemUpdate, queueSystemUpdate } from './system-update.mjs';
 import { authConfig, checkLogin, clearCookie, cookieValue, makeSession, sessionCookie, verifySession } from './auth.mjs';
-import { approveTask, confirmMaybe, convertProposalToPeer, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, todoCategory, todoComplexity } from './tasks.mjs';
+import { approveTask, confirmMaybe, convertProposalToPeer, dismissMaybe, finishTask, migrateLegacyTodos, readiness, readTask, recordReplyEvent, rejectTask, reopenTask, setTask, taskDispatch, TODO_CATEGORIES, todoComplexity } from './tasks.mjs';
 import { canConvertLegacyOwnerProposalToPeer } from './task-dispatch.mjs';
+import { groupTodos, taskDashboard } from './task-dashboard.mjs';
 
 ensureDirs();
 const PUBLIC = path.join(ROOT, 'public');
@@ -244,17 +245,17 @@ async function assertKnownCustomAssignee(assignee) {
 }
 
 /** 页面上一件待办要的字段：在等什么、谁在做、缺什么、能不能交给 agent */
-function taskRow(t, customLabels = null) {
+function taskRow(t, customLabels = null, now = new Date(), canReview) {
   const full = index.tasks.get(t.id);
   if (!full) return t;
-  const r = readiness(full);
+  const r = readiness(full, { now });
   const cx = todoComplexity(full);
-  const dispatch = { ...taskDispatch(full, { complexity: cx, readiness: r, customLabels }), claim_id: null };
+  const dispatch = { ...taskDispatch(full, { now, complexity: cx, readiness: r, customLabels, canReview: managedWebTask(full) ? canReview : undefined }), claim_id: null };
   return {
     ...t,
     ready: dispatch.actionable,
     // 待办页分类 + 统一派单视图（可执行/执行中/等数据/等回复/观察/待审批/待验收/手动阻塞）
-    category: todoCategory(full, r),
+    category: { key: dispatch.group_key, label: TODO_CATEGORIES.find(([k]) => k === dispatch.group_key)?.[1] || '阻塞', reason: dispatch.reason },
     complexity: cx,
     dispatch,
     proposer: dispatch.proposer,
@@ -313,27 +314,6 @@ function taskRow(t, customLabels = null) {
     ...(full.review_decision ? { review_decision: full.review_decision, reviewed_by: full.reviewed_by || null,
       reviewed_at: full.reviewed_at || null, review_reason: full.review_reason || null } : {}),
   };
-}
-
-async function todosView(customLabels = null) {
-  const today = localDate();
-  if (!customLabels) {
-    const agents = await loadRegisteredAgents();
-    customLabels = Object.fromEntries(agents.filter((a) => !a.builtin).map((a) => [a.key, a.label]));
-  }
-  // proposed：agent 提的、等批的（你或 agent 都可批），单独一栏，不算进“没做完的待办”
-  const groups = { proposed: [], overdue: [], today: [], upcoming: [], undated: [] };
-  for (const t of index.openTodos().map((row) => taskRow(row, customLabels))) {
-    if (t.state === 'proposed') groups.proposed.push(t);
-    else if (!t.due) groups.undated.push(t);
-    else if (t.due < today) groups.overdue.push(t);
-    else if (t.due === today) groups.today.push(t);
-    else groups.upcoming.push(t);
-  }
-  const byDue = (a, b) => (a.due < b.due ? -1 : 1);
-  groups.overdue.sort(byDue);
-  groups.upcoming.sort(byDue);
-  return groups;
 }
 
 function facets() {
@@ -634,15 +614,23 @@ function applySettings(b) {
 }
 
 const routes = [
-  ['GET', /^\/api\/overview$/, async () => {
-    const today = localDate();
+  ['GET', /^\/api\/overview$/, async ({ req }) => {
     const decisions = pendingDecisions();
-    const taskAgents = await loadRegisteredAgents();
+    const [taskAgents, mail] = await Promise.all([loadRegisteredAgents(), mailCounts()]);
     const customLabels = Object.fromEntries(taskAgents.filter((a) => !a.builtin).map((a) => [a.key, a.label]));
-    const [todos, mail] = await Promise.all([
-      todosView(customLabels),
-      mailCounts(),
-    ]);
+    const owner = ownerSession(req);
+    const now = new Date();
+    const today = localDate(now);
+    // Use the same live reviewer grants as MCP, not the old default peer list.
+    let canReview;
+    if (owner) {
+      const { activeReviewers } = await import('../integrations/dot-mcp/mcp-tokens.mjs');
+      const { effectiveWorkspaceEnv } = await import('../integrations/dot-mcp/workspace-settings.mjs');
+      let eligible;
+      canReview = key => (eligible ??= activeReviewers(effectiveWorkspaceEnv(), +now)).has(key);
+    }
+    const rows = index.openTodos(now).map(row => taskRow(row, customLabels, now, canReview));
+    const todos = groupTodos(rows, now);
     return {
       today,
       name: config().name,
@@ -653,6 +641,7 @@ const routes = [
       entries_total: index.all().length,
       todos,
       taskAgents,
+      ...(owner ? { taskDashboard: taskDashboard(index.allTasks(), rows, { now, agents: taskAgents }) } : {}),
       lessons: lessonCounts(),
       focus: focusCounts(index),
       mail,
@@ -953,6 +942,17 @@ const routes = [
   ['POST', /^\/api\/backlinks\/(B-\d{4,})\/delete$/, ({ m }) => { const r = removeBacklink(m[1]); broadcast('backlinks'); return r; }],
   ['POST', /^\/api\/backlinks\/(B-\d{4,})\/restore$/, ({ m }) => { const r = restoreBacklink(m[1]); broadcast('backlinks'); return r; }],
   ['POST', /^\/api\/backlinks\/(B-\d{4,})\/check$/, async ({ m }) => { const r = await checkBacklink(m[1]); broadcast('backlinks'); return r; }],
+  // 联合查重只读本地运营台账；无登录的本地和演示模式均不授予站长权限。
+  ['GET', /^\/api\/backlinks\/registry$/, async ({ req, q }) => {
+    const { registryWeb } = await import('./registry-web.mjs');
+    return registryWeb('list', Object.fromEntries(q), ownerSession(req));
+  }],
+  ['POST', /^\/api\/backlinks\/registry\/hold$/, async ({ req, body }) => {
+    const { registryWeb } = await import('./registry-web.mjs');
+    const reply = registryWeb('hold', body, ownerSession(req));
+    if (reply.status === 'ready' && !reply.duplicate) broadcast('backlinks');
+    return reply;
+  }],
   // 免费外链：一个域名一行的总表，和能免费发外链的平台。只记和标，不去读这些站
   ['GET', /^\/api\/backlinks\/free$/, ({ q }) => listFree({ view: q.get('view') || 'all', q: q.get('q') || '', kind: q.get('kind') || '', sort: q.get('sort') || 'as' })],
   ['GET', /^\/api\/backlinks\/channels$/, () => listChannels()],

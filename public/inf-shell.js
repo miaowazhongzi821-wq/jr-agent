@@ -194,20 +194,20 @@
         <div class="inf-shell-card">
           <h3><span>蓝墩儿 · 推广与体验运营</span><span class="inf-shell-badge">Muse 2</span></h3>
           <div class="inf-shell-list">
-            <div class="inf-shell-muted">职责：晨间学习、免费外链复检/初筛（复用共享台账）、竞品观察、产品体验测试、T+1 独立浏览器验收。</div>
+            <div class="inf-shell-muted">职责：候选初筛、公开直链复检、竞品观察、产品 QA 和独立验收。先查联合查重表，不代投、不重投。</div>
             <div class="inf-shell-muted">边界：零付费、遇验证码/登录墙即停、不自动发 Reddit、游戏 Wiki 不做视频和社媒。</div>
           </div>
         </div>
         <div class="inf-shell-card">
           <h3><span>Dun · 任务协调与发布评审</span><span class="inf-shell-badge">Dot</span></h3>
           <div class="inf-shell-list">
-            <div class="inf-shell-muted">职责：跟进普通任务，按授权核对发布版本与回滚证据。评审通过不代表已上线。</div>
+            <div class="inf-shell-muted">职责：优先核对真实发布版本和回滚证据，处理需独立裁决的分歧。普通研究不默认交给 Dun；评审通过不代表已上线。</div>
           </div>
         </div>
         <div class="inf-shell-card">
           <h3><span>Antigravity · 工程执行与独立复核</span><span class="inf-shell-badge">AGY</span></h3>
           <div class="inf-shell-list">
-            <div class="inf-shell-muted">职责：接短证据单，核查冻结期/回滚点/AdSense 配置后执行建站与改造，写回版本号。</div>
+            <div class="inf-shell-muted">职责：开发修复、技术核验及已授权的免费外链新投。先查历史、再占位、后回填；未明确占到不投。生产变更另核冻结期、回滚点与授权。</div>
             <div class="inf-shell-muted">操作：<a href="#/settings?section=workspace">前往「MCP 访问」生成/吊销令牌</a></div>
           </div>
         </div>

@@ -28,6 +28,7 @@ export const summary = (t, d = taskDispatch(t)) => {
     escalation_by: d.escalation_by || null,
     publish_required: d.publish_required,
     publish_stage: d.publish_stage,
+    publish_review_warning: d.publish_review_warning,
     publish_review_id: d.publish_review_id,
     publish_revision: d.publish_revision,
     publish_evidence: d.publish_evidence ? clean(d.publish_evidence) : null,
@@ -154,7 +155,10 @@ function actionsForTask(t, d, access) {
     if (!access.canReview || proposalDenial(t, d, access)) return [];
     return d.allowed_actions.filter(a => a === 'approve_followup' || a === 'reject_followup' || dispatchActions.includes(a));
   }
-  if (role !== d.next_actor) return [];
+  if (role !== d.next_actor) {
+    return access.canBackup === true && d.backup_candidates.includes(role)
+      && dispatchActions.includes('claim') && dispatchActions.includes('complete') ? ['claim'] : [];
+  }
   if (d.state === 'claimed' && (d.claimed_by !== role || !CLAIM_ID_RE.test(d.claim_id))) return [];
   if (d.state === 'maybe_done' && (!REVIEW_ID_RE.test(d.review_id) || role !== d.reviewer || role === (t.maybe_done.by || d.owner_assignee))) return [];
   if (d.state === 'publish_review' && (!REVIEW_ID_RE.test(d.publish_review_id) || t.publish_review.by === role
@@ -169,18 +173,19 @@ function actionsForTask(t, d, access) {
 }
 
 const rank = s => ({ ready: 0, claimed: 1, publish_review: 2, maybe_done: 3, waiting_reply: 4, waiting_data: 5, observing: 6, proposed: 7, blocked: 8, manual: 9 })[s] ?? 10;
-export function selectTaskQueue(tasks, { sites, access, myTurn = false, assignee, actionableOnly = false, limit = 50, siteView = false } = {}) {
+export function selectTaskQueue(tasks, { sites, access, myTurn = false, assignee, actionableOnly = false, limit = 50, siteView = false, now = new Date() } = {}) {
   const out = [];
   for (const t of tasks) {
     if (t.status === 'dropped' || (!siteView && t.status === 'done')) continue;
     const hit = sites.find(s => taskMatchesSite(t, s));
     if (!hit) continue;
-    const d = taskDispatch(t, { canReview: access?.eligibleReviewer });
+    const d = taskDispatch(t, { now, canReview: access?.eligibleReviewer });
     if ((assignee && d.assignee !== assignee) || (actionableOnly && !d.actionable)) continue;
     const mine = actionsForTask(t, d, access);
     if (myTurn && !mine.length) continue;
     out.push({ ...summary(t, d), ...(!siteView ? { site: hit.domain } : {}),
       ...(mine.length ? visibleEvidence(t,hit) : {}),
+      ...(myTurn && mine.includes('claim') && d.owner_assignee !== access.role ? { backup_claim: true } : {}),
       ...(myTurn ? { my_actions: mine, allowed_actions: mine } : {}) });
   }
   if (!siteView) out.sort((a, b) => rank(a.dispatch_state) - rank(b.dispatch_state)

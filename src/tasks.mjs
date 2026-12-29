@@ -24,7 +24,7 @@ export const COMPLEXITY_CN = { simple: '简单·agent可做', complex: '复杂·
 export const STATE_CN = { proposed: '等批', open: '没开始', claimed: '有人在做', waiting: '在等', blocked: '卡住了', done: '做完了', dropped: '不做了' };
 // agent 干完活自己写的汇报：引的原话核对得上，就直接关掉任务。网页里手记的、Grok 转述的、对话里整理的只标“可能已完成”等你确认
 export const AGENT_SOURCES = new Set(['cli', 'codex', 'claude']);
-const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id', 'shared_evidence',
+const ORDER = ['id', 'title', 'project', 'kind', 'executor', 'assignee', 'assignment_source', 'blocked_by', 'owner_major_decision', 'owner_required', 'owner_required_source', 'publish_required', 'publish_review', 'proposed_by', 'review_policy', 'reviewer', 'review_id', 'escalation', 'status', 'where', 'repo', 'done_when', 'due', 'wait_until', 'wait_kind', 'next_check_at', 'wait_event', 'wait_for', 'next_action', 'reply_at', 'reply_evidence', 'sources', 'site_ref', 'site_request_id', 'shared_evidence',
   'created_at', 'updated_at', 'claimed_by', 'claim_until', 'claim_id', 'dispatch_ops', 'defer_count', 'handoff_history', 'review_history', 'review_paused', 'done_at', 'done_by', 'evidence', 'blocked_reason', 'maybe_done', 'merged_into',
   'review_decision', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_op', 'complexity', 'log'];
 const LOG_MAX = 60;
@@ -113,7 +113,7 @@ function nextNo() {
 }
 
 /** 新建一张卡。编号顺着往下排；两个进程抢同一个编号时，硬链接只有一个能成功，另一个换下一个号 */
-export function createTask(fields, { by = '我', what = '新建', now = new Date() } = {}) {
+export function createTask(fields, { by = '我', what = '新建', now = new Date(), autoRouted = false } = {}) {
   fs.mkdirSync(dirs.tasks, { recursive: true });
   const base = {
     title: String(fields.title || '').trim(),
@@ -121,6 +121,7 @@ export function createTask(fields, { by = '我', what = '新建', now = new Date
     kind: KINDS.includes(fields.kind) ? fields.kind : null,
     executor: EXECUTORS.includes(fields.executor) ? fields.executor : null,
     assignee: isValidAssignee(fields.assignee) ? fields.assignee : null,
+    ...(autoRouted && !fields.assignee ? { assignment_source: 'auto' } : {}),
     ...(fields.blocked_by === 'owner' ? { blocked_by: 'owner' } : { blocked_by: null }),
     ...(fields.owner_major_decision === true ? { owner_major_decision: true } : {}),
     ...(fields.owner_required === true ? { owner_required: true } : {}),
@@ -632,6 +633,7 @@ export function setTask(id, fields, { by = '我', reason, ownerAction = false, l
       for (const k of REVIEW_KEYS) delete t[k]; // 改回等批：上一轮审批记录清掉，等重新批
       delete t.escalation;
     }
+    if ('assignee' in patch) delete t.assignment_source;
     if (patch.assignee && patch.assignee !== t.assignee) {
       const pr = t.publish_review && typeof t.publish_review === 'object' ? t.publish_review : null;
       const prActive = pr && ['pending', 'approved', 'returned'].includes(pr.stage) && MUSE_PUBLISHERS.has(pr.by);
@@ -734,6 +736,7 @@ export function dispatchTask(id, action, {
   scopeGuard = null,
   knownAgent = key => AGENT_ASSIGNEES.has(key),
   canReview = knownAgent,
+  canBackup = false,
   prepareLessons = null,
   lessonFeedback = null,
   feedbackGrant = null,
@@ -772,6 +775,7 @@ export function dispatchTask(id, action, {
   let duplicate = false;
   let reviewEntryId = null;
   let lockedClaimId = null;
+  let backupFrom = null;
   let lessonRefs = [];
 
   const task = updateTask(id, (t) => {
@@ -820,7 +824,12 @@ export function dispatchTask(id, action, {
     }
 
     if (act === 'claim') {
-      if (!isAdmin && d.owner_assignee !== who) throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权领取`, 403);
+      if (!isAdmin && d.owner_assignee !== who) {
+        if (canBackup !== true || !knownAgent(who) || !d.backup_candidates.includes(who)) {
+          throw bad(`该任务指派给 ${d.owner_assignee}，${who} 无权领取`, 403);
+        }
+        backupFrom = d.owner_assignee;
+      }
       if (d.state === 'claimed') {
         if (t.claimed_by === who && t.claim_id) throw bad('你已持有该任务租约，请勿重复领取；如需新操作请使用当前 claim_id', 409);
         throw bad(`任务已被 ${t.claimed_by || '其他 agent'} 领取，${d.claim_until_bj || '到期'} 前不可抢占`, 409);
@@ -830,7 +839,8 @@ export function dispatchTask(id, action, {
       if (!(h > 0 && h <= 12)) throw bad('hours 需在 (0, 12] 范围内');
       t.status = 'claimed';
       t.claimed_by = who;
-      if (d.delegated_from_owner) t.assignee = who;
+      if (d.delegated_from_owner || backupFrom) t.assignee = who;
+      delete t.assignment_source;
       t.claim_until = localIso(new Date(now.getTime() + h * 3600_000));
       t.claim_id = `clm_${crypto.randomBytes(6).toString('hex')}`;
       lockedClaimId = t.claim_id;
@@ -1121,6 +1131,7 @@ export function dispatchTask(id, action, {
       if (!MUSE_PUBLISHERS.has(who)) {
         throw bad('submit_for_review 仅限两位 Muse（huangdou / landun）提交发布前改动给 Dot 评审', 403);
       }
+      if (!d.allowed_actions.includes('submit_for_review')) throw bad('只读报告或普通任务不可走发布评审；如确需发布，请另行提案', 409);
       if (t.publish_review?.by && t.publish_review.by !== who) {
         throw bad(`该发布任务已绑定原提交人 ${t.publish_review.by}，不能由 ${who} 代为提交`, 403);
       }
@@ -1218,7 +1229,7 @@ export function dispatchTask(id, action, {
       recordDelivery();
       reviewEntryId = 'pending';
     }
-  }, { by: who, what: `派单动作 ${act}`, now });
+  }, { by: who, what: () => backupFrom ? `派单动作 claim（超时接力 ${backupFrom} → ${who}）` : `派单动作 ${act}`, now });
 
   if (reviewEntryId === 'pending' && !duplicate) {
     const out = addEntry({
@@ -1254,11 +1265,14 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
   const title = line(fields.title, 60);
   if (!title) throw bad('要写标题：--title "……"');
   const rp = REVIEW_POLICIES.includes(fields.review_policy) ? fields.review_policy : null;
-  const effectivePolicy = resolveReviewPolicy({ ...fields, review_policy: rp });
+  // next_action 后续可由排期/移交改变；只在创建时读它，并把原始发布要求固定在结构化字段中。
+  const next = { title: fields.next_action };
+  const nextPublish = isActualPublishTask(next, { ownerAssignee: 'huangdou' });
+  const effectivePolicy = resolveReviewPolicy(next) === 'release' ? 'release' : resolveReviewPolicy({ ...fields, review_policy: rp });
   const majorDecision = isOwnerMajorDecisionTask(fields);
   const explicitOwnerOp = fields.owner_required === true || fields.blocked_by === 'owner';
   const inferredOwnerOp = isOwnerOperationTask(fields);
-  const pubRequired = typeof fields.publish_required === 'boolean' ? fields.publish_required : null;
+  const pubRequired = nextPublish || (typeof fields.publish_required === 'boolean' ? fields.publish_required : null);
   const requiresOwner = majorDecision || explicitOwnerOp || inferredOwnerOp;
   const shouldOpen = Boolean(autoOpen && effectivePolicy !== 'release' && !pubRequired && !requiresOwner && fields.kind !== 'decide');
   const card = createTask({
@@ -1272,9 +1286,12 @@ export function proposeTask(fields, { by = 'cli', proposedBy = null, autoOpen = 
     ...(pubRequired !== null ? { publish_required: pubRequired } : {}),
     ...(effectivePolicy === 'release' ? { review_policy: 'release' } : (rp ? { review_policy: rp } : {})),
     ...(proposedBy ? { proposed_by: proposedBy } : {}),
-  }, { by, what: shouldOpen ? '新建并直接派单' : '提出来，等批', now });
+  }, { by, what: shouldOpen ? '新建并直接派单' : '提出来，等批', now,
+    autoRouted: Boolean(shouldOpen && proposedBy && !fields.assignee && rp === 'direct') });
   const rest = {};
   for (const k of ['project', 'kind', 'executor', 'assignee', 'blocked_by', 'publish_required', 'review_policy', 'reviewer', 'complexity', 'where', 'repo', 'done_when', 'due', 'wait_kind', 'next_check_at', 'wait_event', 'next_action']) if (!blank(fields[k])) rest[k] = fields[k];
+  if (nextPublish) rest.publish_required = true;
+  if (effectivePolicy === 'release') rest.review_policy = 'release';
   if (!Object.keys(rest).length) return card;
   try {
     return setTask(card.id, rest, { by, now, initialize: true });

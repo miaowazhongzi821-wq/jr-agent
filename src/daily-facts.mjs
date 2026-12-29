@@ -134,6 +134,26 @@ function videoReceipt(platform,raw,eventTitle) {
   return {queue:head[1],processing};
 }
 
+// Native first-submission events carry no URLs. Their evidence is the audited
+// reserve → receipt pair plus a positive acknowledgment, not arbitrary prose.
+// A direct-link assertion proves only submission here; public links still need
+// independent evidence from the existing verified-referrer source.
+function registrySubmission(entry, site) {
+  const event = entry.registryReceipt;
+  if (!event || !Number.isSafeInteger(event.id) || event.id < 1 || event.actor !== 'antigravity' ||
+      !validDomain(event.source) || entry.key !== 'bl1:' + event.source || event.source === site.replace(/^www\./, '') ||
+      typeof event.reserveNote !== 'string' || sampleReceipt(event.reserveNote) ||
+      !productionReceipt(entry) || sampleReceipt(entry.title) || sampleReceipt(entry.summary)) return false;
+  const note = entry.summary.normalize('NFKC').trim();
+  if (/未|没有|并非|不|无回执|无效|否认|拒绝|失败|作废|待核|待确认|待查|未知|存疑|疑似|据称|假如|如果|可能|计划|准备|待提交|复检|复核|复查|已有|旧记录|重投|补录|[?]|\b(?:not|no|failed|failure|unknown|uncertain|existing|recheck|rejected|pending confirmation)\b/i.test(note)) return false;
+  if (event.action === 'live') {
+    return /(?:公开直链(?:已|经)(?:核验|核实|验证|确认)|已(?:核验|核实|验证|确认)公开直链|\b(?:verified public direct link|public direct link verified)\b)/i.test(note);
+  }
+  return event.action === 'submit' && (/(?:已提交|提交成功|提交(?:免费)?队列)[\s,;。并]*已?(?:收到|获得|取得|获取)(?:提交|排队|队列|确认)?(?:回执|确认函|确认信息)/.test(note) ||
+    /(?:已提交|提交成功|提交(?:免费)?队列)[\s,;。]*确认\s*(?:THANKS )?YOUR (?:GAME|SITE|TOOL) IS IN THE QUEUE\b/i.test(note) ||
+    /\b(?:submission|queue) (?:receipt|confirmation) received\b/i.test(note));
+}
+
 // Inf receipts: match positive, typed evidence; never use a note or an old
 // digest as source prose. Proposals and mere rechecks are not outcomes.
 export function opsFacts({day, entries=[], sites=[]}) {
@@ -146,6 +166,19 @@ export function opsFacts({day, entries=[], sites=[]}) {
     if (!validDomain(site) || !eventDay(e.createdAt)) { partial=true; continue; }
     if (typeof e.summary!=='string' || typeof e.key!=='string' || !Array.isArray(e.urls)) {partial=true; continue;}
     const text=e.summary;
+    if (e.kind === 'backlink' && /^bl1:/i.test(e.key)) {
+      // Completion timestamps come solely from the transaction. A date typed
+      // into the evidence note must never move a receipt across Beijing days.
+      if (!instant.test(e.occurredAt) || !eventDay(e.occurredAt) || Date.parse(e.occurredAt) < Date.parse(e.createdAt)) {
+        partial = true; continue;
+      }
+      if (eventDay(e.occurredAt) !== day) continue;
+      if (!registrySubmission(e, site)) { partial = true; continue; }
+      const { source, id, action } = e.registryReceipt;
+      const ref = fingerprint(JSON.stringify(['bl1', e.engineId, e.siteId, source, id, action, e.occurredAt]));
+      facts.push(fact(e.occurredAt, 'submitted', site, fingerprint(source), 'receipt', ref));
+      continue;
+    }
     // Historic receipts sometimes record their event time in the first field.
     const at = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(UTC|GMT|CST|Z|[+-]\d\d:\d\d)?/i.exec(text);
     const recorded=e.kind==='release' ? e.createdAt : e.occurredAt ?? e.createdAt;

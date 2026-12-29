@@ -70,7 +70,7 @@ export function recordDailyFacts(input,{actor,env=effectiveWorkspaceEnv(),now=ne
 // A public outcome can have several identities: a work on two platforms,
 // or two queue numbers pointing to one public link. Join all aliases for
 // this batch before consulting history, so row order cannot change the count.
-function firstOutcomes(db, facts, day, seal) {
+function firstOutcomes(db, facts, day, seal, registryKeys) {
   const parents=new Map();
   const find=key=>{
     let root=key;
@@ -79,7 +79,7 @@ function firstOutcomes(db, facts, day, seal) {
     return root;
   };
   const grouped=facts.map(v=>{
-    if(v.kind==='live' || v.kind==='release') return [v,find(v.dedupKey)];
+    if(v.kind==='live' || v.kind==='release' || registryKeys.has(v.dedupKey)) return [v,find(v.dedupKey)];
     if(v.kind!=='video' || v.action.endsWith('_processing')) return [v,null];
     const work=find(fingerprint(`video-work:${v.site}:${v.subject}`));
     const link=find(fingerprint('video-link:'+v.evidenceRef));
@@ -98,6 +98,9 @@ function firstOutcomes(db, facts, day, seal) {
   const result=[];
   for(const [v,key] of grouped) {
     if(key && seen.has(find(key))) continue;
+    // An upload can corroborate a registry receipt, not count it again on a
+    // later day. Ordinary submissions alone do not consume first-outcome keys.
+    if(!key && v.kind==='submitted' && lookup.get(v.dedupKey)) continue;
     if(v.kind!=='video') {result.push(v);continue;}
     // A processing status may share a work/platform with a later playable
     // receipt. Normalize both to the same slot, but never claim a public key
@@ -132,7 +135,10 @@ function aggregate(db,config,day,now,seal) {
     }
     if(!['submitted','live','release'].every(k=>kinds.has(k))) complete=false;
   }
-  return buildDigest({day,facts:firstOutcomes(db,facts,day,seal),coverage:complete?'complete':'partial'});
+  // Only the native registry emits submitted/receipt on the server. Uploaded
+  // facts and older free-form queue reports cannot claim these keys themselves.
+  const registryKeys = new Set(inf.facts.filter(v => v.kind === 'submitted' && v.action === 'receipt').map(v => v.dedupKey));
+  return buildDigest({day,facts:firstOutcomes(db,facts,day,seal,registryKeys),coverage:complete?'complete':'partial'});
 }
 
 export function runDigestTick({env=effectiveWorkspaceEnv(),now=new Date()}={}) {

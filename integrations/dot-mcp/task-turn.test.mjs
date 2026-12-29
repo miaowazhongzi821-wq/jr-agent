@@ -225,3 +225,59 @@ test('共享证据仅提取新输入白名单，不读取历史 context；按站
   task.shared_evidence.push({domain:site.domain,source:'note',status:'verified',path:'private'});
   assert.doesNotMatch(JSON.stringify(packet()),/private/);
 });
+
+
+test('24h 超时接力：只读自动单仅合资格同伴可见，锁内重新判定，成功领取才换人', async () => {
+  const { proposeTask, dispatchTask, readTask, setTask } = await import('../../src/tasks.mjs');
+  const start = new Date('2026-12-01T00:00:00Z');
+  const before = new Date(+start + 86400000 - 1), now = new Date(+before + 1);
+  const propose = extra => proposeTask({ site_ref: { domain: site.domain }, title: '只读核查 GSC 数据',
+    kind: 'check', executor: 'agent', wait_kind: 'none', review_policy: 'direct', done_when: '仅交指标报告', ...extra },
+    { proposedBy: 'dun', by: 'Dun', autoOpen: true, now: start });
+  const t = readTask(propose({}).id);
+  const backup = { ...access('landun', ['tasks.claim', 'tasks.report']), canBackup: true };
+  const visible = (row, actor = backup, clock = now) => queue([row], actor, { now: clock }).items;
+  assert.equal(visible(t, backup, before).length, 0);
+  const [item] = visible(t);
+  assert.equal(item?.backup_claim, true);
+  assert.equal(visible({ ...t, context: '仅限只读，不改站、不发布。' })[0]?.backup_claim, true);
+  assert.equal(visible(t, { ...backup, role: 'antigravity' })[0]?.backup_claim, true);
+  assert.equal(visible(propose({ title: '只读手机端产品 QA' }), { ...backup, role: 'huangdou' })[0]?.backup_claim, true);
+  assert.deepEqual(item.my_actions, ['claim']);
+  assert.equal(item.owner_assignee, 'huangdou');
+  assert.deepEqual(readTask(t.id), t);
+  for (const patch of [
+    { assignee: 'huangdou' }, { assignment_source: null }, { owner_required: true }, { blocked_by: 'owner' },
+    { wait_kind: 'observe', next_check_at: '2026-11-29' }, { wait_kind: 'reply', reply_at: '2026-11-29' }, { wait_kind: 'manual' },
+    { wait_event: '等待另行通知' }, { next_check_at: '2026-11-29' }, { review_paused: true }, { reviewer: 'landun' },
+    { proposed_by: 'landun' }, { approved_by: 'landun', review_decision: 'approve' }, { review_policy: 'release' },
+    { publish_required: true }, { publish_review: publish.publish_review }, { maybe_done: review.maybe_done },
+    { status: 'blocked' }, { status: 'claimed', claimed_by: 'huangdou', claim_until: '2026-11-30' },
+    { claim_id: 'clm_000000000001' }, { updated_at: 'invalid' }, { updated_at: before.toISOString() }, { complexity: 'complex' },
+    { site_ref: { domain: 'other.example' } }, { title: 'SEO 检查并提交外链' }, { context: '修改站点并部署' },
+    { context: '需要登录后台' }, { context: '提交索引' }, { next_action: '向对方发邮件' }, { context: '修改 DNS' },
+    { context: '不改站，但要发送邮件' }, { context: '调整 robots.txt' }, { context: '不只读，还要同步到线上' },
+    { title: '检查 SEO', done_when: '确认任务完成' }, { handoff_history: [{ from: 'landun', to: 'huangdou' }] },
+  ]) assert.equal(visible({ ...t, ...patch }).length, 0, JSON.stringify(patch));
+  for (const actor of [{ ...backup, canBackup: false }, { ...backup, role: 'dun' }, { ...backup, role: 'agent_111111111111' },
+    { ...backup, dispatchActions: ['claim'] }, { ...backup, dispatchActions: ['complete'] }]) assert.equal(visible(t, actor).length, 0);
+  assert.equal(visible(propose({ assignee: 'huangdou' })).length, 0);
+  const locked = propose({});
+  setTask(locked.id, { assignee: 'huangdou' }, { ownerAction: true, now: start });
+  assert.equal(visible(readTask(locked.id)).length, 0);
+  const claim = (actor, opts = {}) => dispatchTask(t.id, 'claim', { actor, canBackup: true, opKey: `take-${actor}`, now, ...opts });
+  assert.throws(() => claim('landun', { now: before }), /无权/);
+  assert.throws(() => claim('landun', { canBackup: false }), /无权/);
+  assert.throws(() => claim('landun', { scopeGuard: () => { throw Error('outside'); } }), /outside/);
+  assert.throws(() => claim('dun'), /无权/);
+  assert.deepEqual(readTask(t.id), t);
+  const won = claim('landun');
+  assert.equal(won.task.assignee, 'landun');
+  assert.equal(won.task.claimed_by, 'landun');
+  assert.match(won.task.log.map(l => l.what).join(' '), /超时.*huangdou/);
+  assert.equal(claim('landun').dispatch.claim_id, won.dispatch.claim_id);
+  assert.throws(() => claim('huangdou'), /无权|抢占/);
+  assert.throws(() => claim('antigravity'), /无权|抢占/);
+  const done = dispatchTask(t.id, 'complete', { actor: 'landun', opKey: 'deliver-backup', now, claimId: won.dispatch.claim_id, evidence: '已核验全部样本' });
+  assert.equal(done.task.done_by, 'landun');
+});

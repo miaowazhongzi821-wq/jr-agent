@@ -720,7 +720,11 @@ test('v8 站长名下未结任务默认委派给 Dun 跟进，同时保留真实
     evidence: '已整理只读核对表，未改站', now,
   });
   assert.equal(rev.dispatch.state, 'maybe_done');
-  assert.equal(rev.dispatch.reviewer, 'landun');
+  assert.equal(rev.dispatch.reviewer, 'huangdou', '首条日志署名 landun 必须回避');
+  assert.throws(() => dispatchTask(tOrdinary.id, 'accept', {
+    actor: 'landun', opKey: 'v8-author-accept', reviewId: rev.dispatch.review_id,
+    evidence: '尝试验收本人建卡', now,
+  }), /无权/);
   assert.throws(() => dispatchTask(tOrdinary.id, 'accept', {
     actor: 'dun', opKey: 'v8-self-accept', reviewId: rev.dispatch.review_id,
     evidence: '尝试自验', now,
@@ -792,7 +796,7 @@ test('v9 三类无害调研短语不再误判 owner_operation，且保留 Dun �
     evidence: '已整理只读审计结论，未改站', now,
   });
   assert.equal(r1.dispatch.state, 'maybe_done');
-  assert.equal(r1.dispatch.reviewer, 'landun');
+  assert.equal(r1.dispatch.reviewer, 'huangdou', '旧卡无结构化提案人，排除首条署名 landun 和执行人 dun');
 
   // 2. 禁止购买加速档：“付费加速档严禁购买” → 无显式 assignee，保留 Dun 委派且可领取
   const tNoFast = createTask({
@@ -839,7 +843,7 @@ test('v9 三类无害调研短语不再误判 owner_operation，且保留 Dun �
     evidence: '已按最新官网核查并中立修正对比草案，未发布', now,
   });
   assert.equal(r3.dispatch.state, 'maybe_done');
-  assert.equal(r3.dispatch.reviewer, 'landun');
+  assert.equal(r3.dispatch.reviewer, 'dun', '首条署名 landun 和执行人 huangdou 不可验收');
 
   // 4. 真实授权/付款操作仍必须严格拦截
   const tRealAuth = createTask({
@@ -1280,4 +1284,85 @@ test('普通与发布两退暂停不能被任意回复恢复领取', () => {
     assert.equal(paused.reply_at, undefined);
     assert.throws(() => dispatchTask(t.id, 'claim', { actor: 'landun', opKey: 'third-round' }), /不可领取/);
   }
+});
+
+
+test('能力分配：按本次交付路由，明确指定、原租约、发布人与人工锁不变', () => {
+  const route = (title, extra = {}) => taskDispatch({ title, status: 'open', kind: 'check', executor: 'agent', ...extra });
+  for (const [title, expected] of [
+    ['流量数据分析', 'huangdou'], ['SEO 数据到期复测', 'huangdou'], ['GSC 索引异常诊断', 'huangdou'],
+    ['手机端产品体验核查', 'landun'], ['同名变体与历史回执复检', 'landun'], ['外链候选复检，不新投', 'landun'],
+    ['开发 SEO 数据采集脚本', 'antigravity'], ['外链工具技术核验', 'antigravity'],
+    ['免费外链新投：仅免费目录', 'antigravity'], ['提交新外链到目录', 'antigravity'],
+  ]) assert.equal(route(title).owner_assignee, expected, title);
+  assert.equal(route('开发 SEO 脚本', { assignee: 'dun' }).owner_assignee, 'dun');
+  assert.equal(route('开发 SEO 脚本', { status: 'claimed', claimed_by: 'huangdou', claim_id: 'clm_000000000001', claim_until: '2099-01-01T00:00:00Z' }).owner_assignee, 'huangdou');
+  assert.equal(route('开发 SEO 脚本', { blocked_by: 'owner' }).state, 'manual');
+  const release = route('开发 SEO 页面并发布上线');
+  assert.equal(release.publish_required, true);
+  assert.equal(release.publish_reviewer, 'dun');
+});
+
+test('只读报告不进发布队列；实际写入、显式要求和历史评审保持原闸门', () => {
+  const report = { status: 'open', kind: 'check', title: '只读 SEO 诊断', assignee: 'huangdou',
+    done_when: '输出评估报告，列出后续建议。', context: '本次仅交报告；后续发布需另行审批。上线前检查结果存档。' };
+  for (const context of [report.context, '只交诊断报告。发布另走审批。', '输出报告；记录上线时间与发布版本。', '仅做调研。提出上线建议，不实施。',
+    '只读评估是否需要发布', '仅交报告，不涉及发布', '只读核验发布前后流量', '仅交复检报告；不涉及改站或发布', '只读复核，不做任何部署', '只读复查，后续如需发布须单独提案']) {
+    const d = taskDispatch({ ...report, context });
+    assert.equal(d.publish_required, false, context);
+    assert.equal(d.review_policy, 'direct', context);
+  }
+  for (const context of ['只读诊断，然后正式发布', '只读诊断并上线', '输出报告；修改配置并部署', '先检查已发布版本，再发布新版本', '发布正式站点', 'deploy to production',
+    '修改站点并发布后检查', '发布项目新版本', '只读复查；修改上线后复测', '修改后发布计划页', '不涉及其他改动，再发布当前版本']) {
+    const d = taskDispatch({ ...report, context, publish_required: false, review_policy: 'direct' });
+    assert.equal(d.publish_required, true, context);
+    assert.equal(d.review_policy, 'release', context);
+  }
+  assert.equal(taskDispatch({ ...report, publish_required: true }).publish_required, true);
+  assert.equal(taskDispatch({ ...report, review_policy: 'release' }).review_policy, 'release');
+  const pending = { ...report, publish_required: true, publish_review: { by: 'huangdou', stage: 'pending', revision: 'v3', id: 'rev_000000000001' } };
+  const d = taskDispatch(pending);
+  assert.equal(d.state, 'publish_review');
+  assert.equal(d.next_actor, 'dun');
+  assert.equal(d.publish_revision, 'v3');
+  assert.match(d.publish_review_warning, /人工复查/);
+  assert.match(d.next_action, /人工复查/);
+  assert.equal(taskDispatch({ ...pending, context: '必须部署正式变更。' }).publish_review_warning, null);
+  const t = createTask(report);
+  const lease = dispatchTask(t.id, 'claim', { actor: 'huangdou', opKey: 'report-claim' });
+  const args = { actor: 'huangdou', claimId: lease.dispatch.claim_id, evidence: '仅交报告清单' };
+  assert.throws(() => dispatchTask(t.id, 'submit_for_review', { ...args, opKey: 'report-submit', revision: 'v1' }), /只读/);
+  assert.equal(dispatchTask(t.id, 'complete', { ...args, opKey: 'report-done' }).task.status, 'done');
+});
+
+test('历史升级目标 AGY 为提案人：改交有权限的独立同伴，不自验、不改验收版本', async () => {
+  const { updateTask } = await import('../src/tasks.mjs');
+  const card = createTask({ title: '检查证据', executor: 'agent', assignee: 'huangdou', proposed_by: 'antigravity' });
+  const t = updateTask(card.id, t => {
+    t.maybe_done = { by: 'huangdou', evidence: '首次证据' };
+    t.review_id = 'rev_000000000077';
+    t.escalation = { active: true, stage: 'maybe_done', target: 'antigravity', by: 'landun' };
+  });
+  const canReview = k => ['antigravity', 'dun', 'huangdou'].includes(k);
+  const d = taskDispatch(t, { canReview });
+  assert.equal(d.reviewer, 'dun');
+  assert.deepEqual(d.allowed_actions, ['accept', 'return']);
+  assert.equal(taskDispatch(t, { canReview: key => key !== 'dun' && key !== 'landun' }).block_code, 'no_eligible_reviewer');
+  const verdict = actor => dispatchTask(t.id, 'accept', { actor, opKey: `verdict-${actor}`, canReview, reviewId: t.review_id, evidence: '独立验证通过' });
+  assert.throws(() => verdict('antigravity'), /无权/);
+  assert.throws(() => verdict('huangdou'), /自己/);
+  assert.equal(verdict('dun').task.status, 'done');
+});
+
+
+test('历史日志只能否决潜在自验，不能仅凭首条署名把有效升级改交同伴', () => {
+  const t = { status: 'open', title: '只读核对数据', assignee: 'huangdou', maybe_done: { by: 'huangdou', evidence: '样本记录' },
+    reviewer: 'landun', log: [{ by: '蓝墩儿' }] };
+  const d = taskDispatch(t);
+  assert.equal(d.proposer, 'landun');
+  assert.equal(d.reviewer, 'dun');
+  const escalated = { ...t, log: [{ by: 'AGY' }], escalation: { active: true, stage: 'maybe_done', target: 'antigravity', by: 'landun' } };
+  assert.equal(taskDispatch(escalated).block_code, 'no_eligible_reviewer');
+  assert.deepEqual(taskDispatch(escalated).allowed_actions, []);
+  assert.equal(taskDispatch({ ...escalated, proposed_by: 'dun' }).reviewer, 'antigravity');
 });

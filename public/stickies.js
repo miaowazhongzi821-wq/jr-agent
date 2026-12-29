@@ -380,7 +380,7 @@ function stkPaintPick() {
   const list = $('#stkList');
   if (!list) return;
   const t = state.overview?.todos;
-  const groups = t ? [['过期', t.overdue], ['今天', t.today], ['接下来', t.upcoming], ['没定日期', t.undated]] : [];
+  const groups = t ? [['过期', t.overdue], ['今天', t.today], ['接下来', t.upcoming], ['没定日期', t.undated], ['等待与观察', t.waiting || []]] : [];
   const pinned = new Set(stk.notes.filter((n) => n.task).map((n) => n.task));
   const full = stk.notes.length >= stk.max;
   const q = stk.q.trim().toLowerCase();
@@ -390,8 +390,9 @@ function stkPaintPick() {
     return `<div class="stk-g">${label}<span>${hits.length}</span></div>${hits.map((x) => {
       const on = pinned.has(x.id);
       const off = !on && full;
+      const when = rows === t.waiting ? `复查：${esc(x.dispatch?.next_check_bj || '待定')}` : (x.due ? dueLabel(x.due) : '');
       return `<button class="stk-o${on ? ' on' : ''}" data-stk-pin="${esc(x.id)}" aria-pressed="${on}"${off ? ` disabled title="贴满 ${stk.max} 张了，先撕掉一张"` : ''}>
-        <span class="stk-ot"><span>${esc(x.text)}</span>${x.due || x.project ? `<span class="stk-om">${x.due ? dueLabel(x.due) : ''}${x.project ? `<span>${esc(x.project)}</span>` : ''}</span>` : ''}</span>
+        <span class="stk-ot"><span>${esc(x.text)}</span>${when || x.project ? `<span class="stk-om">${when}${x.project ? `<span>${esc(x.project)}</span>` : ''}</span>` : ''}</span>
         <span class="stk-ob">${on ? '已贴' : '贴上'}</span>
       </button>`;
     }).join('')}`;

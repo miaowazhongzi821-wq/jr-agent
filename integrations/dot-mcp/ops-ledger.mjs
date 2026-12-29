@@ -8,10 +8,10 @@ const host = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/
 const kinds = new Set(['data', 'rank', 'keyword', 'competitor', 'backlink', 'release']);
 const results = new Set(['proposed', 'done', 'blocked']);
 const match = (v, r) => typeof v === 'string' && r.test(v);
-const safeText = (v, max) => typeof v === 'string' && v.length <= max && !!v.trim() &&
+export const safeText = (v, max) => typeof v === 'string' && v.length <= max && !!v.trim() &&
   !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
   !/(?:https?:\/\/|javascript:|data:text|file:\/\/|\bBearer\s+\S|(?:\b(?:api[-_ ]?key|authorization|secret|password|credential|cookie|token))\s*[:=]|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}|BEGIN [A-Z ]*PRIVATE KEY|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:^|\s)(?:\.{1,2}\/|\/(?:home|run|etc|tmp|var|workspace)\/|[A-Z]:\\))/i.test(v);
-const validHost = value => match(value, host) && value.length <= 253 &&
+export const validHost = value => match(value, host) && value.length <= 253 &&
   !/\.(?:localhost|local|lan|internal|onion|invalid|test|example)$/i.test(value);
 const keyPattern = /^[a-z0-9][a-z0-9._:-]{0,119}$/i;
 const issue = (status, reason) => ({ status, reason });
@@ -92,11 +92,18 @@ export function dailyOpsRows(db, sites, start, end) {
   const allowed = new Map(sites.map(s => [s.engineId + '/' + s.siteId, s]));
   // A proposal's created_at is immutable and is not the date it was done.
   // Older transitions lack a completion timestamp. Never date them by guess.
-  const rows = db.prepare(`SELECT engine_id,site_id,payload,created_at,
+  // A general ops payload is not a registry receipt. Only trust the first two
+  // events on this exact entry, never a subsequent verification or note.
+  const history = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='backlink_events'").get()
+    ? db.prepare(`SELECT b.id,b.action,b.actor,b.note,b.updated_at FROM backlink_events b
+        JOIN entry_actors a ON a.entry_id=b.entry_id AND a.agent_key='antigravity'
+        WHERE b.entry_id=? ORDER BY b.id LIMIT 2`) : null;
+  const rows = db.prepare(`SELECT e.id,engine_id,site_id,kind,item_key,payload,proposed_payload,created_at,
       CASE WHEN kind='release' THEN r.occurred_at WHEN proposed_payload IS NULL THEN created_at ELSE c.occurred_at END AS event_at
     FROM entries e LEFT JOIN ops_completions c ON c.entry_id=e.id
     LEFT JOIN ops_release_dates r ON r.entry_id=e.id
-    WHERE (event_at >= ? AND event_at < ?) OR (event_at IS NULL AND created_at < ? AND (kind<>'release' OR created_at >= ?))
+    WHERE NOT (kind='data' AND item_key LIKE 'bl-index-%')
+      AND ((event_at >= ? AND event_at < ?) OR (event_at IS NULL AND created_at < ? AND (kind<>'release' OR created_at >= ?)))
     ORDER BY e.id`).all(start, end, end, start);
   const entries = [];
   let partial = rows.length === 0;
@@ -106,6 +113,24 @@ export function dailyOpsRows(db, sites, start, end) {
     try {
       const entry=toEntry(row, site);
       if (!row.event_at) { if(entry.result==='done') partial=true; continue; }
+      if (entry.kind === 'backlink' && /^bl1:/i.test(entry.key) && entry.result === 'done') {
+        const [reserve, receipt] = history?.all(row.id) ?? [];
+        const proposed = row.proposed_payload && toEntry({ ...row, payload: row.proposed_payload }, site);
+        const source = entry.key.slice(4);
+        if (!proposed || proposed.kind !== 'backlink' || proposed.result !== 'proposed' ||
+            row.kind !== entry.kind || row.item_key !== entry.key || proposed.key !== entry.key ||
+            proposed.title !== entry.title || !validHost(source) || /^www\./i.test(source) ||
+            entry.key !== 'bl1:' + source.toLowerCase() || source === site.domain.replace(/^www\./, '') ||
+            reserve?.action !== 'reserve' || reserve.actor !== 'antigravity' || reserve.note !== proposed.summary ||
+            reserve.updated_at !== entry.createdAt || receipt?.actor !== 'antigravity' ||
+            !['submit', 'live'].includes(receipt.action) || receipt.note !== entry.summary ||
+            receipt.updated_at !== row.event_at || Date.parse(row.event_at) < Date.parse(entry.createdAt)) {
+          partial = true;
+          continue;
+        }
+        // toEntry/encode never accepts this field from user-supplied JSON.
+        entry.registryReceipt = { id: receipt.id, action: receipt.action, actor: receipt.actor, source, reserveNote: reserve.note };
+      }
       entries.push({...entry, occurredAt:row.event_at, ...(entry.kind==='release' ? {releaseCreatedAt:row.event_at} : {})});
     } catch { partial = true; }
   }
@@ -134,7 +159,7 @@ function encode(input, site) {
   return { kind, key, title: title.trim(), summary: summary.trim(), urls: normalizedUrls, result,
     ...(releaseVersion === undefined ? {} : { releaseVersion }) };
 }
-function toEntry(row, site) {
+export function toEntry(row, site) {
   const createdAt = row.created_at;
   if (typeof createdAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(createdAt)) throw Error();
   return { engineId: site.engineId, siteId: site.siteId, ...encode(JSON.parse(row.payload), site), createdAt };
@@ -203,6 +228,7 @@ export function readAllOpsEntries({ env = effectiveWorkspaceEnv(), limit = 2000 
       const rows = db.prepare(`SELECT e.id, e.engine_id, e.site_id, e.payload, e.created_at,
         ${occurredExpr} AS occurred_at, ${actorCols}
         FROM entries e ${relJoin} ${compJoin} ${actorJoin}
+        WHERE NOT (e.kind='data' AND e.item_key LIKE 'bl-index-%')
         ORDER BY e.id DESC LIMIT ?`).all(cap);
       const out = [];
       for (const row of rows) {
@@ -238,59 +264,76 @@ export function recordOpsEntry(input = {}, { env = effectiveWorkspaceEnv(), veri
     if (Object.keys(input).some(k => !['engineId','siteId','kind','key','title','summary','urls','releaseVersion','result'].includes(k))) throw Error();
     item = encode(input, site);
   } catch { return issue('error', 'invalid_ops_entry'); }
-  const actorMeta = normalizeActorMeta(actor);
+  // Neither another kind nor another spelling may mint, change or replace a lock/index.
+  if (/^(?:bl1:|bl-index-)/i.test(item.key)) return issue('error', 'reserved_ops_key');
   try {
-    const payload = JSON.stringify(item);
-    return withDb(state.root, true, db => {
-      const values = [site.engineId, site.siteId, item.kind, item.key];
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const existing = db.prepare('SELECT id,payload,proposed_payload,created_at FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?').get(...values);
-        let answer;
-        if (!existing) {
-          const created_at = new Date().toISOString();
-          const inserted = db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)')
-            .run(...values, payload, created_at);
-          if (actorMeta && inserted?.lastInsertRowid != null) {
-            db.prepare('INSERT OR REPLACE INTO entry_actors(entry_id,agent_key,agent_label) VALUES(?,?,?)')
-              .run(Number(inserted.lastInsertRowid), actorMeta.agentKey, actorMeta.agentLabel);
-          }
-          // Internal verified source only; payload and dedup semantics stay unchanged.
-          const at = verifiedRelease?.releaseCreatedAt;
-          if (item.kind === 'release' && verifiedRelease?.liveVersion === item.releaseVersion
-            && typeof at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(at)
-            && Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.parse(created_at)
-            && new Date(at).toISOString().slice(0,19) === at.slice(0,19)) {
-            db.prepare('INSERT INTO ops_release_dates VALUES(?,?)').run(inserted.lastInsertRowid, new Date(at).toISOString());
-          }
-          answer = { status: 'ready', entry: toEntry({ payload, created_at }, site), duplicate: false };
-        } else if (existing.payload === payload || existing.proposed_payload === payload) {
-          answer = { status: 'ready', entry: toEntry(existing, site), duplicate: true };
-        } else {
-          const prior = toEntry(existing, site);
-          if (prior.result !== 'proposed' || item.result === 'proposed' || prior.title !== item.title) {
-            answer = issue('error', 'ops_entry_conflict');
-          } else {
-            db.prepare('UPDATE entries SET payload=?, proposed_payload=? WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?')
-              .run(payload, existing.payload, ...values);
-            if (actorMeta && existing.id != null) {
-              db.prepare('INSERT OR REPLACE INTO entry_actors(entry_id,agent_key,agent_label) VALUES(?,?,?)')
-                .run(Number(existing.id), actorMeta.agentKey, actorMeta.agentLabel);
-            }
-            if (item.result === 'done') {
-              db.prepare(`INSERT INTO ops_completions(entry_id,occurred_at)
-                SELECT id,? FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?`)
-                .run(new Date().toISOString(),...values);
-            }
-            answer = { status: 'ready', entry: toEntry({ ...existing, payload }, site), duplicate: false, updated: true };
-          }
-        }
-        db.exec('COMMIT');
-        return answer;
-      } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
-      }
-    });
+    return withDb(state.root, true, db => transaction(db, true, () =>
+      saveEntry(db, site, item, actor, verifiedRelease, new Date().toISOString())));
+  } catch { return issue('error', 'ops_storage_unavailable'); }
+}
+
+function transaction(db, write, action) {
+  db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
+  try {
+    const answer = action();
+    db.exec('COMMIT');
+    return answer;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// Called inside an existing transaction, including registry check-and-set. Never
+// open a second connection between checking history and recording a reservation.
+function saveEntry(db, site, item, actor, verifiedRelease, now) {
+  const actorMeta = normalizeActorMeta(actor);
+  const payload = JSON.stringify(item);
+  const values = [site.engineId, site.siteId, item.kind, item.key];
+  const existing = db.prepare('SELECT id,payload,proposed_payload,created_at FROM entries WHERE engine_id=? AND site_id=? AND kind=? AND item_key=?').get(...values);
+  if (existing && (existing.payload === payload || existing.proposed_payload === payload)) {
+    return { status: 'ready', entry: toEntry(existing, site), duplicate: true };
+  }
+  let id;
+  if (!existing) {
+    id = db.prepare('INSERT INTO entries(engine_id,site_id,kind,item_key,payload,created_at) VALUES(?,?,?,?,?,?)')
+      .run(...values, payload, now).lastInsertRowid;
+    // Internal verified source only; payload and dedup semantics stay unchanged.
+    const at = verifiedRelease?.releaseCreatedAt;
+    if (item.kind === 'release' && verifiedRelease?.liveVersion === item.releaseVersion
+      && typeof at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(at)
+      && Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.parse(now)
+      && new Date(at).toISOString().slice(0,19) === at.slice(0,19)) {
+      db.prepare('INSERT INTO ops_release_dates VALUES(?,?)').run(id, new Date(at).toISOString());
+    }
+  } else {
+    const prior = toEntry(existing, site);
+    if (prior.result !== 'proposed' || item.result === 'proposed' || prior.title !== item.title) {
+      return issue('error', 'ops_entry_conflict');
+    }
+    id = existing.id;
+    db.prepare('UPDATE entries SET payload=?, proposed_payload=? WHERE id=?').run(payload, existing.payload, id);
+    if (item.result === 'done') db.prepare('INSERT INTO ops_completions(entry_id,occurred_at) VALUES(?,?)').run(id, now);
+  }
+  if (actorMeta) {
+    db.prepare('INSERT OR REPLACE INTO entry_actors(entry_id,agent_key,agent_label) VALUES(?,?,?)')
+      .run(id, actorMeta.agentKey, actorMeta.agentLabel);
+  }
+  return { status: 'ready', entry: toEntry({ payload, created_at: existing?.created_at ?? now }, site),
+    duplicate: false, ...(existing ? { updated: true } : {}) };
+}
+
+export function withBacklinkLedger(env, { engineId, siteId }, write, action) {
+  const state = setup(env);
+  if (state.status !== 'ready') return state;
+  const scoped = write || engineId !== undefined || siteId !== undefined;
+  if (scoped && !validPair(engineId, siteId)) return issue('error', 'invalid_ops_query');
+  const sites = scoped ? state.sites.filter(s => s.engineId === engineId && s.siteId === siteId) : state.sites;
+  if (!sites.length) return issue('error', 'ops_site_not_allowed');
+  try {
+    return withDb(state.root, write, db => transaction(db, write, () => {
+      const save = (entry, actor, now) => saveEntry(db, sites[0], encode(entry, sites[0]), actor, null, now);
+      return action(db, sites, save);
+    })) ?? action(null, sites);
   } catch { return issue('error', 'ops_storage_unavailable'); }
 }

@@ -34,6 +34,8 @@
 
 ### 每班先处理轮到自己的工作
 
+黄豆儿做 SEO、数据诊断和到期复测；蓝墩儿做 QA 和外链推荐、复查；AGY 负责技术开发及唯一常规免费目录新投；Dun 优先做版本评审与争议处理。不要把可复查的外链当新投；先查 `list_backlink_registry`，信息不全就停。优先在手与退回、验收和时效任务，再看新机会。无需指定人的日常只读诊断用 `review_policy: direct` 且省略 `assignee`；仅按实时 `my_actions` 接力，分开报告与实施。
+
 1. 先读 `list_ops_work({"my_turn":true})`，需要聚焦单站再用 `list_site_work({"site":"example.com","my_turn":true})`。不要附 `assignee`（会漏掉替补审批）或 `actionable_only`（只看可领取）。按 `my_actions` 做；普通事项由团队选方案、派单和独立验收，不等站长安排。
 2. `claim` 才领新单，保存 `claim_id`，在手任务继续处理，不重复抢领。`dispatch_followup` 每次新动作使用新 `op_key`，重试原样沿用，租约丢失仅可原样重试原领取。先看返回的 `playbook` 或本站 `list_playbook`，只作参考。`complete` 附可核验证据；若同时有 `lessons.read` 和 `lessons.propose`，交付时可附 `lesson_feedback:[{"lesson_id":"L-0007","outcome":"used"}]`；不适用用 `wrong` 并写至少 4 字 `reason`。只反馈这次领取实际返回的条目（最多 3 条），不从 `evidence` 解析，未授权就省略字段。新经验走 `propose_lesson`。
 3. 审批和验收仅由已有相应授权的同伴做；`contribute` 不含任务审批权，未获授权时跳过，不借用或索取高权限。获准的同伴待批按证据 `approve_followup` 或 `reject_followup`，独立验收用当前 `review_id` 执行 `accept` 或 `return`（指出缺项）；退回后原人重领补证，连续两次退回暂停，不能记完成。普通 `accept` / `return` 传 `{review_id: task.review_id}`。发布前 `submit_for_review` 交版本与证据，仅获授权的 Dun 能 `approve_publish` / `return_publish`。原 Muse 须满足另行生产确认、重领核对版本并实际发布后才可 `record_publish`；这三个动作均传 `{review_id: task.publish_review_id, revision: task.publish_revision}`。不得自审、借身份或替他人发布。
@@ -63,7 +65,6 @@
 {
   "site": "example.com",
   "key": "gsc-drop-2026-12-17",
-  "assignee": "dun",
   "review_policy": "direct",
   "title": "核查 example.com 某高流量页点击回落",
   "detail": "窗口：2026-12-11~17 vs 12-04~10；变化：283 -> 155（-45.2%）；集中页面与不确定点：……",

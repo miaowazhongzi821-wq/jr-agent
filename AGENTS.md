@@ -9,6 +9,12 @@
 - 普通直接完成须有证据；需独立验收时，`accept` / `return` 传 `{review_id: task.review_id}`。两位 Muse 发布先 `submit_for_review`；仅获授权的 Dun 做 `approve_publish` / `return_publish`，原 Muse 经全部生产确认、重领、核对获准版本并实际发布后才做 `record_publish`。这三个动作均传 `{review_id: task.publish_review_id, revision: task.publish_revision}`。批准不等于上线，发布回执仍需独立验收。
 - 有权者的 `lesson_feedback` 只针对本次领取下发的经验；`used` 在直接完成或验收后记一次，退回不加权；`wrong` 写理由并停荐，`block` / `defer` 也可报错。`defer` 只到未来，连续两次后再申请转阻塞；移交最多两次且不回环；连续两退暂停，不算完成。详见 [派单手册](docs/TASK-DISPATCH.md)。
 
+## 联合查重与分工
+
+黄豆儿负责搜索数据和到期复测，蓝墩儿做体验与外链复检，AGY 做开发和已授权的常规免费目录新投，Dun 优先做版本评审和争议核验。普通只读核查不需要指定人时，省略 `assignee` 并传 `review_policy: direct`；仅在 `my_actions` 确实包含领取时才可接力。不要将真实发布和只读报告混单。
+
+外链新投前先用 `list_backlink_registry` 查实际引擎、站点、目录主机名，再查历史台账、别名和质量条件。只有 AGY 可通过 `change_backlink_registry(action=reserve)` 占位，且仅首次明确返回 `acquired: true` 才能按已有授权执行。失败、超时、验证码、未核历史均停止，不允许通过通用运营工具或变更键绕开。实际待审、直链、不明和阻塞分别用 `submit`、`live`、`uncertain`、`blocked` 留安全证据；蓝墩儿仅可将已投记录核实为直链。页面禁投锁不执行外部动作。
+
 ## 仅限本地未托管卡的 CLI
 
 以下命令来自 `bin/jot.mjs`：在仓库里跑过 `npm link` 的机器上直接打 `jot`，没 link 就写 `node <仓库目录>/bin/jot.mjs`（下面都简写成 `jot`）。不用启动服务。`--by` 只是审计署名，不代替令牌、租约、站长权限或验收。

@@ -111,3 +111,62 @@ a.fl-pg:hover { text-decoration: underline; text-decoration-color: var(--ink-4);
 .fl-more li { margin: 3px 0; line-height: 1.45; }
 .fl-ct td.fl-wrap { min-width: 90px; max-width: 220px; white-space: normal; line-height: 1.5; }
 .fl-ct td.fl-note { max-width: 320px; font-size: 12px; color: var(--ink-2); }
+
+/* 联合查重：精查结果和下方可筛选的共享台账互不影响。 */
+[data-br-entry]:empty, [data-br-result]:empty { display: none; }
+.br-page { min-width: 0; overflow-wrap: anywhere; }
+.br-check { padding: 18px; }
+.br-check > * + * { border-top: none; }
+.br-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; align-items: end; gap: 12px; }
+.br-fields .bl-f { color: var(--ink-2); font-size: 12px; gap: 6px; }
+.br-fields .bl-f :is(input,select) { height: 38px; background-color: var(--fill); border: 1px solid var(--line); text-overflow: ellipsis; }
+/* 使用控件自身的箭头；清除全局 SVG，不叠加伪元素。 */
+.br-fields .bl-f select { -webkit-appearance: menulist; appearance: auto; padding-right: 12px; background-image: none; }
+.br-fields .bl-f option { color: var(--ink); background-color: var(--raise); }
+.br-fields .btn { height: 38px; }
+.br-help, .br-zone { font-size: 12px; line-height: 1.65; color: var(--ink-3); }
+.br-help { margin: 12px 0 0; }
+.br-page [data-br-result]:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.65; }
+.br-page [data-br-result] p { margin: 0; }
+.br-page details { margin-top: 10px; }
+.br-page summary { width: fit-content; cursor: pointer; color: var(--over); font-weight: 550; }
+.br-hold { grid-template-columns: 1fr auto; margin-top: 10px; }
+.br-hold .btn, .br-warn { color: var(--over); }
+.br-list > .br-warn { margin: 16px; font-size: 13px; }
+.br-filters { grid-template-columns: minmax(0, 1.3fr) minmax(135px, .65fr) minmax(0, 1fr) auto; margin-bottom: 12px; }
+.br-table { width: 100%; margin: 0; table-layout: fixed; }
+.br-table th, .br-table td { padding: 12px; vertical-align: top; }
+.br-table th:nth-child(3) { width: 125px; }
+.br-table th:nth-child(4) { width: 12%; }
+.br-table th:last-child { width: 22%; }
+.br-table td { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; font-size: 13px; }
+.br-table small { display: block; margin-top: 3px; font-size: 11.5px; color: var(--ink-3); }
+.br-table b { font-weight: 550; }
+.br-tag { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 12px; background: var(--fill); color: var(--ink-2); }
+.br-tag:is(.blocked,.uncertain,.unknown) { color: var(--over); }
+.br-tag:is(.reserved,.submitted) { color: var(--now); }
+.br-tag.live { color: var(--cc1); }
+.br-pager { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.br-pager span { margin-right: auto; }
+.br-page .btn:disabled { opacity: .48; cursor: default; }
+@media (max-width: 900px) {
+  .br-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .br-table, .br-table tbody { display: block; }
+  .br-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .br-table tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 10px 14px; }
+  .br-table tr + tr { border-top: 1px solid var(--line); }
+  .br-table tbody tr:nth-child(n) td { display: grid; grid-template-columns: 72px minmax(0, 1fr); padding: 4px 0; background: none; }
+  .br-table td::before { content: attr(data-label); color: var(--ink-3); font-size: 12px; }
+}
+@media (max-width: 640px) {
+  .br-check { padding: 14px; }
+  .br-fields { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .br-fields .bl-f :is(input,select) { height: 44px; font-size: 16px; }
+  .br-fields .btn, .br-pager .btn { min-height: 42px; }
+  .br-pager { padding: 10px; }
+  .br-pager span { flex-basis: 100%; }
+  .br-pager .btn { flex: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .br-page .btn:active:not(:disabled) { transform: scale(.97); }
+}

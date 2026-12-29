@@ -172,3 +172,63 @@ test('proposeExternalLesson creates candidate external=true, deduplicates, and N
   const confirmed = L.reviewLesson(first.lesson.id, { action: 'confirm', by: '我' });
   assert.equal(confirmed.status, 'confirmed');
 });
+
+
+test('真实提案 → 超时队列 → 原子领取：只读示例可接力，夹带写入或技术动作一律不替补', async () => {
+  const { readTask, dispatchTask } = await import('../../src/tasks.mjs');
+  const { selectTaskQueue } = await import('./task-turn.mjs');
+  const site = resolveOpsSite('example-tool.com');
+  const access = { role: 'landun', canBackup: true, dispatchActions: ['claim', 'complete'] };
+  const details = ['只读核查后改首页标题', '只读核查后补内链', '只读核查后给客户发通知', '只读核查后重写 FAQ',
+    '只读核查后跑迁移脚本', '只读核查后修复代码', '只读核查后执行命令', '只读核查后替换 canonical',
+    '只读核查后落实建议', '只读核查后转发报告', '只读核查后另做一件事', '仅提交目录', '只读核查 GSC 数据，不改站、不发布。'];
+  const failures = [];
+  for (const [i, detail] of details.entries()) {
+    const p = proposeInfTask({ site: site.domain, key: `backup-check-${i}`, review_policy: 'direct', title: '只读核查 GSC 数据',
+      detail, acceptance: '仅交指标报告' }, 'Dun', { proposedBy: 'dun' });
+    const t = readTask(p.task.id);
+    const now = new Date(Date.parse(t.updated_at) + 86400000);
+    const peer = p.task.owner_assignee === access.role ? { ...access, role: 'huangdou' } : access;
+    const q = selectTaskQueue([t], { sites: [site], access: peer, myTurn: true, now });
+    const claim = () => dispatchTask(t.id, 'claim', { now, actor: peer.role, canBackup: true, opKey: `backup-${i}` });
+    if (i === details.length - 1) {
+      assert.equal(q.items[0]?.backup_claim, true, detail);
+      assert.equal(claim().task.assignee, access.role);
+    } else {
+      if (q.total) failures.push(detail);
+      else assert.throws(claim, /无权/, detail);
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('真实提案：条件说明不能吞掉后续上线操作，纯只读复盘不进入发布流程', () => {
+  const actual = ['如果需要再提案，然后立即发布本次版本', '如果需要再提案，并正式部署新版本', '部署历史数据服务',
+    '如果需要再提案然后执行部署', '如果需要再提案；正式上线', '只读检查，禁止发布或上线，然后部署本次版本'];
+  const reports = ['只读核对上线后的 GSC 数据，不改站，不发布', '只读检查发布后的效果，不发布', '只读检查，禁止发布或上线'];
+  const results = [...actual, ...reports].map((detail, i) => {
+    const { task } = proposeInfTask({ site: 'example-tool.com', key: `release-check-${i}`, review_policy: 'direct',
+      title: '只读核查 GSC 数据', detail, acceptance: '仅交指标报告' }, 'Dun', { proposedBy: 'dun' });
+    return [detail, task.status, task.review_policy, task.publish_required];
+  });
+  assert.deepEqual(results, [...actual.map(d => [d, 'proposed', 'release', true]), ...reports.map(d => [d, 'open', 'direct', false])]);
+});
+
+
+test('原提案正文参与选人，后补备注不改变选人；next_action 的实际发布要求在建卡时锁定', async () => {
+  const { readTask, taskDispatch, updateTask } = await import('../../src/tasks.mjs');
+  const propose = (key, title, detail, extra = {}) => proposeInfTask({ site: 'example-tool.com', key, review_policy: 'direct',
+    title, detail, acceptance: '提交结果', ...extra }, 'Dun', { proposedBy: 'dun' }).task;
+  const link = propose('detail-link', '免费目录处理', '免费目录首次提交外链');
+  const technical = propose('detail-dev', 'SEO 检查', '开发 GSC 报告工具');
+  const check = propose('detail-observe', 'SEO 检查', '只读核查 GSC 数据');
+  const late = updateTask(check.id, t => { t.context += '\n\nDun 补充：开发报告工具，立即发布'; });
+  assert.deepEqual([link.owner_assignee, technical.owner_assignee, taskDispatch(late).owner_assignee], ['antigravity', 'antigravity', 'huangdou']);
+  assert.equal(taskDispatch(late).publish_required, false);
+  const p = propose('next-release', '只读核查 GSC 数据', '仅交报告', { next_action: '立即发布新版本', publish_required: false });
+  assert.deepEqual([p.status, p.publish_required, p.review_policy], ['proposed', true, 'release']);
+  assert.equal(readTask(p.id).publish_required, true);
+  const changed = updateTask(p.id, t => { t.next_action = '改为只读'; });
+  assert.equal(taskDispatch(changed).publish_required, true);
+  assert.equal(taskDispatch(changed).review_policy, 'release');
+});

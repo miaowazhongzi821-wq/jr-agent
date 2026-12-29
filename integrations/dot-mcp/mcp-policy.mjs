@@ -188,6 +188,8 @@ export const TOOL_CAPABILITY_RULES = Object.freeze({
   propose_lesson: ['lessons.propose'],
   review_lesson: ['lessons.review', 'lessons.propose'],
   submit_growth: ['growth.submit'],
+  list_backlink_registry: ['sites.read'],
+  change_backlink_registry: ['ops.record'],
   record_ops_result: ['ops.record'],
   record_ops_release: ['ops.record'],
   list_site_work: ['tasks.read'],
