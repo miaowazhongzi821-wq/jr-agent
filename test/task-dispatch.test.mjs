@@ -1313,7 +1313,8 @@ test('只读报告不进发布队列；实际写入、显式要求和历史评�
     assert.equal(d.review_policy, 'direct', context);
   }
   for (const context of ['只读诊断，然后正式发布', '只读诊断并上线', '输出报告；修改配置并部署', '先检查已发布版本，再发布新版本', '发布正式站点', 'deploy to production',
-    '修改站点并发布后检查', '发布项目新版本', '只读复查；修改上线后复测', '修改后发布计划页', '不涉及其他改动，再发布当前版本']) {
+    '修改站点并发布后检查', '发布项目新版本', '只读复查；修改上线后复测', '修改后发布计划页', '不涉及其他改动，再发布当前版本',
+    '请把修复版 v2 部署后检查线上状态', '修改首页，发布后检查', '修改配置。部署后核查服务', '将新页面上线后复盘', '请发布后检查线上状态']) {
     const d = taskDispatch({ ...report, context, publish_required: false, review_policy: 'direct' });
     assert.equal(d.publish_required, true, context);
     assert.equal(d.review_policy, 'release', context);

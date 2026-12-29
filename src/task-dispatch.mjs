@@ -195,17 +195,26 @@ const ACTUAL_PUBLISH_ACTION_RE = /(?:正式)?(?:发布|上线|部署|推送到�
 const NO_RELEASE_RE = /不直接改站|(?:已|未)(?:正式)?(?:发布|上线|部署)|(?:不涉及|不做任何|不执行|严禁|禁止|不得|不要|不)(?:单独|直接|正式)?(?:改站|发布|上线|部署)(?:[或、/](?:改站|发布|上线|部署))*|(?:核查|评估|判断)是否(?:需要|需)?(?:发布|上线|部署)|(?:发布|上线|部署)(?:需|须|要)?(?:另走|另行|另案|另开|单独)(?:审批|评审|提案|申请|确认|批准)|(?:编辑|平台|人工|目录)\s*审核后\s*上线/g;
 const RELEASE_REFERENCE_RE = /(?:发布|上线|部署)(?:前后|前|后)(?=的|检查|核查|复查|观察|复测|复盘|诊断|分析|验收|数据|流量|报告|提交\s*IndexNow|\s|$)|(?:发布|上线|部署)(?:清单|建议|计划|规划|时间|日期|历史|项|状态|记录|风险|条件)(?=$|[\s，,；;、。与和及）)\]])|(?:记录|核对|核查|检查|确认|查看)(?:当前|历史|原)?(?:发布|上线|部署)版本|发布\/打勾项/gi;
 function releaseActions(t) {
-  return [t?.title, t?.done_when, extractOriginalContext(t?.context)]
+  const clauses = [t?.title, t?.done_when, extractOriginalContext(t?.context)]
     // 不复用人工锁的整句清理：条件、付费提示等可能与真正的发布动作在同一段。
     .flatMap(text => String(text || '').split(/[。；;\n，,]+/))
-    .map(part => {
-      part = part.replace(DEFERRED_RELEASE_RE, ' ').replace(ZERO_NO_ACTION_SLASH_RE, ' ')
-        .replace(ZERO_NO_ACTION_SINGLE_RE, ' ').replace(NEGATED_LIST_RE, ' ')
-        .replace(NO_RELEASE_RE, ' ').replace(NEGATED_CONSTRAINT_RE, ' ');
-      if (/(?:(?:修改|更新|调整|变更)[^，,]{0,16}|正式|执行|立即|然后|并|再)(?:发布|上线|部署)/.test(part)) return part;
-      return part.replace(RELEASE_REFERENCE_RE, ' ')
-        .replace(/(?:记录|核对|核查|检查|查看)\s*[与及、]\s*(?:发布|上线|部署)版本/g, ' ');
-    }).join('\n');
+    .map(part => part.replace(DEFERRED_RELEASE_RE, ' ').replace(ZERO_NO_ACTION_SLASH_RE, ' ')
+      .replace(ZERO_NO_ACTION_SINGLE_RE, ' ').replace(NEGATED_LIST_RE, ' ')
+      .replace(NO_RELEASE_RE, ' ').replace(NEGATED_CONSTRAINT_RE, ' ').trim());
+  // “修改首页，发布后检查”是同一项交付。不能在切句后丢掉前面的实施要求。
+  const hasEdit = clauses.some(part => /修改|更新|调整|变更|修复|改动|替换|重写|改版|改代码|改配置/.test(part));
+  return clauses.map(part => {
+    if (/(?:正式|执行|立即|然后|并|再|请)\s*(?:发布|上线|部署)/.test(part)) return part;
+    return part.replace(RELEASE_REFERENCE_RE, (ref, index) => {
+      if (!/^(?:发布|上线|部署)/.test(ref)) return ' ';
+      if (hasEdit) return ref;
+      // 只有句首的时点、明确的查询及复盘语境才免评审；“把 v2 部署后检查”保留原动作。
+      const prefix = part.slice(0, index).trim();
+      if (prefix && /(?:前后|前|后)$/.test(ref) &&
+          !/(?:只读|核验|核查|核对|检查|观察|复查|评估|对比|查看|分析|记录|复测|统计|跟踪|复盘|等到|等待)$/.test(prefix)) return ref;
+      return ' ';
+    }).replace(/(?:记录|核对|核查|检查|查看)\s*[与及、]\s*(?:发布|上线|部署)版本/g, ' ');
+  }).join('\n');
 }
 
 /** 判定是否为需要走「Dot 评审通过后再由原 Muse 发布」的真实发布任务 */
